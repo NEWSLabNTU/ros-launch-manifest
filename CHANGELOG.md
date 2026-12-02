@@ -6,12 +6,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## Unreleased
+## v0.3.30 - 2026-12-03
 
-A process's `output` reaches the model (play_launch issue #0112). The
-contract grammar is unchanged; nothing is versioned here, but a field was
-added to `NodeInstance`, so a struct literal without `..Default::default()`
-breaks: the workspace version wants a bump.
+A process's `output` reaches the model (play_launch issue #0112).
+GRAMMAR_VERSION 0.3.30; workspace version 0.14.0 (API: a field added to
+`NodeInstance`). The contract grammar is unchanged.
 
 - **`NodeInstance::output`**: launch's `output` for a node, container or
   raw executable, as written after substitution (`log`, `screen`, `both`,
