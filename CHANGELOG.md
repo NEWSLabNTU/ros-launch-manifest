@@ -6,6 +6,23 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## Unreleased
+
+A process's `output` reaches the model (play_launch issue #0112). The
+contract grammar is unchanged; nothing is versioned here, but a field was
+added to `NodeInstance`, so a struct literal without `..Default::default()`
+breaks: the workspace version wants a bump.
+
+- **`NodeInstance::output`**: launch's `output` for a node, container or
+  raw executable, as written after substitution (`log`, `screen`, `both`,
+  `own_log`, `full`). `None` is launch's default, `log`: stderr to the
+  screen, both streams to the log. `OVERRIDE_LAUNCH_PROCESS_OUTPUT` is a
+  run-time override, so the realizer applies it, not the producer. A
+  composable node has none; its output is its container's.
+- Additive (`serde(default)`, omitted when `None`), so an older model reads
+  unchanged and re-emits byte-identical; an older reader drops it, which is
+  the behaviour it had.
+
 ## v0.3.29 - 2026-11-17
 
 How a process ends reaches the model (play_launch issues #0084 and

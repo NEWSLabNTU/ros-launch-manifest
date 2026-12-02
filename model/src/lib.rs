@@ -587,6 +587,16 @@ pub struct NodeInstance {
     /// executables only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// `output`: where the process's stdout and stderr go, as written after
+    /// substitution (`log`, `screen`, `both`, `own_log`, `full`, or a
+    /// per-stream form launch accepts). `None` = launch's default, `log`
+    /// (stderr to the screen, both streams to the log). The launcher's
+    /// `OVERRIDE_LAUNCH_PROCESS_OUTPUT` replaces it at run time, so the
+    /// realizer applies that, not the producer. Nodes/containers and raw
+    /// executables only: a composable node's output is its container's
+    /// (v0.3.30; play_launch issue #0112).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 
     // -- Phase 46.3a — close the spawn-completeness gaps found while
     // auditing whether the model can drive a process runtime (Wave B)
@@ -3523,6 +3533,48 @@ exec: detector_node
         for key in ["env_unset", "launch_prefix", "cwd"] {
             assert!(!plain.contains(key), "{key}: {plain}");
         }
+    }
+
+    /// v0.3.30: a process's `output` round-trips on a node, a container and
+    /// a raw executable, and an old model without it reads `None` and
+    /// re-emits no key.
+    #[test]
+    fn node_instance_output_roundtrip() {
+        let node = NodeInstance {
+            scope: "/".into(),
+            pkg: Some("demo_nodes_cpp".into()),
+            exec: Some("talker".into()),
+            output: Some("screen".into()),
+            ..Default::default()
+        };
+        let container = NodeInstance {
+            scope: "/".into(),
+            pkg: Some("rclcpp_components".into()),
+            exec: Some("component_container".into()),
+            is_container: true,
+            output: Some("both".into()),
+            ..Default::default()
+        };
+        let raw_exec = NodeInstance {
+            scope: "/".into(),
+            raw_cmd: vec!["sleep 10".into()],
+            output: Some("own_log".into()),
+            ..Default::default()
+        };
+        for inst in [node, container, raw_exec] {
+            let yaml = serde_yaml_ng::to_string(&inst).unwrap();
+            let want = format!("output: {}", inst.output.as_deref().unwrap());
+            assert!(yaml.contains(&want), "{yaml}");
+            assert_eq!(
+                serde_yaml_ng::from_str::<NodeInstance>(&yaml).unwrap(),
+                inst
+            );
+        }
+
+        let old: NodeInstance = serde_yaml_ng::from_str("scope: /\nexec: talker\n").unwrap();
+        assert_eq!(old.output, None);
+        let re = serde_yaml_ng::to_string(&old).unwrap();
+        assert!(!re.contains("output"), "{re}");
     }
 
     /// Backward-compat: the Phase 46.3a fields default to empty and are
