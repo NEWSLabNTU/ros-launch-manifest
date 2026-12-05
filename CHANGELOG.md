@@ -6,6 +6,56 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.36 - 2026-12-06
+
+play_launch phase 107 at R+1 and R+2 in one release, by decision, as S3
+did at v0.3.27. Every spelling phase 107 replaced (v0.3.31 to v0.3.35) is a
+parse error naming its replacement and `play_launch migrate`, which still
+rewrites each one it can write, and reports the platform-file entry for the
+ones it cannot. play_launch 0.43.0 shipped v0.3.35 with every one of them
+warned. GRAMMAR_VERSION 0.3.36; workspace version 0.20.0 (API:
+`extension::bundled_deprecation` is `bundled_refusal`, and
+`BUNDLED_RULE` is `bundled-extension-refused`). The model is unchanged.
+
+- **Refused, each a `removed` field-table row:** `acknowledged:`
+  (`deviations:`), a subscriber's `state:` (`sampled:`) and `on_violation:`
+  (`fault_reaction:`), an input's top-level `min_interarrival`
+  (`arrival_curve.min_interarrival`), a subscriber's or server's `budget`
+  and `budget_period` (the platform file's
+  `realization.nodes.<node>.reservations`), a timer's `param` and
+  `period_param` (`rate: $(param <name>) Hz`, `period: $(param <name>) s`),
+  `drop.max_count` and `miss.tolerate` (`max: N, in: W`),
+  `miss.consecutive` (`max_consecutive`), `miss.action` (the platform
+  file's `deadline_policy`), a hazard's `detection` (`fdti`),
+  `independence[].not_sharing` (`coupling_factors`), a mode's `min_dwell`
+  (`dwell: { min, max, param, source }`), `exit` and `advance`
+  (`transitions: [{ to, guard: { holds } }]`) and `requires_lost`
+  (`requires: [{ lost: <c> }]`), and in a contract
+  `fault_reaction.mechanism` and `supervise.mechanism` / `early` /
+  `resume` (the platform file's `realization:`). `DEPRECATED_IN` and
+  `DEPRECATED_USES` are empty.
+- **A bundled extension is refused.** A consumer that finds no file for a
+  `use:` entry naming `vehicle.braking` refuses it with
+  `extension::bundled_refusal` (rule `bundled-extension-refused`), naming
+  `rlm/vehicle.braking.rlx` beside the contract. `extension::BUNDLED`
+  stays as data (`migrate` reads its parameter keys); the `.rlx` file is
+  unchanged, so `rlm.lock` hashes do not move.
+- **Rule ids and paths.** The phase 107 renames (`ack-*` to `deviation-*`,
+  `mode-exit-*` and `mode-advance-unwired` to `transition-*`, and the
+  renamed keys in a deviation's `at:`) are `Stage::Refused`: an old id or
+  path in `deviations:` matches nothing and is named for the consumer's
+  `deviation-renamed` error.
+- **Schedule.** `rule_names::PUBLISHED` gains `0.3.35`, the tag
+  play_launch 0.43.0 pins.
+- **Kept:** the idle parse helpers (`spelled_key`, `note_spelling`,
+  `note_deprecated`) for the next rename; the extension derive target
+  `hazard.detection`, read as `hazard.fdti` (the reference extensions are
+  pinned by hash); every `migrate` rewrite.
+- **Fixed:** an unknown or refused key of a service server is reported at
+  `nodes.<n>.srv.<e>.<key>` (it named `nodes.<n>.<key>`); a mode with no
+  `dwell:` no longer reads one; `state-consistency` and `causal-dag` name
+  `sampled: true`; `drop-sanity` suggests `max: 0, in: N`.
+
 ## v0.3.35 - 2026-12-06
 
 play_launch phase 107, a home for one input's reservation. A subscriber's

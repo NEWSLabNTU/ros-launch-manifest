@@ -717,7 +717,7 @@ fn parse_lets(doc: &Yaml, ctx: &str) -> Result<Vec<LetDecl>, ParseError> {
 /// entries naming the same rule and path are refused, since the second could
 /// never match anything.
 fn parse_acknowledged(doc: &Yaml, ctx: &str) -> Result<Vec<AckDecl>, ParseError> {
-    let key = spelled_key(doc, ctx, "acknowledged", "deviations")?;
+    let key = "deviations";
     let section = &doc[key];
     if section.is_badvalue() {
         return Ok(Vec::new());
@@ -897,7 +897,8 @@ fn yaml_bound(
             "param",
             &format!(
                 "`{key}` cannot be bound to a parameter; `param:` binds `max_age` (a subscriber's \
-                 staleness bound), a timer (`trigger: {{ timer: {{ param }} }}`) and a window"
+                 staleness bound) and a dwell. A value read from the launch tree is written \
+                 `$(param <name>) <unit>`"
             ),
         ));
     }
@@ -948,47 +949,13 @@ fn parse_supervise(v: &Yaml, ctx: &str, settle: bool) -> Result<Option<Supervisi
             ));
         }
     };
-    let (mechanism, mechanism_from) = match yaml_string(section, "mechanism", sctx)?.as_deref() {
-        Some(m @ ("executor" | "timer")) => {
-            note_deprecated(
-                format_path(sctx, "mechanism"),
-                "mechanism",
-                REALIZATION_SUPERVISE,
-                REALIZATION_NOTE,
-            );
-            let m = if m == "timer" {
-                SuperviseMechanism::Timer
-            } else {
-                SuperviseMechanism::Executor
-            };
-            (m, Realized::Contract)
-        }
-        Some(other) => {
-            return Err(field_err(
-                sctx,
-                "mechanism",
-                &format!(
-                    "`{other}` is not a supervision mechanism -- accepted: executor (checked in                      the spin loop: catches slowness, not a stuck callback), timer (an                      independent timer and thread: catches both)"
-                ),
-            ));
-        }
-        // Since v0.3.34 the platform file states it; a placeholder until
-        // `Manifest::apply_realization` fills it or reports it unstated.
-        None => (SuperviseMechanism::Executor, Realized::Unstated),
-    };
+    // Since v0.3.36 the platform file states the mechanism, the response
+    // check and the resume (`mechanism`, `early` and `resume` here are
+    // refused rows); a placeholder until `Manifest::apply_realization`
+    // fills it or reports it unstated.
+    let (mechanism, mechanism_from) = (SuperviseMechanism::Executor, Realized::Unstated);
     let observes = parse_observes(section, sctx, settle)?;
-    let early = parse_early(section, sctx, settle)?;
-    let resume = parse_resume(section, sctx)?;
-    for key in ["early", "resume"] {
-        if !section[key].is_badvalue() {
-            note_deprecated(
-                format_path(sctx, key),
-                key,
-                REALIZATION_SUPERVISE,
-                REALIZATION_NOTE,
-            );
-        }
-    }
+    let (early, resume) = (None, None);
     Ok(Some(Supervision {
         reaction,
         mechanism,
@@ -2080,7 +2047,7 @@ fn parse_independence(doc: &Yaml, ctx: &str) -> Result<Vec<IndependenceDecl>, Pa
                 "independence is between at least two nodes or capabilities",
             ));
         }
-        let key = spelled_key(item, &ictx, "not_sharing", "coupling_factors")?;
+        let key = "coupling_factors";
         let mut not_sharing: Vec<SharedFact> = Vec::new();
         for raw in parse_string_or_list(item, key, &ictx)? {
             let fact = match raw.as_str() {
@@ -2120,201 +2087,6 @@ fn parse_independence(doc: &Yaml, ctx: &str) -> Result<Vec<IndependenceDecl>, Pa
     Ok(out)
 }
 
-/// `modes.<m>.min_dwell` (v0.1.46 as `window`, renamed in v0.3.3, phase
-/// 98): a bare duration (unbound), or the map form of a budget,
-/// `{ duration, param: <node>.<parameter>, source }` (phase 90 G2: a
-/// least-time bound, no context of its own). The old key is a `removed`
-/// row since v0.3.6: `reject_unknown_keys` refuses it naming this one.
-/// Since v0.3.18 the map form's `duration` may be the range `{ min, max }`:
-/// the bound holds `min` and the second value is `max`.
-fn parse_min_dwell(doc: &Yaml, ctx: &str) -> Result<(Option<Bound>, Option<Duration>), ParseError> {
-    let section = &doc["min_dwell"];
-    if let Yaml::Hash(_) = section
-        && let Yaml::Hash(_) = &section["duration"]
-    {
-        return parse_dwell_range(section, &format_path(ctx, "min_dwell"));
-    }
-    Ok((parse_dwell_at(doc, ctx, "min_dwell")?, None))
-}
-
-/// `min_dwell: { duration: { min, max }, param, source }` (v0.3.18).
-fn parse_dwell_range(
-    section: &Yaml,
-    wctx: &str,
-) -> Result<(Option<Bound>, Option<Duration>), ParseError> {
-    reject_unknown_keys(section, wctx, Context::Budget)?;
-    if !section["supervise"].is_badvalue() {
-        return Err(field_err(
-            wctx,
-            "supervise",
-            "a dwell is a least time the level lasts, not a budget something can overrun: \
-             there is nothing to supervise",
-        ));
-    }
-    let range = &section["duration"];
-    let rctx = &format_path(wctx, "duration");
-    reject_unknown_keys(range, rctx, Context::DwellRange)?;
-    let mut read = false;
-    let mut get = |key: &str| -> Result<Option<Duration>, ParseError> {
-        read |= ref_text(&range[key]).is_some();
-        let d = yaml_duration_at(range, key, rctx, true)?;
-        if d.is_none() && ref_text(&range[key]).is_none() {
-            return Err(field_err(
-                rctx,
-                key,
-                if key == "min" {
-                    "required: the least time the level lasts while available, with a unit (`8s`)"
-                } else {
-                    "required: the longest the level lasts while available, with a unit (`15s`)"
-                },
-            ));
-        }
-        Ok(d)
-    };
-    let (min, max) = (get("min")?, get("max")?);
-    if read && !section["source"].is_badvalue() {
-        return Err(field_err(
-            wctx,
-            "source",
-            "source-on-reference: a value read from the launch tree has its provenance \
-             recorded automatically, so `source:` beside a reference states a second, \
-             competing origin. Delete `source:`",
-        ));
-    }
-    let (Some(min), Some(max)) = (min, max) else {
-        // A value read from the launch tree with no value yet: unknown.
-        return Ok((None, None));
-    };
-    if min.as_millis_f64() <= 0.0 {
-        return Err(field_err(
-            rctx,
-            "min",
-            "a dwell of zero is no dwell -- the level would be left the moment it was entered",
-        ));
-    }
-    if max < min {
-        return Err(field_err(
-            rctx,
-            "max",
-            &format!(
-                "`max` ({}) is below `min` ({}): the longest the level lasts cannot be shorter \
-                 than the least time it promises",
-                max, min
-            ),
-        ));
-    }
-    let param = yaml_string(section, "param", wctx)?
-        .map(|raw| parse_param_ref(&raw, wctx, "param"))
-        .transpose()?;
-    let source = if section["source"].is_badvalue() {
-        None
-    } else {
-        Some(parse_source(&section["source"], wctx)?)
-    };
-    let mut b = spelled(Context::Mode, "min_dwell", Quantity::Duration(min));
-    b.param = param.map(ParamBinding::Node);
-    b.source = source;
-    Ok((Some(b), Some(max)))
-}
-
-/// `modes.<m>.advance` (v0.3.18): `{ holds: <function> }`.
-fn parse_advance(doc: &Yaml, ctx: &str) -> Result<Option<ModeAdvance>, ParseError> {
-    let section = &doc["advance"];
-    if section.is_badvalue() {
-        return Ok(None);
-    }
-    let actx = &format_path(ctx, "advance");
-    let Yaml::Hash(_) = section else {
-        return Err(type_err(
-            ctx,
-            "advance",
-            "a mapping `{ holds: <capability> }`",
-            section,
-        ));
-    };
-    reject_unknown_keys(section, actx, Context::Advance)?;
-    let holds = yaml_string(section, "holds", actx)?.ok_or_else(|| {
-        field_err(
-            actx,
-            "holds",
-            "required: the capability whose holding leaves the level early, to the next level",
-        )
-    })?;
-    Ok(Some(ModeAdvance { holds }))
-}
-
-fn parse_dwell_at(doc: &Yaml, ctx: &str, key: &str) -> Result<Option<Bound>, ParseError> {
-    let section = &doc[key];
-    let positive = |d: crate::duration::Duration, at: &str| {
-        if d.as_millis_f64() > 0.0 {
-            Ok(d)
-        } else {
-            Err(field_err(
-                ctx,
-                at,
-                "a dwell of zero is no dwell -- the level would be left the moment it was \
-                 entered",
-            ))
-        }
-    };
-    let dwell = |d| spelled(Context::Mode, "min_dwell", Quantity::Duration(d));
-    match section {
-        Yaml::BadValue => Ok(None),
-        Yaml::String(_) | Yaml::Integer(_) | Yaml::Real(_) => {
-            let read = ref_text(section).is_some();
-            let Some(d) = yaml_duration_at(doc, key, ctx, true)? else {
-                if read {
-                    return Ok(None);
-                }
-                unreachable!("a scalar dwell parses or errors")
-            };
-            Ok(Some(dwell(positive(d, key)?)))
-        }
-        Yaml::Hash(_) => {
-            let wctx = &format_path(ctx, key);
-            reject_unknown_keys(section, wctx, Context::Budget)?;
-            source_on_reference(section, "duration", wctx)?;
-            let read = ref_text(&section["duration"]).is_some();
-            let Some(d) = yaml_duration_at(section, "duration", wctx, true)? else {
-                if read {
-                    return Ok(None);
-                }
-                return Err(field_err(
-                    wctx,
-                    "duration",
-                    "required: how long the level lasts at least, with a unit (`10s`)",
-                ));
-            };
-            let param = yaml_string(section, "param", wctx)?
-                .map(|raw| parse_param_ref(&raw, wctx, "param"))
-                .transpose()?;
-            let source = if section["source"].is_badvalue() {
-                None
-            } else {
-                Some(parse_source(&section["source"], wctx)?)
-            };
-            if !section["supervise"].is_badvalue() {
-                return Err(field_err(
-                    wctx,
-                    "supervise",
-                    "a dwell is a least time the level lasts, not a budget something can \
-                     overrun: there is nothing to supervise",
-                ));
-            }
-            let mut b = dwell(positive(d, &format!("{key}.duration"))?);
-            b.param = param.map(ParamBinding::Node);
-            b.source = source;
-            Ok(Some(b))
-        }
-        other => Err(type_err(
-            ctx,
-            key,
-            "a duration or `{ duration, param }`",
-            other,
-        )),
-    }
-}
-
 /// `<node>.<parameter>`, split at the first dot.
 fn parse_param_ref(raw: &str, ctx: &str, key: &str) -> Result<ParamRef, ParseError> {
     match raw.split_once('.') {
@@ -2333,41 +2105,6 @@ fn parse_param_ref(raw: &str, ctx: &str, key: &str) -> Result<ParamRef, ParseErr
     }
 }
 
-/// `modes.<m>.exit` (v0.1.46): `{ holds: <function>, to: <mode> }`, both
-/// required. `on:`, the pre-0.1.59 spelling of `holds:`, is refused since
-/// v0.3.15 by its `removed` row.
-fn parse_exit(doc: &Yaml, ctx: &str) -> Result<Option<ModeExit>, ParseError> {
-    let section = &doc["exit"];
-    if section.is_badvalue() {
-        return Ok(None);
-    }
-    let ectx = &format_path(ctx, "exit");
-    let Yaml::Hash(_) = section else {
-        return Err(type_err(
-            ctx,
-            "exit",
-            "a mapping `{ holds: <capability>, to: <mode> }`",
-            section,
-        ));
-    };
-    reject_unknown_keys(section, ectx, Context::Exit)?;
-    let holds = yaml_string(section, "holds", ectx)?.ok_or_else(|| {
-        field_err(
-            ectx,
-            "holds",
-            "required: the capability whose holding ends the fallback sequence",
-        )
-    })?;
-    let to = yaml_string(section, "to", ectx)?.ok_or_else(|| {
-        field_err(
-            ectx,
-            "to",
-            "required: the mode the fallback sequence ends in when the exit is taken",
-        )
-    })?;
-    Ok(Some(ModeExit { holds, to }))
-}
-
 /// `yaml_duration` reports with an empty context; put the real one back.
 fn reframe(e: ParseError, ctx: &str) -> ParseError {
     match e {
@@ -2378,18 +2115,6 @@ fn reframe(e: ParseError, ctx: &str) -> ParseError {
         other => other,
     }
 }
-
-const DWELL_NOTE: &str = "a dwell is one map, `dwell: { min, max, param, source }` (the \
-     switched-systems dwell time; play_launch phase 107 D): `min_dwell: <d>` is `dwell: { min: \
-     <d> }`, and its range form `{ duration: { min, max } }` is `dwell: { min, max }`; `migrate` \
-     rewrites it";
-const EXIT_NOTE: &str = "a way out of a dwelling level is a transition with a guard (statecharts): \
-     `transitions: [{ to: <mode>, guard: { holds: <capability> } }]`; `migrate` rewrites it";
-const ADVANCE_NOTE: &str = "leaving a dwell early is the transition to the next level of the \
-     fallback sequence: `transitions: [{ to: <next level>, guard: { holds: <capability> } }]`; \
-     `migrate` rewrites it";
-const REQUIRES_LOST_NOTE: &str = "a capability that must be lost for a level to be available is \
-     an item of `requires:`, `{ lost: <capability> }`; `migrate` moves it";
 
 /// `modes.<m>.dwell` (play_launch phase 107 D, v0.3.33): `{ min, max,
 /// param, source }`. The bound holds `min`; the second value is `max` when
@@ -2622,42 +2347,16 @@ fn parse_modes(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, ModeDecl>, Pars
         let mctx = format_path(ctx, &format!("modes.{name}"));
         reject_unknown_keys(v, &mctx, Context::Mode)?;
         let overrides = parse_mode_overrides(v, &mctx)?;
-        let has_dwell = !v["dwell"].is_badvalue() || !v["min_dwell"].is_badvalue();
-        let (min_dwell, dwell_max) = if v["dwell"].is_badvalue() {
-            if !v["min_dwell"].is_badvalue() {
-                note_deprecated(
-                    format_path(&mctx, "min_dwell"),
-                    "min_dwell",
-                    "dwell",
-                    DWELL_NOTE,
-                );
-            }
-            parse_min_dwell(v, &mctx)?
-        } else {
-            if !v["min_dwell"].is_badvalue() {
-                return Err(field_err(
-                    &mctx,
-                    "min_dwell",
-                    "`min_dwell:` is the old spelling of `dwell:` -- write `dwell:` alone",
-                ));
-            }
+        let has_dwell = !v["dwell"].is_badvalue();
+        let (min_dwell, dwell_max) = if has_dwell {
             parse_dwell(v, &mctx)?
+        } else {
+            (None, None)
         };
-        let mut exit = parse_exit(v, &mctx)?;
-        let mut exit_key = "exit".to_string();
-        if exit.is_some() {
-            note_deprecated(format_path(&mctx, "exit"), "exit", "transitions", EXIT_NOTE);
-        }
-        let mut advance = parse_advance(v, &mctx)?;
-        let mut advance_key = "advance".to_string();
-        if advance.is_some() {
-            note_deprecated(
-                format_path(&mctx, "advance"),
-                "advance",
-                "transitions",
-                ADVANCE_NOTE,
-            );
-        }
+        let mut exit: Option<ModeExit> = None;
+        let mut exit_key = "transitions".to_string();
+        let mut advance: Option<ModeAdvance> = None;
+        let mut advance_key = "transitions".to_string();
         for t in parse_transitions(v, &mctx)? {
             let nexts = next_level.get(&name).map(Vec::as_slice).unwrap_or_default();
             let downward = nexts.contains(&t.to);
@@ -2691,10 +2390,7 @@ fn parse_modes(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, ModeDecl>, Pars
             if taken {
                 return Err(ParseError::Field {
                     path: t.at,
-                    message: format!(
-                        "a level has at most one transition {kind} (the old `{}:` is one too)",
-                        if downward { "advance" } else { "exit" }
-                    ),
+                    message: format!("a level has at most one transition {kind}"),
                 });
             }
             let at =
@@ -2719,21 +2415,7 @@ fn parse_modes(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, ModeDecl>, Pars
                  without one is left at once anyway",
             ));
         }
-        let (requires, mut requires_lost) = parse_requires(v, &mctx)?;
-        let written_lost = parse_string_or_list(v, "requires_lost", &mctx)?;
-        if !v["requires_lost"].is_badvalue() {
-            note_deprecated(
-                format_path(&mctx, "requires_lost"),
-                "requires_lost",
-                "requires",
-                REQUIRES_LOST_NOTE,
-            );
-        }
-        for n in written_lost {
-            if !requires_lost.contains(&n) {
-                requires_lost.push(n);
-            }
-        }
+        let (requires, requires_lost) = parse_requires(v, &mctx)?;
         if let Some(both) = requires_lost.iter().find(|f| requires.contains(f)) {
             return Err(field_err(
                 &mctx,
@@ -2996,12 +2678,7 @@ fn parse_hazards(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, HazardDecl>, 
                 monitors,
                 on,
                 ftti: yaml_bound(v, "ftti", &hctx, Context::Hazard)?,
-                detection: yaml_bound(
-                    v,
-                    spelled_key(v, &hctx, "detection", "fdti")?,
-                    &hctx,
-                    Context::Hazard,
-                )?,
+                detection: yaml_bound(v, "fdti", &hctx, Context::Hazard)?,
                 deadline_by,
                 ext: extension_keys(v, &hctx, Context::Hazard)?,
                 enters,
@@ -3040,10 +2717,9 @@ fn parse_requirement(doc: &Yaml, ctx: &str) -> Result<Option<RequirementRef>, Pa
 }
 
 /// `fault_reaction:` on a subscriber (`on_violation:` before v0.3.32,
-/// play_launch phase 107 N5).
+/// refused since v0.3.36; play_launch phase 107 N5).
 fn parse_on_violation(doc: &Yaml, ctx: &str) -> Result<Option<OnViolation>, ParseError> {
-    let key = spelled_key(doc, ctx, "on_violation", "fault_reaction")?;
-    let section = &doc[key];
+    let section = &doc["fault_reaction"];
     if section.is_badvalue() {
         return Ok(None);
     }
@@ -3060,35 +2736,10 @@ fn parse_on_violation(doc: &Yaml, ctx: &str) -> Result<Option<OnViolation>, Pars
             "required: the path on this node that runs when the assumption is violated",
         )
     })?;
-    let written = yaml_string(section, "mechanism", ctx)?;
-    if written.is_some() {
-        note_deprecated(
-            format_path(ctx, "mechanism"),
-            "mechanism",
-            REALIZATION_FAULT_REACTION,
-            REALIZATION_NOTE,
-        );
-    }
-    let mechanism_from = if written.is_some() {
-        Realized::Contract
-    } else {
-        Realized::Unstated
-    };
-    let mechanism = match written.as_deref() {
-        None | Some("qos") => DetectMechanism::Qos,
-        Some("diagnostics") => DetectMechanism::Diagnostics,
-        Some("application") => DetectMechanism::Application,
-        Some(other) => {
-            return Err(field_err(
-                ctx,
-                "mechanism",
-                &format!(
-                    "`{other}` is not a detection mechanism — accepted: qos, diagnostics, \
-                     application"
-                ),
-            ));
-        }
-    };
+    // Since v0.3.36 the platform file states the mechanism (`mechanism`
+    // here is a refused row); `qos`, the default, until
+    // `Manifest::apply_realization` folds the platform's.
+    let (mechanism, mechanism_from) = (DetectMechanism::Qos, Realized::Unstated);
     Ok(Some(OnViolation {
         on,
         reaction,
@@ -3171,147 +2822,40 @@ fn parse_arrival_curve(doc: &Yaml, ctx: &str) -> Result<Option<ArrivalCurveDecl>
     Ok(Some(ArrivalCurveDecl { rate_hz, burst }))
 }
 
-/// What bounds an input's arrivals (since v0.1.68, nano-ros RFC-0108 D1):
-/// `min_interarrival`, and `budget` + `budget_period`, on a subscriber or a
-/// service server. Returns `(min_interarrival, budget, budget_period)`.
+/// What bounds an input's arrivals (since v0.1.68, nano-ros RFC-0108 D1),
+/// on a subscriber or a service server: `arrival_curve.min_interarrival`
+/// in the contract, and a reservation (`budget` per `period`) only from the
+/// platform file since v0.3.36. Returns `(min_interarrival, budget,
+/// budget_period)`, the last two always `None` here.
 ///
 /// Shape only: whether the stated arrivals fit the image is the consumer's
-/// analysis. Refused here: a value that is not a positive duration, a
-/// budget without its period (or a period without its budget), and a budget
-/// longer than its period (a server that may run more than all of the time).
+/// analysis. Refused here: a value that is not a positive duration.
 type InputRelease = (Option<Duration>, Option<Duration>, Option<Duration>);
-
-/// Where a subscriber's `budget` + `budget_period` belongs (play_launch
-/// phase 107 A1; since v0.3.35 the per-input entry, not the node's
-/// `overrides.<node>.budget`).
-const RESERVATION_HOME_SUB: &str =
-    "realization.nodes.<node>.reservations.sub.<endpoint> (platform file)";
-/// Where a service server's `budget` + `budget_period` belongs.
-const RESERVATION_HOME_SRV: &str =
-    "realization.nodes.<node>.reservations.srv.<endpoint> (platform file)";
-
-const RESERVATION_NOTE: &str = "a server of budget Q per period P is a reservation for this \
-     one input's callback, which is how a realizer runs it, so it is the target's platform \
-     file's (`realization: { nodes: { <node>: { reservations: { <sub|srv>.<endpoint>: { budget, \
-     period } } } } }`); not `overrides.<node>.budget`, which reserves the whole node and has no \
-     period. The platform file's value wins where both state one; `migrate` reports the entry to \
-     write";
-
-/// Where a supervision's realization belongs (play_launch phase 107 C).
-const REALIZATION_SUPERVISE: &str = "realization.nodes.<node>.supervise (platform file)";
-/// Where a fault reaction's detection mechanism belongs (phase 107 C).
-const REALIZATION_FAULT_REACTION: &str =
-    "realization.nodes.<node>.fault_reaction.<endpoint>.mechanism (platform file)";
-/// Where a miss's action belongs (phase 107 C).
-const REALIZATION_DEADLINE_POLICY: &str =
-    "realization.nodes.<node>.deadline_policy (platform file)";
-
-const REALIZATION_NOTE: &str = "which mechanism detects a fault, how the run-time monitor is \
-     tuned and what the executor does on a miss are how a realizer runs the system, not what the \
-     code does or must achieve, so they are the target's platform file's (`realization:`); the \
-     platform file's value wins where both state one, and `migrate` reports the entry to write";
-
-/// Why `min_interarrival` moved (play_launch phase 107 B).
-const MIN_INTERARRIVAL_NOTE: &str = "a least time between arrivals is one form of the input's \
-     arrival curve (the sporadic bound beside the token bucket), so it is written under \
-     `arrival_curve:`; `migrate` moves it";
 
 fn parse_input_release(doc: &Yaml, ctx: &str) -> Result<InputRelease, ParseError> {
     if doc.is_null() || doc.is_badvalue() {
         return Ok((None, None, None));
     }
-    let positive = |key: &str| -> Result<Option<Duration>, ParseError> {
-        let d = yaml_duration_at(doc, key, ctx, true)?;
-        if let Some(d) = d
-            && d.as_nanos() <= 0
-        {
-            return Err(field_err(
-                ctx,
-                key,
-                &format!("must be a duration > 0, got {d}"),
-            ));
-        }
-        Ok(d)
-    };
-    let min_interarrival = {
-        let curve = &doc["arrival_curve"];
-        let nested = if curve.is_hash() && !curve["min_interarrival"].is_badvalue() {
-            let cctx = format_path(ctx, "arrival_curve");
-            let d = yaml_duration_at(curve, "min_interarrival", &cctx, true)?;
-            if let Some(d) = d
-                && d.as_nanos() <= 0
-            {
-                return Err(field_err(
-                    &cctx,
-                    "min_interarrival",
-                    &format!("must be a duration > 0, got {d}"),
-                ));
-            }
-            d
-        } else {
-            None
-        };
-        let top = positive("min_interarrival")?;
-        if !doc["min_interarrival"].is_badvalue() {
-            if nested.is_some() {
-                return Err(field_err(
-                    ctx,
-                    "min_interarrival",
-                    "written twice: `min_interarrival` is the old place of \
-                     `arrival_curve.min_interarrival` -- write it there alone",
-                ));
-            }
-            note_deprecated(
-                format_path(ctx, "min_interarrival"),
-                "min_interarrival",
-                "arrival_curve.min_interarrival",
-                MIN_INTERARRIVAL_NOTE,
-            );
-        }
-        nested.or(top)
-    };
-    let budget = positive("budget")?;
-    let budget_period = positive("budget_period")?;
-    // play_launch phase 107 A1: a reservation is the platform file's.
-    let home = match ctx.rsplit_once('.') {
-        Some((head, _)) if head == "srv" || head.ends_with(".srv") => RESERVATION_HOME_SRV,
-        _ => RESERVATION_HOME_SUB,
-    };
-    for key in ["budget", "budget_period"] {
-        if !doc[key].is_badvalue() {
-            note_deprecated(format_path(ctx, key), key, home, RESERVATION_NOTE);
-        }
+    // A top-level `min_interarrival` and a `budget` + `budget_period` are
+    // refused rows since v0.3.36 (play_launch phase 107 B and A1): the
+    // first is written under `arrival_curve:`, the reservation in the
+    // platform file, which `Manifest::apply_realization` folds in.
+    let curve = &doc["arrival_curve"];
+    if !curve.is_hash() || curve["min_interarrival"].is_badvalue() {
+        return Ok((None, None, None));
     }
-    match (budget, budget_period) {
-        (Some(_), None) => {
-            return Err(field_err(
-                ctx,
-                "budget_period",
-                "required beside `budget`: a budget is execution time PER period, and with \
-                 no period it bounds nothing. Write `budget_period: <duration>`",
-            ));
-        }
-        (None, Some(_)) => {
-            return Err(field_err(
-                ctx,
-                "budget",
-                "`budget_period` is the period of a `budget`; write the budget beside it, or \
-                 delete the period",
-            ));
-        }
-        (Some(q), Some(p)) if q > p => {
-            return Err(field_err(
-                ctx,
-                "budget",
-                &format!(
-                    "`budget` {q} exceeds its `budget_period` {p}: a server cannot run longer \
-                     than its period"
-                ),
-            ));
-        }
-        _ => {}
+    let cctx = format_path(ctx, "arrival_curve");
+    let d = yaml_duration_at(curve, "min_interarrival", &cctx, true)?;
+    if let Some(d) = d
+        && d.as_nanos() <= 0
+    {
+        return Err(field_err(
+            &cctx,
+            "min_interarrival",
+            &format!("must be a duration > 0, got {d}"),
+        ));
     }
-    Ok((min_interarrival, budget, budget_period))
+    Ok((d, None, None))
 }
 
 fn parse_safe_state(doc: &Yaml, ctx: &str) -> Result<Option<SafeState>, ParseError> {
@@ -3708,7 +3252,7 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         min_rate_hz: yaml_rate_bound(yaml, "min_rate", ctx, Context::Endpoint)?,
         max_rate_hz: yaml_rate_bound(yaml, "max_rate", ctx, Context::Endpoint)?,
         max_age: yaml_bound(yaml, "max_age", ctx, Context::Endpoint)?,
-        state: yaml_bool(yaml, spelled_key(yaml, ctx, "state", "sampled")?, ctx)?,
+        state: yaml_bool(yaml, "sampled", ctx)?,
         required: yaml_bool(yaml, "required", ctx)?,
         qos: parse_qos(yaml, ctx)?,
         // Filled from the link the endpoint names (`transport::apply_links`).
@@ -3771,7 +3315,7 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         return Err(field_err(
             ctx,
             "buffer",
-            "'buffer' is only meaningful on a subscriber with 'state: true'",
+            "'buffer' is only meaningful on a subscriber with 'sampled: true'",
         ));
     }
     Ok(props)
@@ -4084,8 +3628,8 @@ fn parse_srv_endpoints(
             for (k, v) in hash {
                 let name = yaml_str_owned(k);
                 reject_endpoint_path(ctx, key, &name)?;
-                reject_unknown_keys(v, ctx, Context::SrvEndpoint)?;
                 let sctx = format_path(ctx, &format!("{key}.{name}"));
+                reject_unknown_keys(v, &sctx, Context::SrvEndpoint)?;
                 srv_arrival_curve(v, &sctx)?;
                 let (min_interarrival, budget, budget_period) = parse_input_release(v, &sctx)?;
                 let props = SrvEndpointProps {
@@ -4548,7 +4092,9 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
         min_latency: yaml_bound(yaml, "min_latency", ctx, Context::Path)?,
         miss: parse_miss_spec(yaml, ctx)?,
         safe_state: parse_safe_state(yaml, ctx)?,
-        timer_param: parse_timer_param(yaml, ctx)?,
+        // `trigger.timer.param` / `period_param` are refused since v0.3.36
+        // (play_launch phase 107 A4): the rate reads the parameter itself.
+        timer_param: None,
         timer_rate_source: match &yaml["trigger"]["timer"] {
             t @ Yaml::Hash(_) if t["rate"].is_hash() && ref_text(&t["rate"]["value"]).is_none() => {
                 timer_rate(t, ctx)?.and_then(|(_, src)| src)
@@ -4746,61 +4292,6 @@ fn timer_rate(timer: &Yaml, ctx: &str) -> Result<Option<(f64, Option<BudgetSourc
     };
     Ok(Some((hz, source)))
 }
-
-/// The deprecated `trigger: { timer: { param | period_param } }` (phase 10
-/// B1; deprecated in v0.3.31, play_launch phase 107 A4): the parameter of
-/// the path's node a written rate must agree with. Read this release with a
-/// `deprecated-spelling` note; the current form reads the parameter as the
-/// value, `rate: $(param <name>) Hz` or `period: $(param <name>) s`.
-fn parse_timer_param(doc: &Yaml, ctx: &str) -> Result<Option<TimerParam>, ParseError> {
-    let timer = &doc["trigger"]["timer"];
-    if !timer.is_hash() {
-        return Ok(None);
-    }
-    let tctx = &format_path(ctx, "trigger.timer");
-    let written = match (
-        yaml_string(timer, "param", tctx)?,
-        yaml_string(timer, "period_param", tctx)?,
-    ) {
-        (None, None) => None,
-        (Some(r), None) => {
-            note_deprecated(
-                format_path(tctx, "param"),
-                "param",
-                "rate: $(param <name>) Hz",
-                TIMER_PARAM_NOTE,
-            );
-            Some(TimerParam::Rate(ParamBinding::Own(r)))
-        }
-        (None, Some(p)) => {
-            note_deprecated(
-                format_path(tctx, "period_param"),
-                "period_param",
-                "period: $(param <name>) s",
-                TIMER_PARAM_NOTE,
-            );
-            Some(TimerParam::Period(ParamBinding::Own(p)))
-        }
-        (Some(_), Some(_)) => {
-            return Err(field_err(
-                tctx,
-                "period_param",
-                "a timer is bound to ONE parameter: its rate (`param`, Hz) or its period \
-                 (`period_param`, seconds), not both",
-            ));
-        }
-    };
-    // The read form (`rate: $(param <name>) Hz`) binds nothing here: the
-    // rate IS the parameter's value, so the agreement `timer-param` checks
-    // holds by construction.
-    Ok(written)
-}
-
-/// Why a timer's `param`/`period_param` is deprecated (play_launch phase
-/// 107 A4).
-const TIMER_PARAM_NOTE: &str = "the value grammar reads a parameter directly, so the timer \
-     states its number once, read from the launch tree; `migrate` rewrites the key and the \
-     rate it was bound to";
 
 // ── Sync ──
 
@@ -5054,37 +4545,16 @@ fn count_bound(context: Context, key: &str, c: DropCount) -> Bound {
 
 /// The weakly-hard count of a `drop:` or `miss:` block (Bernat, Burns and
 /// Llamosí 2001: at most `m` in any `K` consecutive), written `max: m, in:
-/// K` since v0.3.32 (play_launch phase 107 N1), or as the old `"m / K"`
-/// string under `old` (`max_count`, `tolerate`), read with a warning.
+/// K` since v0.3.32 (play_launch phase 107 N1). The old `"m / K"` string
+/// (`max_count`, `tolerate`) is a refused row since v0.3.36.
 fn weakly_hard_count(
     section: &Yaml,
     ctx: &str,
     context: Context,
-    old: &'static str,
 ) -> Result<Option<Bound>, ParseError> {
     let max = yaml_count_at(section, "max", ctx)?;
     let within = yaml_count_at(section, "in", ctx)?;
     let written_new = !section["max"].is_badvalue() || !section["in"].is_badvalue();
-    if !section[old].is_badvalue() {
-        if written_new {
-            return Err(field_err(
-                ctx,
-                old,
-                &format!(
-                    "`{old}:` is the old spelling of `max:` with `in:` -- write `max:` and \
-                     `in:` alone"
-                ),
-            ));
-        }
-        note_deprecated(format_path(ctx, old), old, "max + in", WEAKLY_HARD_NOTE);
-        return yaml_string(section, old, ctx)?
-            .map(|s| {
-                s.parse::<DropCount>()
-                    .map_err(|e| field_err(ctx, old, &e.to_string()))
-            })
-            .transpose()
-            .map(|c| c.map(|c| count_bound(context, "max", c)));
-    }
     match (max, within) {
         (None, None) if !written_new => Ok(None),
         // Read from the launch tree, no value yet: unknown.
@@ -5123,10 +4593,6 @@ fn weakly_hard_count(
     }
 }
 
-/// Why `max_count` and `tolerate` became `max` + `in`.
-const WEAKLY_HARD_NOTE: &str = "a drop bound and a miss bound are one weakly-hard constraint \
-     (at most m in any K consecutive), written alike: `max: m, in: K`; `migrate` rewrites it";
-
 fn parse_drop_spec(doc: &Yaml, key: &str, ctx: &str) -> Result<Option<DropSpec>, ParseError> {
     let section = &doc[key];
     if section.is_badvalue() {
@@ -5145,7 +4611,7 @@ fn parse_drop_spec(doc: &Yaml, key: &str, ctx: &str) -> Result<Option<DropSpec>,
     // Full form: { max: 5, in: 100, max_consecutive: 3 } (since v0.3.32;
     // `max_count: "5 / 100"` before, read with a warning).
     reject_unknown_keys(section, ctx, Context::Drop)?;
-    let max_count = weakly_hard_count(section, ctx, Context::Drop, "max_count")?;
+    let max_count = weakly_hard_count(section, ctx, Context::Drop)?;
     let max_consecutive = yaml_count_at(section, "max_consecutive", ctx)?
         .map(|n| spelled(Context::Drop, "max_consecutive", Quantity::Count(n)));
 
@@ -5388,42 +4854,16 @@ fn parse_miss_spec(doc: &Yaml, ctx: &str) -> Result<Option<MissSpec>, ParseError
         }));
     }
     reject_unknown_keys(section, ctx, Context::Miss)?;
-    let tolerate = weakly_hard_count(section, ctx, Context::Miss, "tolerate")?;
-    if !section["action"].is_badvalue() {
-        note_deprecated(
-            format_path(ctx, "action"),
-            "action",
-            REALIZATION_DEADLINE_POLICY,
-            REALIZATION_NOTE,
-        );
-    }
-    let action = match yaml_string(section, "action", ctx)?.as_deref() {
-        None => None,
-        Some("continue") => Some(MissAction::Continue),
-        Some("skip_next") => Some(MissAction::SkipNext),
-        Some("abort") => Some(MissAction::Abort),
-        Some(other) => {
-            return Err(field_err(
-                ctx,
-                "action",
-                &format!("unknown action '{other}' — expected `continue`, `skip_next` or `abort`"),
-            ));
-        }
-    };
+    let tolerate = weakly_hard_count(section, ctx, Context::Miss)?;
+    // `action` is a refused row since v0.3.36 (play_launch phase 107 C):
+    // the platform file's `deadline_policy`, folded by
+    // `Manifest::apply_realization`.
     Ok(Some(MissSpec {
         tolerate,
-        consecutive: yaml_count_at(
-            section,
-            spelled_key(section, ctx, "consecutive", "max_consecutive")?,
-            ctx,
-        )?
-        .map(|n| spelled(Context::Miss, "max_consecutive", Quantity::Count(n))),
-        action_from: if action.is_some() {
-            Realized::Contract
-        } else {
-            Realized::Unstated
-        },
-        action,
+        consecutive: yaml_count_at(section, "max_consecutive", ctx)?
+            .map(|n| spelled(Context::Miss, "max_consecutive", Quantity::Count(n))),
+        action_from: Realized::Unstated,
+        action: None,
     }))
 }
 
@@ -5650,10 +5090,10 @@ mod tests {
     #[test]
     fn a_wrong_type_is_rejected_not_read_as_absent() {
         let cases: &[(&str, &str)] = &[
-            // an integer where a "N / W" string is expected
+            // a string where a count is expected
             (
-                "topics:\n  t:\n    type: T\n    drop: { max_count: 5 }\n",
-                "expected a string, got an integer",
+                "topics:\n  t:\n    type: T\n    drop: { max: five, in: 5 }\n",
+                "expected a non-negative integer",
             ),
             // a quoted number
             (
@@ -5695,14 +5135,11 @@ mod tests {
     #[test]
     fn a_type_error_carries_its_path() {
         let err = super::parse_manifest_str(
-            "event_chains:\n  clean:\n    output: [o]\n    drop: { max_count: 5 }\n",
+            "event_chains:\n  clean:\n    output: [o]\n    drop: { max: five, in: 5 }\n",
         )
         .unwrap_err()
         .to_string();
-        assert!(
-            err.contains("event_chains.clean.drop.max_count"),
-            "got: {err}"
-        );
+        assert!(err.contains("event_chains.clean.drop.max"), "got: {err}");
     }
 
     /// v0.3.15: the legacy `input:` is refused, naming `trigger:`.
@@ -5848,13 +5285,13 @@ hazards:
         }
     }
 
-    /// `acknowledged:` (v0.2.3, play_launch phase 85 D8): a root list of
+    /// `deviations:` (v0.2.3, play_launch phase 85 D8): a root list of
     /// `{ rule, at, reason }`, every key required and non-empty, unknown keys
     /// and wrong types refused like everywhere else.
     #[test]
     fn acknowledged_is_a_root_list_of_rule_at_reason() {
         let m = super::parse_manifest_str(
-            "acknowledged:\n  - { rule: reaction-unguarded, at: hazards.h.reaction, reason: kept on purpose }\n  - rule: derivable-rate\n    at: topics./a.rate_hz\n    reason: the island keeps it\n",
+            "deviations:\n  - { rule: reaction-unguarded, at: hazards.h.reaction, reason: kept on purpose }\n  - rule: derivable-rate\n    at: topics./a.rate_hz\n    reason: the island keeps it\n",
         )
         .unwrap();
         assert_eq!(m.acknowledged.len(), 2);
@@ -5967,19 +5404,26 @@ hazards:
     }
 
     /// v0.1.68 (nano-ros RFC-0108 D1): an input's release bound,
-    /// `min_interarrival` and `budget` + `budget_period`, on a subscriber and
-    /// on a service server. A budget needs its period, and a period its
-    /// budget; neither belongs on a publisher or a client.
+    /// `arrival_curve.min_interarrival`, on a subscriber and on a service
+    /// server, and a reservation `{ budget, period }` from the platform file
+    /// (since v0.3.35; in the contract refused since v0.3.36). Neither
+    /// belongs on a publisher or a client.
     #[test]
     fn an_inputs_release_bound_is_a_minimum_interarrival_or_a_budget() {
-        let m = super::parse_manifest_str(
-            "nodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, min_interarrival: 50ms }\n\
-             \x20     b: { budget: 2ms, budget_period: 100ms }\n\
+        let mut m = super::parse_manifest_str(
+            "nodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, arrival_curve: { min_interarrival: 50ms } }\n\
+             \x20     b: {}\n\
              \x20     c: { min_rate: 10Hz }\n\
-             \x20   srv:\n      s: { min_interarrival: 100ms }\n\
-             \x20     t: { max_response: 5ms, budget: 1ms, budget_period: 20ms }\n",
+             \x20   srv:\n      s: { arrival_curve: { min_interarrival: 100ms } }\n\
+             \x20     t: { max_response: 5ms }\n",
         )
         .unwrap();
+        let r = super::parse_realization_str(
+            "nodes:\n  n:\n    reservations:\n      sub.b: { budget: 2ms, period: 100ms }\n      srv.t: { budget: 1ms, period: 20ms }\n",
+        )
+        .unwrap();
+        let rep = m.apply_realization(&r, &|_| None);
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
         let n = &m.nodes["n"];
         let ms = |d: Option<Duration>| d.map(|d| d.as_millis_f64());
         assert_eq!(ms(n.subscribers["a"].min_interarrival), Some(50.0));
@@ -5993,39 +5437,23 @@ hazards:
         assert!(n.srv["t"].max_response.is_some());
         for (bad, needle) in [
             (
-                "nodes:\n  n:\n    sub:\n      a: { budget: 2ms }\n",
-                "required beside `budget`",
+                "nodes:\n  n:\n    sub:\n      a: { budget: 2ms, budget_period: 100ms }\n",
+                "Refused since v0.3.36",
             ),
             (
-                "nodes:\n  n:\n    srv:\n      s: { budget: 2ms }\n",
-                "required beside `budget`",
-            ),
-            (
-                "nodes:\n  n:\n    sub:\n      a: { budget_period: 100ms }\n",
-                "is the period of a `budget`",
-            ),
-            (
-                "nodes:\n  n:\n    sub:\n      a: { budget: 200ms, budget_period: 100ms }\n",
-                "cannot run longer than its period",
-            ),
-            (
-                "nodes:\n  n:\n    sub:\n      a: { min_interarrival: 0ms }\n",
+                "nodes:\n  n:\n    sub:\n      a: { arrival_curve: { min_interarrival: 0ms } }\n",
                 "must be a duration > 0",
             ),
             (
-                "nodes:\n  n:\n    sub:\n      a: { min_interarrival: 50 }\n",
+                "nodes:\n  n:\n    sub:\n      a: { arrival_curve: { min_interarrival: 50 } }\n",
                 "has no unit",
             ),
             (
-                "nodes:\n  n:\n    pub:\n      o: { min_interarrival: 50ms }\n",
+                "nodes:\n  n:\n    pub:\n      o: { arrival_curve: { min_interarrival: 50ms } }\n",
                 "bounds the arrivals at an INPUT",
             ),
             (
-                "nodes:\n  n:\n    cli:\n      c: { budget: 1ms, budget_period: 10ms }\n",
-                "bounds the arrivals at an INPUT",
-            ),
-            (
-                "nodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, min_interarrival: 150ms }\n",
+                "nodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, arrival_curve: { min_interarrival: 150ms } }\n",
                 "cannot arrive both that often and that seldom",
             ),
         ] {
@@ -6271,8 +5699,7 @@ hazards:
     /// case per key, each naming its replacement.
     #[test]
     fn s3_every_old_spelling_is_refused_naming_its_replacement() {
-        let sv = "        safe_state: { emits: o, settle: { decel: d, jerk: j, supervise: { reaction: r, mechanism: timer, observes: h/k } } }\n";
-        let early = "        safe_state: { emits: o, settle: { decel: d, jerk: j, supervise: { reaction: r, mechanism: timer, observes: { input: h/k }, early: { within: 1s, drop: 1 m/s } } } }\n";
+        let sv = "        safe_state: { emits: o, settle: { decel: d, jerk: j, supervise: { reaction: r, observes: h/k } } }\n";
         let path = |body: &str| {
             format!(
                 "nodes:\n  n:\n    sub:\n      a: {{}}\n    pub:\n      o: {{}}\n    paths:\n      p:\n        trigger: {{ input: [a] }}\n        output: [o]\n{body}"
@@ -6345,7 +5772,6 @@ hazards:
                 "link",
             ),
             (path(sv), "observes: { input: h/k }"),
-            (path(early), "decrease:"),
         ];
         for (yaml, needle) in &cases {
             let err = super::parse_manifest_str(yaml).expect_err(yaml).to_string();
@@ -6354,6 +5780,13 @@ hazards:
                 "{yaml}: {err}"
             );
         }
+        // `early.drop`, in the platform file's supervision since v0.3.34.
+        let e = super::parse_realization_str(
+            "nodes:\n  op:\n    supervise:\n      paths.stop.safe_state.settle: { early: { within: 1s, drop: 1 m/s } }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("decrease:"), "{e}");
     }
 
     /// S3 (v0.3.19): a hazard either leaves a mode or reacts by a chain; a
@@ -6461,11 +5894,10 @@ nodes:
     sub:
       obstacles:
         max_age: 60ms
-        on_violation:
+        fault_reaction:
           on: [late, omission]
           reaction: emergency_stop
           within: 20ms
-          mechanism: diagnostics
     pub:
       brake_cmd: {}
     paths:
@@ -6491,7 +5923,8 @@ nodes:
         assert_eq!(ov.on, vec![FaultKind::Late, FaultKind::Omission]);
         assert_eq!(ov.reaction, "emergency_stop");
         assert_eq!(ov.within.ms().unwrap(), 20.0);
-        assert_eq!(ov.mechanism, DetectMechanism::Diagnostics);
+        // The mechanism is the platform file's since v0.3.34 (phase 107 C).
+        assert_eq!(ov.mechanism_from, Realized::Unstated);
         let ss = m.nodes["brake"].paths["emergency_stop"]
             .safe_state
             .as_ref()
@@ -6542,15 +5975,11 @@ nodes:
                 "a list or a single name",
             ),
             (
-                "nodes:\n  n:\n    sub:\n      a:\n        on_violation: { on: [value], reaction: r }\n",
+                "nodes:\n  n:\n    sub:\n      a:\n        fault_reaction: { on: [value], reaction: r }\n",
                 "not a fault class",
             ),
             (
-                "nodes:\n  n:\n    sub:\n      a:\n        on_violation: { on: [late], reaction: r, mechanism: magic }\n",
-                "not a detection mechanism",
-            ),
-            (
-                "nodes:\n  n:\n    sub:\n      a:\n        on_violation: { on: [late] }\n",
+                "nodes:\n  n:\n    sub:\n      a:\n        fault_reaction: { on: [late] }\n",
                 "required",
             ),
             (
@@ -6698,7 +6127,7 @@ nodes:
       initial_pose:
         required: true
       regularization_pose:
-        state: true
+        sampled: true
     pub:
       ndt_pose:
         min_rate: 10Hz
@@ -6777,7 +6206,8 @@ event_chains:
     trigger: { input: [sensor_points] }
     output: [ndt_pose]
     drop:
-      max_count: 10 / 100
+      max: 10
+      in: 100
       max_consecutive: 5
 "#;
         let m = parse_manifest_str(yaml).unwrap();
@@ -7174,9 +6604,9 @@ nodes:
         min_latency: 6ms
         max_jitter: 4ms
         miss:
-          tolerate: 2 / 100
-          consecutive: 1
-          action: skip_next
+          max: 2
+          in: 100
+          max_consecutive: 1
       to_masks:
         trigger: { input: [image] }
         output: [masks]
@@ -7208,7 +6638,8 @@ topics:
         let tol = miss.tolerate.count_per().expect("tolerate: parsed");
         assert_eq!((tol.n, tol.w), (2, 100));
         assert_eq!(miss.consecutive.count(), Some(1));
-        assert_eq!(miss.action, Some(MissAction::SkipNext));
+        // The action is the platform file's `deadline_policy` (v0.3.34).
+        assert_eq!(miss.action, None);
 
         let ex = &d
             .concurrency
@@ -7247,18 +6678,17 @@ topics:
         }
     }
 
-    /// An unknown `miss.action` is an error, not a silent `continue`. A
+    /// An unknown deadline policy is an error, not a silent `continue`. A
     /// vocabulary where a misspelt action quietly becomes the default is worse
     /// than one that offers fewer actions.
     #[test]
     fn an_unknown_miss_action_is_rejected() {
-        let yaml = "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        \
-                    output: [o]\n        miss: { action: kill_it }\n";
-        let err = parse_manifest_str(yaml).unwrap_err().to_string();
-        assert!(
-            err.contains("kill_it") && err.contains("skip_next"),
-            "got: {err}"
-        );
+        // Since v0.3.36 the platform file's `deadline_policy` (phase 107 C).
+        let err =
+            super::parse_realization_str("nodes:\n  n:\n    deadline_policy: { p: kill_it }\n")
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("skip_next"), "got: {err}");
     }
 
     /// `miss: "2 / 100"` is the same shorthand `drop:` accepts — same
@@ -7329,12 +6759,12 @@ modes:
   takeover_request:
     requires: [hpc_alive]
     reaction: island.tor
-    min_dwell: { duration: 10s, param: mrm_handler.takeover_request_timeout }
-    exit: { holds: driver_took_over, to: manual }
+    dwell: { min: 10s, param: mrm_handler.takeover_request_timeout }
+    transitions: [{ to: manual, guard: { holds: driver_took_over } }]
   comfortable_stop:
     requires: [hpc_alive]
     reaction: island.comfortable_stop
-    min_dwell: 30s
+    dwell: { min: 30s }
   manual: {}
 nodes:
   op:
@@ -7579,7 +7009,8 @@ nodes:
                 "{e}"
             );
         }
-        let new = parse_manifest_str("version: 1\nmodes:\n  m:\n    min_dwell: 10s\n").unwrap();
+        let new =
+            parse_manifest_str("version: 1\nmodes:\n  m:\n    dwell: { min: 10s }\n").unwrap();
         assert!(new.modes["m"].min_dwell.is_some());
     }
 
@@ -7655,21 +7086,24 @@ nodes:
     #[test]
     fn independence_names_deployment_facts() {
         let ok = parse_manifest_str(
-            "version: 1\nindependence:\n  - of: [/a, /b]\n    not_sharing: [process, cpus, process]\n",
+            "version: 1\nindependence:\n  - of: [/a, /b]\n    coupling_factors: [process, cpus, process]\n",
         )
         .unwrap();
         assert_eq!(
             ok.independence[0].not_sharing,
             vec![SharedFact::Process, SharedFact::Cpus]
         );
-        let e = err_of("version: 1\nindependence:\n  - of: [/a, /b]\n    not_sharing: [host]\n");
+        let e =
+            err_of("version: 1\nindependence:\n  - of: [/a, /b]\n    coupling_factors: [host]\n");
         assert!(
             e.contains("one resolved model runs on one host") || e.contains("one host"),
             "{e}"
         );
-        let e = err_of("version: 1\nindependence:\n  - of: [/a]\n    not_sharing: [process]\n");
+        let e =
+            err_of("version: 1\nindependence:\n  - of: [/a]\n    coupling_factors: [process]\n");
         assert!(e.contains("at least two"), "{e}");
-        let e = err_of("version: 1\nindependence:\n  - of: [/a, /b]\n    not_sharing: [power]\n");
+        let e =
+            err_of("version: 1\nindependence:\n  - of: [/a, /b]\n    coupling_factors: [power]\n");
         assert!(e.contains("accepted: process, container, cpus"), "{e}");
         let e = err_of("version: 1\nindependence:\n  - of: [/a, /b]\n");
         assert!(
@@ -7722,28 +7156,28 @@ nodes:
     #[test]
     fn a_dwell_is_positive_and_names_its_parameter() {
         let m = |mode: &str| format!("version: 1\nmodes:\n  m:\n{mode}");
-        let e = err_of(&m("    min_dwell: 10\n"));
+        let e = err_of(&m("    dwell: { min: 10 }\n"));
         assert!(
-            e.contains("modes.m.min_dwell") && e.contains("no unit"),
+            e.contains("modes.m.dwell.min") && e.contains("no unit"),
             "{e}"
         );
-        let e = err_of(&m("    min_dwell: 0s\n"));
+        let e = err_of(&m("    dwell: { min: 0s }\n"));
         assert!(e.contains("a dwell of zero is no dwell"), "{e}");
-        let e = err_of(&m("    min_dwell: { param: h.p }\n"));
+        let e = err_of(&m("    dwell: { param: h.p }\n"));
         assert!(
-            e.contains("modes.m.min_dwell.duration") && e.contains("required"),
+            e.contains("modes.m.dwell.min") && e.contains("required"),
             "{e}"
         );
         let e = err_of(&m(
-            "    min_dwell: { duration: 10s, param: takeover_request_timeout }\n",
+            "    dwell: { min: 10s, param: takeover_request_timeout }\n",
         ));
         assert!(e.contains("<node>.<parameter>"), "{e}");
-        let e = err_of(&m("    min_dwell: { duration: 10s, parameter: h.p }\n"));
-        assert!(e.contains("accepted here: duration, param"), "{e}");
+        let e = err_of(&m("    dwell: { min: 10s, parameter: h.p }\n"));
+        assert!(e.contains("accepted here: max, min, param"), "{e}");
         // A parameter name may itself contain dots; the node is the first
         // segment.
         let ok = parse_manifest_str(&m(
-            "    min_dwell: { duration: 500ms, param: mrm_handler.turning_hazard_on.emergency }\n",
+            "    dwell: { min: 500ms, param: mrm_handler.turning_hazard_on.emergency }\n",
         ))
         .unwrap();
         let p = ok.modes["m"].min_dwell.clone().unwrap().param.unwrap();
@@ -7756,20 +7190,18 @@ nodes:
     #[test]
     fn an_exit_needs_a_window_and_both_ends() {
         let m = |mode: &str| format!("version: 1\nmodes:\n  m:\n{mode}");
-        let e = err_of(&m("    exit: { holds: driver, to: manual }\n"));
+        let e = err_of(&m(
+            "    transitions: [{ to: manual, guard: { holds: driver } }]\n",
+        ));
         assert!(e.contains("only for a level with a `dwell:`"), "{e}");
-        let e = err_of(&m("    min_dwell: 10s\n    exit: { holds: driver }\n"));
-        assert!(
-            e.contains("modes.m.exit.to") && e.contains("required"),
-            "{e}"
-        );
-        let e = err_of(&m("    min_dwell: 10s\n    exit: { to: manual }\n"));
-        assert!(
-            e.contains("modes.m.exit.holds") && e.contains("required"),
-            "{e}"
-        );
-        let e = err_of(&m("    min_dwell: 10s\n    exit: manual\n"));
-        assert!(e.contains("expected a mapping"), "{e}");
+        let e = err_of(&m(
+            "    dwell: { min: 10s }\n    transitions: [{ guard: { holds: driver } }]\n",
+        ));
+        assert!(e.contains("to") && e.contains("required"), "{e}");
+        let e = err_of(&m(
+            "    dwell: { min: 10s }\n    transitions: [{ to: manual }]\n",
+        ));
+        assert!(e.contains("guard") && e.contains("required"), "{e}");
     }
 
     /// v0.1.59 (phase 90 G4): `exit.on` became `exit.holds`, so `on` names
@@ -7777,47 +7209,51 @@ nodes:
     /// the new one.
     #[test]
     fn exit_on_is_refused_naming_holds() {
-        let m = |exit: &str| format!("version: 1\nmodes:\n  m:\n    min_dwell: 10s\n{exit}");
-        let new = parse_manifest_str(&m("    exit: { holds: driver, to: manual }\n")).unwrap();
+        let m = |exit: &str| format!("version: 1\nmodes:\n  m:\n    dwell: {{ min: 10s }}\n{exit}");
+        let new = parse_manifest_str(&m(
+            "    transitions: [{ to: manual, guard: { holds: driver } }]\n",
+        ))
+        .unwrap();
         assert_eq!(new.modes["m"].exit.clone().unwrap().holds, "driver");
         let e = err_of(&m("    exit: { on: driver, to: manual }\n"));
-        assert!(e.contains("`holds:`") && e.contains("v0.3.15"), "{e}");
+        assert!(
+            e.contains("Refused since v0.3.36") && e.contains("transitions"),
+            "{e}"
+        );
     }
 
     /// v0.3.18 (rlm#3): a dwell may be a range. `min` is the promise and
     /// sits in the bound; `max` is what the levels below are charged.
     #[test]
     fn a_dwell_may_be_a_range() {
-        let m = |d: &str| format!("version: 1\nmodes:\n  m:\n    min_dwell: {d}\n");
+        let m = |d: &str| format!("version: 1\nmodes:\n  m:\n    dwell: {d}\n");
         let ok = parse_manifest_str(&m(
-            "{ duration: { min: 8s, max: 15s }, param: n.t_hold, source: requirement }",
+            "{ min: 8s, max: 15s, param: n.t_hold, source: requirement }",
         ))
         .unwrap();
         let md = &ok.modes["m"];
         assert_eq!(md.dwell_min_ms(), Some(8000.0));
         assert_eq!(md.dwell_charged_ms(), Some(15000.0));
         assert!(md.min_dwell.as_ref().unwrap().param.is_some());
-        let single = parse_manifest_str(&m("10s")).unwrap();
+        let single = parse_manifest_str(&m("{ min: 10s }")).unwrap();
         assert_eq!(single.modes["m"].dwell_charged_ms(), Some(10000.0));
-        let e = err_of(&m("{ duration: { min: 15s, max: 8s } }"));
+        let e = err_of(&m("{ min: 15s, max: 8s }"));
         assert!(e.contains("below `min`"), "{e}");
-        let e = err_of(&m("{ duration: { min: 8s } }"));
-        assert!(
-            e.contains("min_dwell.duration.max") && e.contains("required"),
-            "{e}"
-        );
-        let e = err_of(&m("{ duration: { min: 0s, max: 8s } }"));
+        let e = err_of(&m("{ min: 0s, max: 8s }"));
         assert!(e.contains("no dwell"), "{e}");
-        let e = err_of(&m("{ duration: { min: 8s, max: 15s, mid: 10s } }"));
+        let e = err_of(&m("{ min: 8s, max: 15s, mid: 10s }"));
         assert!(e.contains("mid"), "{e}");
     }
 
-    /// v0.3.18 (rlm#3, #4, #6): `advance`, `requires_lost` and `within`.
+    /// v0.3.18 (rlm#3, #4, #6): leaving a dwell early (a transition to the
+    /// next level), a required loss and `within`.
     #[test]
     fn a_level_may_advance_require_a_loss_and_state_a_deadline() {
-        let m = |body: &str| format!("version: 1\nmodes:\n  m:\n{body}");
-        let ok = parse_manifest_str(&m("    min_dwell: 10s\n    advance: { holds: exhausted }\n\
-             \x20   requires: [cam]\n    requires_lost: [hpc]\n    within: { duration: 70ms, source: requirement }\n"))
+        let m = |body: &str| {
+            format!("version: 1\nmodes:\n  a: {{ fallback: [m, n] }}\n  n: {{}}\n  m:\n{body}")
+        };
+        let ok = parse_manifest_str(&m("    dwell: { min: 10s }\n    transitions: [{ to: n, guard: { holds: exhausted } }]\n\
+             \x20   requires: [cam, { lost: hpc }]\n    within: { duration: 70ms, source: requirement }\n"))
         .unwrap();
         let md = &ok.modes["m"];
         assert_eq!(md.advance.as_ref().unwrap().holds, "exhausted");
@@ -7828,26 +7264,25 @@ nodes:
             bare.modes["m"].within.as_ref().and_then(Bound::ms),
             Some(2000.0)
         );
-        let e = err_of(&m("    advance: { holds: exhausted }\n"));
+        let e = err_of(&m(
+            "    transitions: [{ to: n, guard: { holds: exhausted } }]\n",
+        ));
         assert!(e.contains("only for a level with a `dwell:`"), "{e}");
-        let e = err_of(&m("    requires: [hpc]\n    requires_lost: hpc\n"));
-        assert!(e.contains("required both held and lost"), "{e}");
-        let e = err_of(&m("    min_dwell: 10s\n    advance: { on: exhausted }\n"));
-        assert!(e.contains("modes.m.advance"), "{e}");
+        let e = err_of(&m("    requires: [hpc, { lost: hpc }]\n"));
+        assert!(e.contains("held and lost"), "{e}");
+        let e = err_of(&m(
+            "    dwell: { min: 10s }\n    transitions: [{ to: n, guard: { on: exhausted } }]\n",
+        ));
+        assert!(e.contains("modes.m.transitions[0]"), "{e}");
     }
 
     /// play_launch phase 107 D (v0.3.33): `dwell:`, `transitions:` and a
-    /// `{ lost: }` item of `requires:` parse to what the old keys did, and
-    /// each old key is noted for the consumer's warning.
+    /// `{ lost: }` item of `requires:` (the old keys are refused since
+    /// v0.3.36).
     #[test]
     fn modes_are_guarded_transitions() {
         let new = "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    dwell: { min: 8s, max: 15s, param: h.t }\n    transitions:\n      - { to: manual, guard: { holds: driver } }\n      - { to: hold, guard: { holds: margin } }\n  hold:\n    requires: [steer, { lost: hpc }]\n    dwell: { min: 2s }\n  stop: {}\n  manual: {}\n";
-        let old = "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    min_dwell: { duration: { min: 8s, max: 15s }, param: h.t }\n    exit: { holds: driver, to: manual }\n    advance: { holds: margin }\n  hold:\n    requires: [steer]\n    requires_lost: [hpc]\n    min_dwell: 2s\n  stop: {}\n  manual: {}\n";
-        let (n, o) = (
-            parse_manifest_str(new).unwrap(),
-            parse_manifest_str(old).unwrap(),
-        );
-        assert_eq!(format!("{:?}", n.modes), format!("{:?}", o.modes));
+        let n = parse_manifest_str(new).unwrap();
         let t = &n.modes["takeover"];
         assert_eq!(t.exit.as_ref().unwrap().to, "manual");
         assert_eq!(t.advance.as_ref().unwrap().holds, "margin");
@@ -7857,12 +7292,6 @@ nodes:
             n.deprecated_spellings.is_empty(),
             "{:?}",
             n.deprecated_spellings
-        );
-        let mut olds: Vec<_> = o.deprecated_spellings.iter().map(|d| d.old).collect();
-        olds.sort_unstable();
-        assert_eq!(
-            olds,
-            ["advance", "exit", "min_dwell", "min_dwell", "requires_lost"]
         );
         assert!(
             n.bounds().iter().any(|(p, _)| p == "modes.takeover.dwell"),
@@ -7890,11 +7319,6 @@ nodes:
             e.contains("transitions[1]") && e.contains("at most one"),
             "{e}"
         );
-        // The old key and a transition of the same kind.
-        let e = err_of(&m(
-            "  t:\n    dwell: { min: 2s }\n    exit: { holds: c, to: x }\n    transitions: [{ to: y, guard: { holds: d } }]\n",
-        ));
-        assert!(e.contains("at most one"), "{e}");
         // A guard on a loss.
         let e = err_of(&m(
             "  t:\n    dwell: { min: 2s }\n    transitions: [{ to: x, guard: { lost: c } }]\n",
@@ -7908,9 +7332,6 @@ nodes:
             e.contains("modes.t.transitions[0]") && e.contains("`dwell:`"),
             "{e}"
         );
-        // Both dwell spellings.
-        let e = err_of(&m("  t:\n    dwell: { min: 2s }\n    min_dwell: 2s\n"));
-        assert!(e.contains("write `dwell:` alone"), "{e}");
         // A dwell is a map with `min`.
         let e = err_of(&m("  t:\n    dwell: 2s\n"));
         assert!(e.contains("{ min: <d> }"), "{e}");
@@ -8161,7 +7582,7 @@ hazards:
 modes:
   tor:
     requires: []
-    min_dwell: { duration: 10s, param: n.timeout, source: requirement }
+    dwell: { min: 10s, param: n.timeout, source: requirement }
 links:
   serial:
     max_transport:
@@ -8178,15 +7599,15 @@ nodes:
       a:
         max_age: { duration: 500ms, param: timeout, source: requirement }
         link: serial
-        on_violation:
+        fault_reaction:
           reaction: react
           within: { duration: 149ms, source: derived }
     paths:
       tick:
-        trigger: { timer: { rate: 10Hz, param: update_rate, jitter: { duration: 18ms, source: measured } } }
+        trigger: { timer: { rate: 10Hz, jitter: { duration: 18ms, source: measured } } }
         output: [b]
       slow:
-        trigger: { timer: { rate: 2Hz, period_param: period_s } }
+        trigger: { timer: { period: $(param period_s) s } }
         output: [b]
       react:
         trigger: { input: [a] }
@@ -8208,14 +7629,10 @@ nodes:
         )
         .unwrap();
         let n = &m.nodes["n"];
-        assert_eq!(
-            n.paths["tick"].timer_param,
-            Some(TimerParam::Rate(ParamBinding::Own("update_rate".into())))
-        );
-        assert_eq!(
-            n.paths["slow"].timer_param,
-            Some(TimerParam::Period(ParamBinding::Own("period_s".into())))
-        );
+        // `param`/`period_param` are refused since v0.3.36: the rate reads
+        // the parameter itself, and binds nothing.
+        assert_eq!(n.paths["tick"].timer_param, None);
+        assert_eq!(n.paths["slow"].timer_param, None);
         assert_eq!(
             n.paths["tick"].timer_jitter().and_then(crate::Bound::ms),
             Some(18.0)
@@ -8280,8 +7697,8 @@ nodes:
             ))
         };
         let err = |body: &str| base(body).unwrap_err().to_string();
-        let e = err("        trigger: { timer: { rate: 10Hz, param: r, period_param: p } }\n");
-        assert!(e.contains("not both"), "{e}");
+        let e = err("        trigger: { timer: { rate: 10Hz, param: r } }\n");
+        assert!(e.contains("Refused since v0.3.36"), "{e}");
         let e = err(
             "        trigger: { input: [a] }\n        max_latency: { duration: 5ms, param: x }\n",
         );
@@ -8398,7 +7815,7 @@ nodes:
     /// `detection:` and `deadline_by:`, and `reaction_total` refused.
     #[test]
     fn derived_records_and_the_hazard_interface_parse() {
-        let yaml = "hazards:\n  occlusion:\n    monitors: [/p]\n    on: reported\n    ftti: 1800s\n    reaction: stop\n    detection:\n      duration: 3028.8s\n      source:\n        derived:\n          by: medical.occlusion\n          version: 0.1.0\n          sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n          inputs: { min_rate: 1 mL/h, alarm_threshold: 300 }\n          trace: ['(300 - 20) mmHg * 0.003 mL/mmHg = 0.84 mL', '0.84 mL / 1 mL/h = 50.40 min']\n  reach:\n    monitors: [/c]\n    on: reported\n    deadline_by: machine.iso13855/safety_distance\n    reaction: stop\n";
+        let yaml = "hazards:\n  occlusion:\n    monitors: [/p]\n    on: reported\n    ftti: 1800s\n    reaction: stop\n    fdti:\n      duration: 3028.8s\n      source:\n        derived:\n          by: medical.occlusion\n          version: 0.1.0\n          sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n          inputs: { min_rate: 1 mL/h, alarm_threshold: 300 }\n          trace: ['(300 - 20) mmHg * 0.003 mL/mmHg = 0.84 mL', '0.84 mL / 1 mL/h = 50.40 min']\n  reach:\n    monitors: [/c]\n    on: reported\n    deadline_by: machine.iso13855/safety_distance\n    reaction: stop\n";
         let m = super::parse_manifest_str(yaml).unwrap_or_else(|e| panic!("{e}"));
         let h = &m.hazards["occlusion"];
         let det = h.detection.as_ref().expect("detection");
@@ -8454,7 +7871,7 @@ nodes:
         };
         let rec = |body: &str| {
             hz(&format!(
-                "    detection: {{ duration: 1s, source: {{ derived: {body} }} }}\n"
+                "    fdti: {{ duration: 1s, source: {{ derived: {body} }} }}\n"
             ))
         };
         let e = rec("{ version: 1.0.0 }");
@@ -8486,8 +7903,15 @@ nodes:
     /// v0.3.27).
     #[test]
     fn supervision_keys_parse_and_round_trip() {
-        let yaml = "nodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        max_latency:\n          duration: 149ms\n          source: { measured: { margin: 0.2, terms: { tick: { period: 100ms, max: 14.84ms }, work: { max: 25.04ms } } } }\n          supervise: { reaction: brake, mechanism: timer }\n      brake:\n        trigger: { input: [a] }\n        output: [o]\n        max_latency: { duration: 5ms, source: analysed, supervise: { enters: safe, mechanism: executor } }\n      q:\n        trigger: { input: [a] }\n        output: [o]\n        max_latency: { duration: 9ms, source: { measured: { max: 7ms, margin: 0.2 } } }\n      t:\n        trigger: { timer: { rate: { value: 10Hz, source: allocated } } }\n        output: [o]\n";
-        let m = super::parse_manifest_str(yaml).unwrap_or_else(|e| panic!("{e}"));
+        let yaml = "nodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        max_latency:\n          duration: 149ms\n          source: { measured: { margin: 0.2, terms: { tick: { period: 100ms, max: 14.84ms }, work: { max: 25.04ms } } } }\n          supervise: { reaction: brake }\n      brake:\n        trigger: { input: [a] }\n        output: [o]\n        max_latency: { duration: 5ms, source: analysed, supervise: { enters: safe } }\n      q:\n        trigger: { input: [a] }\n        output: [o]\n        max_latency: { duration: 9ms, source: { measured: { max: 7ms, margin: 0.2 } } }\n      t:\n        trigger: { timer: { rate: { value: 10Hz, source: allocated } } }\n        output: [o]\n";
+        let mut m = super::parse_manifest_str(yaml).unwrap_or_else(|e| panic!("{e}"));
+        // Since v0.3.36 the mechanism is the platform file's (phase 107 C).
+        let r = super::parse_realization_str(
+            "nodes:\n  n:\n    supervise:\n      paths.p.max_latency: { mechanism: timer }\n      paths.brake.max_latency: { mechanism: executor }\n",
+        )
+        .unwrap();
+        let rep = m.apply_realization(&r, &|_| None);
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
         for (old, needle) in [
             ("policy: { unsupervised_measured: error }\n", "--deny"),
             (
@@ -8507,7 +7931,7 @@ nodes:
             Some(Supervision {
                 reaction: SuperviseReaction::Reaction("brake".into()),
                 mechanism: SuperviseMechanism::Timer,
-                mechanism_from: Realized::Contract,
+                mechanism_from: Realized::Platform,
                 observes: None,
                 early: None,
                 resume: None,
@@ -8564,19 +7988,15 @@ nodes:
         };
         for (extra, needle) in [
             (
-                "        max_latency: { duration: 5ms, supervise: { mechanism: timer } }\n",
+                "        max_latency: { duration: 5ms, supervise: {} }\n",
                 "required: what a miss starts",
             ),
             (
-                "        max_latency: { duration: 5ms, supervise: { reaction: r, enters: m, mechanism: timer } }\n",
+                "        max_latency: { duration: 5ms, supervise: { reaction: r, enters: m } }\n",
                 "not both",
             ),
             (
-                "        max_latency: { duration: 5ms, supervise: { reaction: r, mechanism: thread } }\n",
-                "not a supervision mechanism",
-            ),
-            (
-                "        max_latency: { duration: 5ms, supervise: { reaction: r, mechanism: timer, within: 1ms } }\n",
+                "        max_latency: { duration: 5ms, supervise: { reaction: r, within: 1ms } }\n",
                 "unknown key",
             ),
             (
@@ -8592,9 +8012,15 @@ nodes:
             .unwrap_err()
             .to_string();
         assert!(e.contains("supervise:"), "{e}");
+        let e = super::parse_realization_str(
+            "nodes:\n  n:\n    supervise:\n      paths.p.max_latency: { mechanism: thread }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("not a supervision mechanism"), "{e}");
         // A window is a least time.
         let e = super::parse_manifest_str(
-            "modes:\n  m: { requires: [/a], min_dwell: { duration: 10s, supervise: { reaction: r, mechanism: timer } } }\n",
+            "modes:\n  m: { requires: [/a], dwell: { min: 10s, supervise: { reaction: r } } }\n",
         )
         .unwrap_err()
         .to_string();
@@ -8612,7 +8038,7 @@ nodes:
     #[test]
     fn a_settle_is_supervised_whole() {
         let m = super::parse_manifest_str(
-            "nodes:\n  op:\n    paths:\n      operate:\n        trigger: { input: [a] }\n        output: [o]\n        safe_state:\n          emits: o\n          settle:\n            decel: d\n            jerk: j\n            response: { duration: 943ms, source: { measured: { max: 785.43ms, n: 3, margin: 0.2 } } }\n            supervise: { enters: emergency_stop, mechanism: timer, observes: { input: h/kinematic_state } }\n      lit:\n        trigger: { input: [a] }\n        output: [o]\n        safe_state: { emits: o, settle: { duration: 2s, supervise: { reaction: operate, mechanism: executor } } }\n",
+            "nodes:\n  op:\n    paths:\n      operate:\n        trigger: { input: [a] }\n        output: [o]\n        safe_state:\n          emits: o\n          settle:\n            decel: d\n            jerk: j\n            response: { duration: 943ms, source: { measured: { max: 785.43ms, n: 3, margin: 0.2 } } }\n            supervise: { enters: emergency_stop, observes: { input: h/kinematic_state } }\n      lit:\n        trigger: { input: [a] }\n        output: [o]\n        safe_state: { emits: o, settle: { duration: 2s, supervise: { reaction: operate } } }\n",
         )
         .unwrap();
         let ss = m.nodes["op"].paths["operate"].safe_state.as_ref().unwrap();
@@ -8621,7 +8047,7 @@ nodes:
             sv.reaction,
             SuperviseReaction::Enters("emergency_stop".into())
         );
-        assert_eq!(sv.mechanism, SuperviseMechanism::Timer);
+        assert_eq!(sv.mechanism_from, Realized::Unstated);
         assert_eq!(
             sv.observes.as_ref().map(|o| o.input.as_str()),
             Some("h/kinematic_state")
@@ -8656,15 +8082,15 @@ nodes:
         };
         for (extra, needle) in [
             (
-                "        max_latency: { duration: 5ms, supervise: { reaction: r, mechanism: timer, observes: h/k } }\n",
+                "        max_latency: { duration: 5ms, supervise: { reaction: r, observes: h/k } }\n",
                 "only a settle's",
             ),
             (
-                "        safe_state: { emits: o, settle: { decel: d, jerk: j, response: { duration: 9ms, supervise: { reaction: r, mechanism: timer, observes: h/k } } } }\n",
+                "        safe_state: { emits: o, settle: { decel: d, jerk: j, response: { duration: 9ms, supervise: { reaction: r, observes: h/k } } } }\n",
                 "only a settle's",
             ),
             (
-                "        safe_state: { emits: o, settle: { decel: d, jerk: j, supervise: { reaction: r, mechanism: timer, observes: { input: kinematic_state } } } }\n",
+                "        safe_state: { emits: o, settle: { decel: d, jerk: j, supervise: { reaction: r, observes: { input: kinematic_state } } } }\n",
                 "not `<node>/<subscriber>`",
             ),
         ] {
@@ -8673,25 +8099,17 @@ nodes:
         }
     }
 
-    /// v0.3.2: any `supervise:` takes `resume: { after }`, a count of
+    /// v0.3.2: any supervision takes `resume: { after }`, a count of
     /// periods or a duration; a bare number, zero periods and an unknown
-    /// key are refused.
+    /// key are refused. The platform file's since v0.3.34 (in the contract
+    /// refused since v0.3.36).
     #[test]
     fn a_supervision_takes_a_resume() {
-        let doc = |after: &str| {
-            format!(
-                "nodes:\n  op:\n    paths:\n      p:\n        trigger: {{ input: [a] }}\n        output: [o]\n        max_latency:\n          duration: 10ms\n          source: requirement\n          supervise:\n            reaction: r\n            mechanism: timer\n            resume: {after}\n"
-            )
-        };
         let sv = |after: &str| {
-            parse_manifest_str(&doc(after)).map(|m| {
-                m.nodes["op"].paths["p"]
-                    .max_latency
-                    .clone()
-                    .unwrap()
-                    .supervise
-                    .unwrap()
-            })
+            super::parse_realization_str(&format!(
+                "nodes:\n  op:\n    supervise:\n      paths.p.max_latency: {{ mechanism: timer, resume: {after} }}\n"
+            ))
+            .map(|r| r.nodes["op"].supervise["paths.p.max_latency"].clone())
         };
         assert_eq!(
             sv("{ after: 3 periods }").unwrap().resume,
@@ -8719,16 +8137,24 @@ nodes:
         }
     }
 
-    /// v0.3.1: a settle's `supervise:` takes a response check, `early: {
-    /// within, decrease }` (v0.3.25; `drop` before it, which still reads);
-    /// both are required and carry units, and no other budget takes it.
+    /// v0.3.1: a settle's supervision takes a response check, `early: {
+    /// within, decrease }` (v0.3.25); both are required and carry units.
+    /// The platform file's since v0.3.34 (in the contract refused since
+    /// v0.3.36), folded onto the settle's supervision, which keeps
+    /// `observes`.
     #[test]
     fn a_supervised_settle_takes_an_early_check() {
         use crate::types::EarlyCheck;
-        let m = super::parse_manifest_str(
-            "nodes:\n  op:\n    paths:\n      operate:\n        trigger: { input: [a] }\n        output: [o]\n        safe_state:\n          emits: o\n          settle:\n            decel: d\n            jerk: j\n            response: 319ms\n            supervise:\n              reaction: r\n              mechanism: timer\n              observes: { input: h/kinematic_state, reached: { field: twist.twist.linear.x, le: 0.01 } }\n              early: { within: 1019ms, decrease: 0.54 km/h }\n",
+        let mut m = super::parse_manifest_str(
+            "nodes:\n  op:\n    paths:\n      operate:\n        trigger: { input: [a] }\n        output: [o]\n        safe_state:\n          emits: o\n          settle:\n            decel: d\n            jerk: j\n            response: 319ms\n            supervise:\n              reaction: r\n              observes: { input: h/kinematic_state, reached: { field: twist.twist.linear.x, le: 0.01 } }\n",
         )
         .unwrap();
+        let r = super::parse_realization_str(
+            "nodes:\n  op:\n    supervise:\n      paths.operate.safe_state.settle: { mechanism: timer, early: { within: 1019ms, decrease: 0.54 km/h } }\n",
+        )
+        .unwrap();
+        let rep = m.apply_realization(&r, &|_| None);
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
         let ss = m.nodes["op"].paths["operate"].safe_state.as_ref().unwrap();
         let sv = ss.settle_supervise.as_ref().unwrap();
         let early: &EarlyCheck = sv.early.as_ref().unwrap();
@@ -8738,81 +8164,73 @@ nodes:
         let o = sv.observes.as_ref().unwrap();
         assert_eq!(o.input, "h/kinematic_state");
         assert_eq!(o.reached.as_ref().unwrap().field, "twist.twist.linear.x");
-        assert!(
-            m.deprecated_spellings
-                .iter()
-                .all(|d| d.new.starts_with("realization.")),
-            "{:?}",
-            m.deprecated_spellings
-        );
-        // A quantity of another dimension is a decrease too; it is just not a
-        // speed.
-        let p = super::parse_manifest_str(
-            "nodes:\n  op:\n    paths:\n      operate:\n        trigger: { input: [a] }\n        output: [o]\n        safe_state: { emits: o, settle: { duration: 2s, supervise: { reaction: r, mechanism: timer, observes: { input: h/p }, early: { within: 1s, decrease: 5 kPa } } } }\n",
-        )
-        .unwrap();
-        let e = p.nodes["op"].paths["operate"].safe_state.as_ref().unwrap();
-        let e = e.settle_supervise.as_ref().unwrap().early.as_ref().unwrap();
-        assert!(e.speed_mps().is_none());
-        assert!((e.decrease_si - 5000.0).abs() < 1e-9);
-        let node = |extra: &str| {
-            super::parse_manifest_str(&format!(
-                "nodes:\n  n:\n    paths:\n      p:\n        trigger: {{ input: [a] }}\n        output: [o]\n{extra}"
+        assert!(m.deprecated_spellings.is_empty());
+        let early = |e: &str| {
+            super::parse_realization_str(&format!(
+                "nodes:\n  op:\n    supervise:\n      paths.operate.safe_state.settle: {{ early: {e} }}\n"
             ))
-            .map(|_| ())
+            .map(|r| r.nodes["op"].supervise["paths.operate.safe_state.settle"].early.clone())
             .map_err(|e| e.to_string())
         };
-        let settle = |early: &str| {
-            format!(
-                "        safe_state: {{ emits: o, settle: {{ decel: d, jerk: j, supervise: {{ reaction: r, mechanism: timer, observes: {{ input: h/k }}, early: {early} }} }} }}\n"
-            )
-        };
-        for (extra, needle) in [
+        // A quantity of another dimension is a decrease too; it is just not a
+        // speed.
+        let e = early("{ within: 1s, decrease: 5 kPa }").unwrap().unwrap();
+        assert!(e.speed_mps().is_none());
+        assert!((e.decrease_si - 5000.0).abs() < 1e-9);
+        for (bad, needle) in [
+            ("{ decrease: 0.1 m/s }", "required"),
+            ("{ within: 1s }", "required"),
+            ("{ within: 1000, decrease: 0.1 m/s }", "no unit"),
+            ("{ within: 1s, decrease: 0.1 }", "no unit"),
+            ("{ within: 1s, decrease: -1 m/s }", "positive"),
             (
-                "        max_latency: { duration: 5ms, supervise: { reaction: r, mechanism: timer, early: { within: 1s, decrease: 1 m/s } } }\n".to_string(),
-                "only a settle's",
+                "{ within: 1s, decrease: 1 m/s, drop: 1 m/s }",
+                "refused since v0.3.27",
             ),
-            (settle("{ decrease: 0.1 m/s }"), "required"),
-            (settle("{ within: 1s }"), "required"),
-            (settle("{ within: 1000, decrease: 0.1 m/s }"), "no unit"),
-            (settle("{ within: 1s, decrease: 0.1 }"), "no unit"),
-            (settle("{ within: 1s, decrease: -1 m/s }"), "positive"),
-            (settle("{ within: 1s, decrease: 1 m/s, drop: 1 m/s }"), "refused since v0.3.27"),
-            (settle("{ within: 1s, decrease: 1 m/s, at: x }"), "at"),
+            ("{ within: 1s, decrease: 1 m/s, at: x }", "at"),
         ] {
-            let e = node(&extra).unwrap_err();
-            assert!(e.contains(needle), "{extra}: {e}");
+            let e = early(bad).unwrap_err();
+            assert!(e.contains(needle), "{bad}: {e}");
         }
+        // Only a settle's supervision takes one.
+        let mut m = super::parse_manifest_str(
+            "nodes:\n  op:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        max_latency: { duration: 5ms, supervise: { reaction: r } }\n",
+        )
+        .unwrap();
+        let r = super::parse_realization_str(
+            "nodes:\n  op:\n    supervise:\n      paths.p.max_latency: { mechanism: timer, early: { within: 1s, decrease: 1 m/s } }\n",
+        )
+        .unwrap();
+        let rep = m.apply_realization(&r, &|_| None);
+        assert!(
+            rep.notes
+                .iter()
+                .any(|n| matches!(n, crate::realization::RealizationNote::Unusable { .. })),
+            "{:?}",
+            rep.notes
+        );
     }
 
     /// v0.3.27: the old spellings, `observes: <node>/<sub>` and
     /// `early.drop` (read for one release from v0.3.25), are refused, each
-    /// naming its replacement.
+    /// naming its replacement (`early` itself is the platform file's).
     #[test]
     fn a_string_observes_and_drop_are_refused() {
         let settle = |sv: &str| {
             format!(
-                "nodes:\n  op:\n    paths:\n      operate:\n        trigger: {{ input: [a] }}\n        output: [o]\n        safe_state: {{ emits: o, settle: {{ decel: d, jerk: j, supervise: {{ reaction: r, mechanism: timer, {sv} }} }} }}\n"
+                "nodes:\n  op:\n    paths:\n      operate:\n        trigger: {{ input: [a] }}\n        output: [o]\n        safe_state: {{ emits: o, settle: {{ decel: d, jerk: j, supervise: {{ reaction: r, {sv} }} }} }}\n"
             )
         };
-        for (sv, needle) in [
-            (
-                "observes: h/kinematic_state",
-                "write `observes: { input: h/kinematic_state }`",
-            ),
-            (
-                "observes: { input: h/k }, early: { within: 1s, drop: 0.15 m/s }",
-                "Renamed `decrease:`",
-            ),
-        ] {
-            let e = super::parse_manifest_str(&settle(sv))
-                .unwrap_err()
-                .to_string();
-            assert!(
-                e.contains("refused since v0.3.27") && e.contains(needle),
-                "{sv}: {e}"
-            );
-        }
+        let e = super::parse_manifest_str(&settle("observes: h/kinematic_state"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("refused since v0.3.27")
+                && e.contains("write `observes: { input: h/kinematic_state }`"),
+            "{e}"
+        );
+        // `early.drop` is checked in the platform file's supervision, where
+        // `early` lives since v0.3.34 (`s3_every_old_spelling_is_refused...`).
     }
 
     fn qos_err(qos: &str, args: &str) -> String {
@@ -8908,44 +8326,113 @@ nodes:
         assert_eq!(p.timer_rate_unread.as_deref(), Some("$(param period_s) s"));
     }
 
-    /// play_launch phase 107 A1 and A4: the deprecated keys still read
-    /// this release, each noted with its replacement and the reason.
+    /// play_launch phase 107 at R+1 and R+2 (v0.3.36, by decision, as S3):
+    /// every old spelling is a parse error naming its replacement and
+    /// `migrate`, which still rewrites each.
     #[test]
-    fn the_phase_107_deprecations_read_with_a_note() {
-        let m = parse_manifest_str(
-            "nodes:\n  n:\n    sub:\n      a: { budget: 2ms, budget_period: 100ms }\n    srv:\n      t: { budget: 1ms, budget_period: 20ms }\n    paths:\n      p: { trigger: { timer: { rate: 10Hz, param: r } }, output: [b] }\n      q: { trigger: { timer: { rate: 2Hz, period_param: s } }, output: [b] }\n    pub:\n      b: {}\n",
-        )
-        .unwrap();
-        let got: Vec<(&str, &str)> = m
-            .deprecated_spellings
-            .iter()
-            .map(|d| (d.at.as_str(), d.old))
-            .collect();
-        for want in [
-            ("nodes.n.sub.a.budget", "budget"),
-            ("nodes.n.sub.a.budget_period", "budget_period"),
-            ("nodes.n.srv.t.budget", "budget"),
-            ("nodes.n.srv.t.budget_period", "budget_period"),
-            ("nodes.n.paths.p.trigger.timer.param", "param"),
-            ("nodes.n.paths.q.trigger.timer.period_param", "period_param"),
-        ] {
-            assert!(got.contains(&want), "{want:?} not in {got:?}");
+    fn phase_107_every_old_spelling_is_refused_naming_its_replacement() {
+        let sub = |props: &str| format!("nodes:\n  n:\n    sub:\n      a: {props}\n");
+        let path = |props: &str| {
+            format!(
+                "nodes:\n  n:\n    pub:\n      o: {{}}\n    paths:\n      p: {{ trigger: {{ timer: {{ rate: 10Hz{props} }} }}, output: [o] }}\n"
+            )
+        };
+        let mode = |props: &str| {
+            format!(
+                "modes:\n  a: {{ fallback: [m, s] }}\n  m: {{ dwell: {{ min: 1s }}, {props} }}\n  s: {{}}\n"
+            )
+        };
+        let settle = |props: &str| {
+            format!(
+                "nodes:\n  op:\n    pub:\n      cmd: {{}}\n    paths:\n      stop:\n        trigger: {{ timer: {{ rate: 10Hz }} }}\n        output: [cmd]\n        safe_state:\n          emits: cmd\n          settle: {{ duration: 2s, supervise: {{ reaction: stop{props} }} }}\n"
+            )
+        };
+        let cases: Vec<(String, &str, &str)> = vec![
+            ("acknowledged:\n  - { rule: r, at: p, reason: x }\n".into(), "acknowledged", "deviations"),
+            (sub("{ state: true }"), "nodes.n.sub.a.state", "sampled: true"),
+            (sub("{ on_violation: { reaction: r } }"), "nodes.n.sub.a.on_violation", "fault_reaction:"),
+            (sub("{ min_interarrival: 5ms }"), "nodes.n.sub.a.min_interarrival", "arrival_curve"),
+            (
+                "nodes:\n  n:\n    srv:\n      s: { min_interarrival: 5ms }\n".into(),
+                "nodes.n.srv.s.min_interarrival",
+                "arrival_curve",
+            ),
+            (sub("{ budget: 2ms, budget_period: 100ms }"), "nodes.n.sub.a.budget", "reservations"),
+            (sub("{ budget_period: 100ms }"), "nodes.n.sub.a.budget_period", "reservations"),
+            (
+                "nodes:\n  n:\n    srv:\n      s: { budget: 1ms, budget_period: 20ms }\n".into(),
+                "nodes.n.srv.s.budget",
+                "reservations",
+            ),
+            (path(", param: r"), "trigger.timer.param", "$(param <name>) Hz"),
+            (path(", period_param: s"), "trigger.timer.period_param", "$(param <name>) s"),
+            (
+                "topics:\n  /a: { type: T, drop: { max_count: 1 / 5 } }\n".into(),
+                "topics./a.drop.max_count",
+                "max: N, in: W",
+            ),
+            (
+                "nodes:\n  n:\n    pub:\n      o: {}\n    paths:\n      p: { trigger: { timer: { rate: 10Hz } }, output: [o], miss: { tolerate: 1 / 5 } }\n".into(),
+                "miss.tolerate",
+                "max: N, in: W",
+            ),
+            (
+                "nodes:\n  n:\n    pub:\n      o: {}\n    paths:\n      p: { trigger: { timer: { rate: 10Hz } }, output: [o], miss: { max: 1, in: 5, consecutive: 1 } }\n".into(),
+                "miss.consecutive",
+                "max_consecutive",
+            ),
+            (
+                "nodes:\n  n:\n    pub:\n      o: {}\n    paths:\n      p: { trigger: { timer: { rate: 10Hz } }, output: [o], miss: { max: 1, in: 5, action: abort } }\n".into(),
+                "miss.action",
+                "deadline_policy",
+            ),
+            (
+                "hazards:\n  h: { monitors: [/a], ftti: 1s, detection: 100ms, reaction: e }\n".into(),
+                "hazards.h.detection",
+                "fdti",
+            ),
+            (
+                "independence:\n  - { of: [n, m], not_sharing: [process] }\n".into(),
+                "not_sharing",
+                "coupling_factors",
+            ),
+            (
+                "modes:\n  m: { min_dwell: 2s }\n".into(),
+                "modes.m.min_dwell",
+                "dwell: { min, max, param, source }",
+            ),
+            (mode("exit: { holds: c, to: x }"), "modes.m.exit", "transitions"),
+            (mode("advance: { holds: c }"), "modes.m.advance", "transitions"),
+            (
+                "modes:\n  m: { requires_lost: [c] }\n".into(),
+                "modes.m.requires_lost",
+                "{ lost: <capability> }",
+            ),
+            (
+                sub("{ fault_reaction: { reaction: r, mechanism: diagnostics } }"),
+                "fault_reaction.mechanism",
+                "realization",
+            ),
+            (settle(", mechanism: timer"), "supervise.mechanism", "realization"),
+            (
+                settle(", early: { within: 1s, decrease: 1 m/s }"),
+                "supervise.early",
+                "platform file",
+            ),
+            (settle(", resume: { after: 1s }"), "supervise.resume", "platform file"),
+        ];
+        for (src, at, needle) in cases {
+            let err = super::parse_manifest_str(&src).unwrap_err().to_string();
+            assert!(err.contains(at), "{src}: {err}");
+            assert!(err.contains("Refused since v0.3.36"), "{src}: {err}");
+            assert!(err.contains(needle), "{src}: {err}");
+            assert!(err.contains("migrate"), "{src}: {err}");
         }
-        assert!(m.deprecated_spellings.iter().all(|d| !d.note.is_empty()));
-        // Still read: the model sees what it saw.
-        assert_eq!(
-            m.nodes["n"].subscribers["a"].budget.map(|d| d.as_micros()),
-            Some(2000)
-        );
-        assert_eq!(
-            m.nodes["n"].paths["q"].timer_param,
-            Some(TimerParam::Period(ParamBinding::Own("s".into())))
-        );
     }
 
     /// play_launch phase 107 B: `arrival_curve:` holds `min_interarrival`,
     /// alone or beside a token bucket, on a subscriber and (alone) on a
-    /// server; the old place reads with a note; both places are refused.
+    /// server; the old place is refused since v0.3.36.
     #[test]
     fn min_interarrival_is_part_of_the_arrival_curve() {
         let m = super::parse_manifest_str(
@@ -8961,37 +8448,10 @@ nodes:
         assert_eq!(ms(n.srv["s"].min_interarrival), Some(20.0));
         assert!(m.deprecated_spellings.is_empty());
 
-        let old = super::parse_manifest_str(
-            "nodes:\n  n:\n    sub:\n      a: { min_interarrival: 50ms }\n    srv:\n      s: { min_interarrival: 20ms }\n",
-        )
-        .unwrap();
-        assert_eq!(
-            ms(old.nodes["n"].subscribers["a"].min_interarrival),
-            Some(50.0)
-        );
-        let notes: Vec<_> = old
-            .deprecated_spellings
-            .iter()
-            .map(|d| (d.at.as_str(), d.new))
-            .collect();
-        assert_eq!(
-            notes,
-            vec![
-                (
-                    "nodes.n.sub.a.min_interarrival",
-                    "arrival_curve.min_interarrival"
-                ),
-                (
-                    "nodes.n.srv.s.min_interarrival",
-                    "arrival_curve.min_interarrival"
-                ),
-            ]
-        );
-
         for (bad, needle) in [
             (
                 "nodes:\n  n:\n    sub:\n      a: { min_interarrival: 5ms, arrival_curve: { min_interarrival: 5ms } }\n",
-                "written twice",
+                "Refused since v0.3.36",
             ),
             (
                 "nodes:\n  n:\n    sub:\n      a: { arrival_curve: {} }\n",
@@ -9016,8 +8476,8 @@ nodes:
     }
 
     /// play_launch phase 107 N1: a drop and a miss are `{ max, in,
-    /// max_consecutive }`; the old keys read with a note into the same
-    /// bounds, and the new form checks its window.
+    /// max_consecutive }`, and the form checks its window; the old keys
+    /// are refused since v0.3.36.
     #[test]
     fn drop_and_miss_are_one_weakly_hard_shape() {
         let new = super::parse_manifest_str(
@@ -9025,11 +8485,6 @@ nodes:
         )
         .unwrap();
         assert!(new.deprecated_spellings.is_empty());
-        let old = super::parse_manifest_str(
-            "topics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1 }\n",
-        )
-        .unwrap();
-        assert_eq!(new.bounds(), old.bounds());
         let at: Vec<_> = new.bounds().into_iter().map(|(k, _)| k).collect();
         assert_eq!(
             at,
@@ -9038,19 +8493,6 @@ nodes:
                 "nodes.n.paths.p.miss.max_consecutive",
                 "topics./a.drop.max",
                 "topics./a.drop.max_consecutive",
-            ]
-        );
-        let notes: Vec<_> = old
-            .deprecated_spellings
-            .iter()
-            .map(|d| (d.at.as_str(), d.new))
-            .collect();
-        assert_eq!(
-            notes,
-            vec![
-                ("nodes.n.paths.p.miss.tolerate", "max + in"),
-                ("nodes.n.paths.p.miss.consecutive", "max_consecutive"),
-                ("topics./a.drop.max_count", "max + in"),
             ]
         );
         for (bad, needle) in [
@@ -9072,7 +8514,7 @@ nodes:
             ),
             (
                 "topics:\n  /a: { type: T, drop: { max: 1, in: 5, max_count: 1 / 5 } }\n",
-                "old spelling of `max:`",
+                "Refused since v0.3.36",
             ),
         ] {
             let err = super::parse_manifest_str(bad).unwrap_err().to_string();
@@ -9080,74 +8522,20 @@ nodes:
         }
     }
 
-    /// play_launch phase 107 N2-N6: each new key reads, each old one reads
-    /// into the same field with a note, and both is refused.
+    /// play_launch phase 107 N2-N6: each new key reads (the old ones are
+    /// refused since v0.3.36, `phase_107_every_old_spelling_is_refused...`).
     #[test]
-    fn the_standard_names_read_and_the_old_ones_are_noted() {
-        let body = |ack: &str, det: &str, ns: &str, ov: &str, st: &str| {
-            format!(
-                "{ack}:\n  - {{ rule: r, at: p, reason: x }}\nhazards:\n  h: {{ monitors: [/a], ftti: 1s, {det}: 100ms, reaction: e }}\nindependence:\n  - {{ of: [n, m], {ns}: [process] }}\nnodes:\n  n:\n    sub:\n      a: {{ {st}: true, {ov}: {{ on: [late], reaction: r }} }}\n    paths:\n      r:\n        trigger: {{ input: [a] }}\n        output: [o]\n  m: {{}}\n"
-            )
-        };
-        let new = super::parse_manifest_str(&body(
-            "deviations",
-            "fdti",
-            "coupling_factors",
-            "fault_reaction",
-            "sampled",
-        ))
+    fn the_standard_names_read() {
+        let m = super::parse_manifest_str(
+            "deviations:\n  - { rule: r, at: p, reason: x }\nhazards:\n  h: { monitors: [/a], ftti: 1s, fdti: 100ms, reaction: e }\nindependence:\n  - { of: [n, m], coupling_factors: [process] }\nnodes:\n  n:\n    sub:\n      a: { sampled: true, fault_reaction: { on: [late], reaction: r } }\n    paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n  m: {}\n",
+        )
         .unwrap();
-        assert!(new.deprecated_spellings.is_empty());
-        let old = super::parse_manifest_str(&body(
-            "acknowledged",
-            "detection",
-            "not_sharing",
-            "on_violation",
-            "state",
-        ))
-        .unwrap();
-        assert_eq!(new.acknowledged, old.acknowledged);
-        assert_eq!(new.independence, old.independence);
-        assert_eq!(new.bounds(), old.bounds());
-        let (a, b) = (
-            &new.nodes["n"].subscribers["a"],
-            &old.nodes["n"].subscribers["a"],
-        );
+        assert!(m.deprecated_spellings.is_empty());
+        assert_eq!(m.acknowledged.len(), 1);
+        assert_eq!(m.independence.len(), 1);
+        assert_eq!(m.hazards["h"].detection.ms(), Some(100.0));
+        let a = &m.nodes["n"].subscribers["a"];
         assert_eq!(a.state, Some(true));
-        assert_eq!(a.state, b.state);
-        assert_eq!(
-            format!("{:?}", a.on_violation),
-            format!("{:?}", b.on_violation)
-        );
         assert!(a.on_violation.is_some());
-        let mut olds: Vec<_> = old.deprecated_spellings.iter().map(|d| d.old).collect();
-        olds.sort_unstable();
-        assert_eq!(
-            olds,
-            vec![
-                "acknowledged",
-                "detection",
-                "not_sharing",
-                "on_violation",
-                "state"
-            ]
-        );
-        for (bad, needle) in [
-            (
-                "acknowledged: []\ndeviations: []\n",
-                "old spelling of `deviations:`",
-            ),
-            (
-                "nodes:\n  n:\n    sub:\n      a: { state: true, sampled: true }\n",
-                "old spelling of `sampled:`",
-            ),
-            (
-                "nodes:\n  n:\n    sub:\n      a: { on_violation: { reaction: r }, fault_reaction: { reaction: r } }\n",
-                "old spelling of `fault_reaction:`",
-            ),
-        ] {
-            let err = super::parse_manifest_str(bad).unwrap_err().to_string();
-            assert!(err.contains(needle), "{bad}: {err}");
-        }
     }
 }

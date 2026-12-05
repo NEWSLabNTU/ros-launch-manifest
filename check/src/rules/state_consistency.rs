@@ -4,14 +4,14 @@
 //!
 //! Motivated by a real Autoware contract bug (Phase 42 study, Q1/Q2):
 //! `simple_planning_simulator` tags its `gear_cmd`, `turn_indicators_cmd`,
-//! and `hazard_lights_cmd` subscribers `state: true` (all populated by the
+//! and `hazard_lights_cmd` subscribers `sampled: true` (all populated by the
 //! same lambda-store-then-poll pattern), but leaves its behaviorally
 //! identical `control_cmd` subscriber untagged — an inconsistent
 //! application of the existing `state:` boolean within one contract file,
 //! not a missing schema feature.
 //!
 //! A subscriber is **unaccounted** when it is neither
-//! - tagged `state: true`, **nor**
+//! - tagged `sampled: true`, **nor**
 //! - referenced by any of the node's paths' [`EffectiveTrigger::Input`]
 //!   endpoint list (the *effective* trigger, `trigger: { input: [...] }`).
 //!
@@ -34,7 +34,7 @@
 //!    apply — not-yet-migrated contracts fall under the
 //!    `explicit-trigger`/migration lint family (Info severity), not a
 //!    Warning here. The original shipped heuristic is kept for these
-//!    nodes: ≥2 sibling subs tagged `state: true` (an established "this
+//!    nodes: ≥2 sibling subs tagged `sampled: true` (an established "this
 //!    node polls its inputs" pattern) AND exactly 1 unaccounted sub →
 //!    warn. This is the high-precision pre-44.2 rule that caught both
 //!    real Autoware smells (`external_cmd_converter/heartbeat`,
@@ -107,7 +107,7 @@ impl ValidationRule for StateConsistencyRule {
                     &format!("nodes.{node_name}.sub.{ep_name}"),
                     format!(
                         "node '{node_name}' has {state_count} sibling subscriber(s) tagged \
-                         'state: true', but '{ep_name}' is neither tagged 'state: true' nor \
+                         'sampled: true', but '{ep_name}' is neither tagged 'sampled: true' nor \
                          referenced as the effective input trigger of any of this node's \
                          'paths:' entries — likely a missed 'state:' tag (see the \
                          simple_planning_simulator control_cmd bug in Phase 42's study for \
@@ -123,7 +123,7 @@ impl ValidationRule for StateConsistencyRule {
                     &format!("nodes.{node_name}.sub.{ep_name}"),
                     format!(
                         "node '{node_name}' declares 'paths:' but its subscriber '{ep_name}' \
-                         is neither tagged 'state: true' nor referenced as the effective \
+                         is neither tagged 'sampled: true' nor referenced as the effective \
                          input trigger of any of those paths — likely a missed 'state:' tag \
                          or a missing causal path (see the simple_planning_simulator \
                          control_cmd bug in Phase 42's study for the motivating pattern)."
@@ -149,7 +149,7 @@ mod tests {
     }
 
     /// Branch 2 positive: the exact motivating pattern — a zero-path node
-    /// with 2+ sibling subs tagged `state: true` and one behaviorally
+    /// with 2+ sibling subs tagged `sampled: true` and one behaviorally
     /// identical sub left untagged. Should warn on the untagged sub.
     #[test]
     fn untagged_sibling_of_state_subs_warns() {
@@ -159,9 +159,9 @@ nodes:
   simple_planning_simulator:
     sub:
       gear_cmd:
-        state: true
+        sampled: true
       turn_indicators_cmd:
-        state: true
+        sampled: true
       control_cmd: {}
 "#;
         let warnings: Vec<_> = run(yaml)
@@ -183,7 +183,7 @@ nodes:
   n:
     sub:
       a:
-        state: true
+        sampled: true
       b: {}
 "#;
         assert!(run(yaml).is_empty());
@@ -214,9 +214,9 @@ nodes:
   n:
     sub:
       a:
-        state: true
+        sampled: true
       b:
-        state: true
+        sampled: true
       c: {}
     pub:
       out: {}
@@ -265,7 +265,7 @@ nodes:
       external_cmd: {}
       emergency_cmd: {}
       operation_mode:
-        state: true
+        sampled: true
     pub:
       out: {}
     paths:
@@ -287,16 +287,16 @@ nodes:
   n:
     sub:
       a:
-        state: true
+        sampled: true
       b:
-        state: true
+        sampled: true
       c: {}
       d: {}
 "#;
         assert!(run(yaml).is_empty());
     }
 
-    /// Negative case: all subs consistently tagged `state: true` — nothing
+    /// Negative case: all subs consistently tagged `sampled: true` — nothing
     /// to flag.
     #[test]
     fn all_subs_tagged_state_does_not_warn() {
@@ -306,11 +306,11 @@ nodes:
   n:
     sub:
       a:
-        state: true
+        sampled: true
       b:
-        state: true
+        sampled: true
       c:
-        state: true
+        sampled: true
 "#;
         assert!(run(yaml).is_empty());
     }

@@ -77,7 +77,7 @@ includes:
             min_rate: 10Hz
             required: true
           route:
-            state: true
+            sampled: true
             required: true
         pub:
           trajectory:

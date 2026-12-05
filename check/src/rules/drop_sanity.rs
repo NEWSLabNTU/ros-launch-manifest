@@ -115,7 +115,7 @@ fn check_drop_values(
             rule_id,
             loc,
             "max_consecutive is 0 — this means zero drops are allowed, which is likely a mistake. \
-             Use max_count: 0/N instead."
+             Use `max: 0, in: N` instead."
                 .to_string(),
         );
     }

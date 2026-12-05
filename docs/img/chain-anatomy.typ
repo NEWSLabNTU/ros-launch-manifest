@@ -92,7 +92,7 @@
     [a consumer off the route. It never ranks inside the chain; it falls to the
      non-chain remainder, bucketed by criticality and ordered by its own budget],
     code[map_loader #sym.arrow.r planner],
-    [`once`-triggered, read as state (`state: true`). It carries no causality,
+    [`once`-triggered, read as state (`sampled: true`). It carries no causality,
      so the derivation does not walk it and the node never ranks],
   )
 ])

@@ -46,7 +46,7 @@ nodes:
   scan_ground_filter:
     sub:
       input:
-        state: true
+        sampled: true
     pub:
       no_ground_pointcloud:
         min_rate: 10Hz
@@ -79,7 +79,7 @@ are this node's names for its own ports, chosen to match its `~/input` and
 `node/endpoint` refs. The same word means different things at the two levels,
 and that is deliberate: a node's contract stays valid when someone remaps it.
 
-**`state: true` is not decoration.** It says this subscription is read-latest
+**`sampled: true` is not decoration.** It says this subscription is read-latest
 rather than causal — the node polls the newest scan, it is not woken by it. The
 checker uses that to break cycles in the dataflow graph, so a feedback loop
 between a controller and a plant is not reported as a causal cycle. Get it

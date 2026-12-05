@@ -324,7 +324,7 @@ periodic node) is checked independently.
 
 ### Drop Budgets
 
-Drops are declared in a `drop:` block — `max_count: N / W`, from which
+Drops are declared in a `drop:` block — `max: N, in: W`, from which
 the drop rate $d = n/w$ is computed, and `max_consecutive: K`. It sits
 on **topics** (transport drops) and **event chains** (E2E drops). A node
 path's `drop:` is refused (v0.1.60, phase 90 G3): it played no role in
@@ -348,7 +348,7 @@ scope-vs-topic tightness check (a scope's `drop.max` must not be
 tighter than a topic's on its route — part > whole) is `drop-tightness`
 (phase 90 G3, a warning): this crate checks the topics of the scope
 path's own manifest, and a consumer that merges the launch tree checks
-the route on the global graph, across scopes. Only `max_count` is
+the route on the global graph, across scopes. Only `max` / `in` is
 compared: consecutive runs reset at periodic nodes, so `max_consecutive`
 does not compose this way.
 
@@ -514,8 +514,8 @@ at runtime for actual behavior. Composition is defined over **topics**
 
 ```
 scope S path: drop: { max: 10, in: 100 }   → d = 0.10
-  topic T1:   drop: { max_count:  3 / 100 }   → d = 0.03  (A → B transport)
-  topic T2:   drop: { max_count:  3 / 100 }   → d = 0.03  (B → C transport)
+  topic T1:   drop: { max: 3, in: 100 }   → d = 0.03  (A → B transport)
+  topic T2:   drop: { max: 3, in: 100 }   → d = 0.03  (B → C transport)
   topic T3:   (no drop budget)                            (C → D transport)
 ```
 
@@ -946,7 +946,7 @@ tagged `mode:<rule>`.
 The drop composition rules assume each drop is independent (Bernoulli
 model). In practice, DDS transport drops are often **bursty** — network
 congestion, scheduling jitter, or queue overflow cause drops to cluster.
-When drops are bursty, the declared `max_count` and `max_consecutive`
+When drops are bursty, the declared `max` / `in` and `max_consecutive`
 thresholds may be violated more often than the Bernoulli model predicts.
 
 *Implementation status:* the runtime rule engine (play_launch
@@ -985,7 +985,7 @@ consistency.
 ### A.1 Delivery Rate Composition
 
 Each topic on the critical path declares a drop budget whose rate is
-$d_i = n_i/w_i$ (`drop: { max_count: n / w }`). The delivery rate:
+$d_i = n_i/w_i$ (`drop: { max: n, in: w }`). The delivery rate:
 
 $$\mathcal{R}_i = 1 - d_i$$
 

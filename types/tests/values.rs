@@ -61,8 +61,8 @@ fn a_reference_alone_is_unknown() {
 fn let_of_literals_evaluates_in_place() {
     let m = parse_manifest_str(
         "let:\n  odd: 8.33 m/s\n  ftti: 500ms\n  twice: $(let ftti) * 2\n\
-         hazards:\n  h: { monitors: [/a], ftti: $(let twice), detection: $(let ftti) / 5 }\n\
-         modes:\n  m: { requires: [/a], min_dwell: { duration: $(let ftti), param: n.t } }\n",
+         hazards:\n  h: { monitors: [/a], ftti: $(let twice), fdti: $(let ftti) / 5 }\n\
+         modes:\n  m: { requires: [/a], dwell: { min: $(let ftti), param: n.t } }\n",
     )
     .unwrap();
     assert_eq!(m.lets.len(), 3);
@@ -124,7 +124,7 @@ fn every_parse_time_refusal() {
             "source-on-reference",
         ),
         (
-            "modes:\n  m: { requires: [/a], min_dwell: { duration: $(param n t) s, source: requirement } }\n",
+            "modes:\n  m: { requires: [/a], dwell: { min: $(param n t) s, source: requirement } }\n",
             "source-on-reference",
         ),
         (

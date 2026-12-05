@@ -84,7 +84,7 @@ impl DataflowGraph {
         for (topic_name, topic_decl) in &manifest.topics {
             for pub_ref in &topic_decl.publishers {
                 for sub_ref in &topic_decl.subscribers {
-                    // Skip edges where the subscriber endpoint is marked state: true
+                    // Skip edges where the subscriber endpoint is marked sampled: true
                     if is_state_endpoint(sub_ref, manifest) {
                         continue;
                     }

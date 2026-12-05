@@ -25,10 +25,10 @@ nodes:
       tracked_objects:              # ~/input/objects ← /perception/.../tracking/objects — QoS(1)
         min_rate: 10Hz             # from multi_object_tracker
       vector_map:                   # /vector_map ← /map/vector_map — QoS(1).transient_local()
-        state: true
+        sampled: true
         required: true
       traffic_signals:              # /traffic_signals — InterProcessPollingSubscriber (on-demand)
-        state: true
+        sampled: true
     pub:
       predicted_objects:            # ~/output/objects — QoS(1)
         min_rate: 10Hz

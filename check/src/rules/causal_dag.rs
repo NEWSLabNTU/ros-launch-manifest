@@ -20,7 +20,7 @@ impl ValidationRule for CausalDagRule {
             ctx.error(
                 self.id(),
                 "graph",
-                "causal dataflow graph contains a cycle. Use 'state: true' on feedback endpoints to break cycles.".to_string(),
+                "causal dataflow graph contains a cycle. Use 'sampled: true' on feedback endpoints to break cycles.".to_string(),
             );
         }
     }

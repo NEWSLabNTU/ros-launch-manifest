@@ -13,36 +13,36 @@
 
 use crate::field_table::Context;
 
-/// The extensions bundled with the checker: (file name, source). A
-/// consumer offers each as a candidate for a `use:` entry, after any file
-/// on disk of the same name and version.
+/// The extension once bundled with the checker: (file name, source). Kept
+/// as data (`migrate` reads its parameter keys, the tests check it), never
+/// as a source a `use:` entry resolves to.
 ///
-/// Deprecated since v0.3.31 (play_launch phase 107 A3): no domain is
-/// privileged by being compiled into the checker. A consumer that resolves a
-/// `use:` entry to a bundled extension, because no file of that name and
-/// version is beside the contract or in a package registered under
-/// `rlm_extensions`, warns with [`bundled_deprecation`]. The list empties
-/// in a later release; the file itself is unchanged (every `rlm.lock` pins
-/// its hash).
+/// Deprecated in v0.3.31 and refused since v0.3.36 (play_launch phase 107
+/// A3): no domain is privileged by being compiled into the checker. A
+/// consumer that finds no file for a `use:` entry naming one of these, beside
+/// the contract or in a package registered under `rlm_extensions`, refuses it
+/// with [`bundled_refusal`]. The file itself is unchanged (every `rlm.lock`
+/// pins its hash), so shipping a copy changes no lock.
 pub const BUNDLED: [(&str, &str); 1] = [(
     "vehicle.braking.rlx",
     include_str!("../extensions/vehicle.braking.rlx"),
 )];
 
-/// The warning a consumer gives when it resolves `name` from [`BUNDLED`]
-/// (play_launch phase 107 A3), under the rule id [`BUNDLED_RULE`]: it
-/// names how to ship the file instead.
-pub fn bundled_deprecation(name: &str) -> String {
+/// The error a consumer gives when a `use:` entry would resolve only from
+/// [`BUNDLED`] (play_launch phase 107 A3, refused since v0.3.36), under the
+/// rule id [`BUNDLED_RULE`]: it names how to ship the file instead.
+pub fn bundled_refusal(name: &str) -> String {
     format!(
-        "`{name}` was resolved from the checker's bundle, which is deprecated (rlm v0.3.31): \
-         an extension is shipped as a file. Copy `{name}.rlx` into the `rlm/` directory beside \
-         the contract, or install it to `share/<package>/rlm/` of a package that registers the \
-         ament resource `rlm_extensions`; the file is the same, so `rlm.lock` does not change"
+        "`{name}` is not shipped beside the contract: since rlm v0.3.36 the checker resolves \
+         no extension from its own bundle (deprecated in v0.3.31). Copy `{name}.rlx` into the \
+         `rlm/` directory beside the contract (the file is the one the checker carried, so \
+         `rlm.lock` does not change), or install it to `share/<package>/rlm/` of a package \
+         that registers the ament resource `rlm_extensions`"
     )
 }
 
-/// The rule id of [`bundled_deprecation`]'s warning.
-pub const BUNDLED_RULE: &str = "deprecated-bundled-extension";
+/// The rule id of [`bundled_refusal`]'s error.
+pub const BUNDLED_RULE: &str = "bundled-extension-refused";
 
 /// The reference extensions (phase 91 E9): the worked examples of
 /// `docs/design/extension-examples.md` as files, (file name, source). They

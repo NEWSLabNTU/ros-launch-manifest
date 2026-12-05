@@ -149,19 +149,19 @@ pub const RENAMED_RULES: &[RenamedRule] = &[
         old: "ack-error",
         new: "deviation-error",
         since: "0.3.32",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedRule {
         old: "ack-stale",
         new: "deviation-stale",
         since: "0.3.32",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedRule {
         old: "ack-renamed",
         new: "deviation-renamed",
         since: "0.3.32",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     // Play_launch phase 107 D (v0.3.33): a mode's `exit:` and `advance:`
     // are transitions of `transitions:`, and their rules are named for it.
@@ -170,19 +170,19 @@ pub const RENAMED_RULES: &[RenamedRule] = &[
         old: "mode-exit-target",
         new: "transition-target",
         since: "0.3.33",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedRule {
         old: "mode-exit-unwired",
         new: "transition-unwired",
         since: "0.3.33",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedRule {
         old: "mode-advance-unwired",
         new: "transition-unwired",
         since: "0.3.33",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
 ];
 
@@ -280,86 +280,86 @@ pub const RENAMED_KEYS: &[RenamedKey] = &[
         section: "",
         old: "acknowledged",
         new: "deviations",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "hazards",
         old: "detection",
         new: "fdti",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "*",
         old: "on_violation",
         new: "fault_reaction",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "*",
         old: "not_sharing",
         new: "coupling_factors",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "@drop",
         old: "max_count",
         new: "max",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "@miss",
         old: "tolerate",
         new: "max",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "@miss",
         old: "consecutive",
         new: "max_consecutive",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "~sub",
         old: "state",
         new: "sampled",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "~sub",
         old: "min_interarrival",
         new: "arrival_curve.min_interarrival",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "~srv",
         old: "min_interarrival",
         new: "arrival_curve.min_interarrival",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     }, // Play_launch phase 107 D (v0.3.33): modes as guarded transitions.
     // `exit` and `advance` name the list; which item is the consumer's.
     RenamedKey {
         section: "modes",
         old: "min_dwell",
         new: "dwell",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "modes",
         old: "exit",
         new: "transitions",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "modes",
         old: "advance",
         new: "transitions",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
     RenamedKey {
         section: "modes",
         old: "requires_lost",
         new: "requires",
-        stage: Stage::Accepted,
+        stage: Stage::Refused,
     },
 ];
 
@@ -487,7 +487,7 @@ pub const STAGE_SLACK: u32 = 2;
 /// when a play_launch release that pins it is published.
 pub const PUBLISHED: &[&str] = &[
     "0.3.1", "0.3.2", "0.3.4", "0.3.5", "0.3.8", "0.3.9", "0.3.10", "0.3.11", "0.3.12", "0.3.14",
-    "0.3.15", "0.3.16", "0.3.18", "0.3.22", "0.3.27", "0.3.28", "0.3.29",
+    "0.3.15", "0.3.16", "0.3.18", "0.3.22", "0.3.27", "0.3.28", "0.3.29", "0.3.35",
 ];
 
 fn split_version(v: &str) -> Option<(u32, u32, u32)> {
@@ -648,8 +648,8 @@ mod tests {
     }
 
     /// play_launch phase 107: the `@<key>` and `~<key>` forms match where
-    /// the grammar puts the key, and nowhere else; the renames are
-    /// accepted, so an old path in a deviation still matches.
+    /// the grammar puts the key, and nowhere else. Refused since v0.3.36:
+    /// an old path in a deviation is noticed (named), not matched.
     #[test]
     fn phase_107_keys_in_a_path_follow_at_any_depth() {
         for (old, new) in [
@@ -684,14 +684,16 @@ mod tests {
             ),
         ] {
             assert_eq!(current_path(old), new, "{old}");
-            assert_eq!(accepted_path(old), new, "{old}");
+            assert_eq!(noticed_path(old), new, "{old}");
+            assert_eq!(accepted_path(old), old, "{old}");
         }
         // Not where the grammar does not put the key.
         assert_eq!(current_path("topics./a.max_count"), "topics./a.max_count");
         assert_eq!(current_path("nodes.n.pub.o.state"), "nodes.n.pub.o.state");
         assert_eq!(current_path("hazards.h.tolerate"), "hazards.h.tolerate");
         assert_eq!(current("ack-stale"), "deviation-stale");
-        assert_eq!(accepted("ack-error"), "deviation-error");
+        assert_eq!(accepted("ack-error"), "ack-error");
+        assert_eq!(noticed("ack-error"), "deviation-error");
     }
 
     #[test]

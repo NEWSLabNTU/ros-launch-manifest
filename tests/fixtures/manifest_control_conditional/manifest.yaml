@@ -27,7 +27,7 @@ nodes:
       steering_status:
         min_rate: 30Hz
       operation_mode:
-        state: true
+        sampled: true
         required: true
     pub:
       control_cmd:
@@ -46,7 +46,7 @@ nodes:
     sub:
       control_cmd: {}
       kinematic_state:
-        state: true
+        sampled: true
       predicted_trajectory: {}
     pub:
       validation_status: {}
@@ -57,7 +57,7 @@ nodes:
     sub:
       pointcloud: {}
       velocity_status:
-        state: true
+        sampled: true
       predicted_trajectory: {}
     pub: []
 
@@ -66,9 +66,9 @@ nodes:
     if: $(var launch_lane_checker)
     sub:
       kinematic_state:
-        state: true
+        sampled: true
       vector_map:
-        state: true
+        sampled: true
         required: true
       predicted_trajectory: {}
     pub: []
@@ -78,9 +78,9 @@ nodes:
     if: $(var launch_collision)
     sub:
       kinematic_state:
-        state: true
+        sampled: true
       pointcloud:
-        state: true
+        sampled: true
     pub: []
 
 topics:

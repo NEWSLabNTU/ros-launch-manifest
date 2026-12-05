@@ -1783,7 +1783,7 @@ topic names on a scope. The fields below are the common ones:
 | `sync`         | Fan-in policy: `exact`, `approximate` or `timeout_any` with its window | Inputs unsynchronised; each fires the callback |
 | `tolerance`    | Removed in v0.3.16: the same quantity as `sync.max_interval`, which is where it is written; `play_launch migrate` folds it into an existing `sync:` | See `sync` |
 | `drop`         | Event chain only: the E2E loss bound, `{ max: N, in: W, max_consecutive: K }`; refused on a node path since v0.1.60 (state it on the output topic) | Drop not checked |
-| `miss`         | What a missed deadline costs: `{ max: N, in: W, max_consecutive: K }`; what the executor then does is the platform file's `deadline_policy` (since v0.3.34; `action:` here reads with a warning) | Not checked |
+| `miss`         | What a missed deadline costs: `{ max: N, in: W, max_consecutive: K }`; what the executor then does is the platform file's `deadline_policy` (since v0.3.34; `action:` here is refused since v0.3.36) | Not checked |
 | `safe_state`   | What this path emits when it is a hazard reaction, and the plant's settle time | Path is not a reaction |
 
 **An empty `input:` is not a timer.** With no `trigger:` and no
@@ -1878,7 +1878,7 @@ declaration in any ancestor suffices.
 A warning the author has read and decided to keep (a reaction that nothing
 guards, say, because the guard is out of scope) is named once, with why,
 in a root `deviations:` list (MISRA Compliance:2020's deviation record;
-since v0.2.3, spelled `acknowledged:` before v0.3.32):
+since v0.2.3, renamed in v0.3.32):
 
 ```yaml
 deviations:
@@ -1974,7 +1974,7 @@ event_chains:
 |------|---------|
 | `{ timer: { rate: <f64> } }` | Periodic self-clocked callback. `rate` must be > 0. |
 | `{ timer: { rate: <f64>, jitter: <dur> } }` | The same, with the timer's measured release jitter (v0.1.49): a tick may be released up to `jitter` late, less than one period. |
-| `{ timer: { period: <dur> } }` | The same timer stated by its period (v0.3.31): one of `rate` and `period`. A timer whose node reads the period from a parameter writes `period: $(param period_s) s`; one that reads the rate, `rate: $(param update_rate) Hz`. The older `param:`/`period_param:` beside a written rate are deprecated (v0.3.31), and `migrate` rewrites them to these. |
+| `{ timer: { period: <dur> } }` | The same timer stated by its period (v0.3.31): one of `rate` and `period`. A timer whose node reads the period from a parameter writes `period: $(param period_s) s`; one that reads the rate, `rate: $(param update_rate) Hz`. A parameter binding beside a written rate (deprecated in v0.3.31) is refused since v0.3.36; `migrate` rewrites it to these. |
 | `{ input: [ep, ...] }` | Message-driven; caused by these input endpoint/topic names. |
 | `once` | Published once (startup latch); scheduling-irrelevant. |
 | `aperiodic` (`spontaneous` before v0.3.7) | Caused outside the graph (operator, network, hardware); event-like. | <!-- terms: allow -->
@@ -2216,12 +2216,13 @@ Which mechanism detects the fault (`qos`, the default, `diagnostics` or
 `application`) is the target's choice, so since v0.3.34 its platform file
 states it: `realization: { nodes: { brake_controller: { fault_reaction: {
 obstacles: { mechanism: qos } } } } }` (`docs/scheduling.md`). A
-`mechanism:` written here reads this release with a warning; the platform
-file's wins. The same holds for a supervision's `mechanism`, `early` and
-`resume`, for `miss.action` (the platform file's `deadline_policy`), and,
-since v0.3.35, for a subscriber's or server's `budget` + `budget_period`
-(the platform file's `reservations: { <sub|srv>.<endpoint>: { budget,
-period } }`, the server for that one input's callback).
+`mechanism:` written here is refused since v0.3.36 (it read with a warning
+from v0.3.34). The same holds for a supervision's `mechanism`, `early` and
+`resume`, for `miss.action` (the platform file's `deadline_policy`), and
+for a subscriber's or server's `budget` + `budget_period` (the platform
+file's `reservations: { <sub|srv>.<endpoint>: { budget, period } }`, since
+v0.3.35, the server for that one input's callback). `play_launch migrate`
+prints the platform-file entry for each.
 
 `on: reported` names an application detector's *output* topic as the guard
 — the fault is whatever that node checks (a covariance monitor, a
@@ -2548,7 +2549,7 @@ monitor.
 **A level entered on a loss (`{ lost: }` in `requires:`).** `requires: [g,
 { lost: f }, ...]` makes a level available only while at least one of the
 capabilities named `lost` is lost (and every other item holds;
-`requires_lost: [f]` before v0.3.33). A level that holds the lane while the
+renamed in v0.3.33). A level that holds the lane while the
 main computer is gone lists that computer's capability: a hazard that leaves
 the computer running (an operating-domain condition) skips the level and
 is charged nothing for it, and the run time selects the level only while
@@ -2568,9 +2569,7 @@ the level's next level, `transitions: [{ to: <next level>, guard: { holds:
 the capability holding takes the next level at once, before `min` (a
 deadline the situation shortens). It only shortens the level, so no charge
 changes; some node implementing the level must take the capability's topic
-on a path trigger (`transition-unwired`). Before v0.3.33 the dwell was
-`min_dwell: { duration: { min, max }, param }` and this transition
-`advance: { holds }`.
+on a path trigger (`transition-unwired`). Before v0.3.33 both were keys of their own, refused since v0.3.36.
 
 **A transition back to a level above.** A transition's `to` may
 name a level above the exiting one in a fallback sequence that lists both:
@@ -2692,8 +2691,7 @@ nor charges it: above, `hpc_loss` (omission) lands straight on
 `emergency_stop`, while `odd_exit` waits out the takeover request.
 
 **`dwell:`** is `{ min, max, param: <node>.<parameter>, source }` (the
-switched-systems dwell time; `min_dwell:` before v0.3.33, `window:` before
-v0.3.3); without `param` it is unbound.
+switched-systems dwell time; renamed in v0.3.3 and v0.3.33); without `param` it is unbound.
 A degradation level with a dwell is transitional: while it stays available the system stays
 AT LEAST `min`, then takes the next degradation level even if this one is still
 available. The duration is a guarantee to whoever the degradation level waits for -- a
@@ -2731,9 +2729,9 @@ that lists both, re-entered (see "Which levels a hazard runs" above). A
 level has at most one transition of each kind, and a level that is the
 next level of two different ones in two sequences cannot say which kind a
 transition to one of them is (a parse error). Before v0.3.33 the two kinds
-were `exit: { holds, to }` and `advance: { holds }`; both still parse for
-one release with a `deprecated-spelling` warning, and `play_launch migrate`
-rewrites them, naming an advance's `to` from the file's `fallback:` lists.
+were `exit: { holds, to }` and `advance: { holds }`; both are refused since
+v0.3.36, naming the new form, and `play_launch migrate` rewrites them,
+naming an advance's `to` from the file's `fallback:` lists.
 
 **`entry_speed`** (a velocity, `30 km/h`) on a hazard, and **`settle: { decel,
 jerk }`** naming two parameters of the path's node, derive the settle per
@@ -2775,7 +2773,7 @@ The consumer's rules for these keys:
 | `dwell-unbound` | Warning | A `dwell` with no `param:` |
 | `dwell-expiry` | Error / Warning | The route of a degradation level below a dwelling level does not start at the node the dwell's `param:` names and no timer path of that node reaches the level's output, or it starts there with an input path that charges the node less than the period of its timer that publishes the dwelling level's output, so the late notice of the deadline is charged nowhere (error); no timer of that node publishes the dwelling level's output and none reaches the level below, so when the deadline is noticed is undeclared (warning). A timer path of the owner that reaches the level below is its route from the deadline, the tick charged on its first hop, whichever node detected the fault |
 | `transition-target` | Error | `to:` is not a mode, or is a degradation level of a fallback sequence that does not list the exiting level above it (v0.3.18: a level above the exiting one in the same sequence is a re-entry) |
-| `transition-unwired` | Error | No node publishing the dwelling level's reaction output takes a transition guard's capability's topic on a path trigger, so there is no take to trace (`mode-exit-unwired` and `mode-advance-unwired` before v0.3.33) |
+| `transition-unwired` | Error | No node publishing the dwelling level's reaction output takes a transition guard's capability's topic on a path trigger, so there is no take to trace (renamed in v0.3.33) |
 | `requires-lost-at-mrc` | Error | The last degradation level of a fallback sequence requires a `{ lost: }` capability (v0.3.18) |
 | `level-within` | Error | A level's row (detection + the dwelling levels above + route + settle) exceeds its own `within` (v0.3.18) |
 | `degradation-level-time` | Error | Now cumulative: detection + every degradation level with a `dwell` passed (route + dwell, a range's `max`) + the degradation level's route + settle, against the interval. Not on a dwelling level, which is judged against its own `within` only |

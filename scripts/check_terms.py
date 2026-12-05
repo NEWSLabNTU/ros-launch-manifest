@@ -76,6 +76,21 @@ RETIRED: list[tuple[str, str]] = [
     (r"\b(?:min_|max_)?rate_hz:", "min_rate / max_rate / rate with a unit (`rate: 100Hz`)"),
     (r"\bintegrity_levels\b", "`use:` of a profile (`use: { iso26262: \"^1\" }`)"),
     (r"\bearly\.drop\b", "early.decrease"),
+    # Play_launch phase 107, refused since v0.3.36 (R+1 and R+2 in one
+    # release).
+    (r"\backnowledged:", "deviations:"),
+    (r"\bon_violation\b", "fault_reaction"),
+    (r"\bnot_sharing\b", "coupling_factors"),
+    (r"\bstate:\s*true\b", "sampled: true"),
+    (r"\bmax_count\b", "max + in"),
+    (r"\btolerate:", "max + in"),
+    (r"\bconsecutive:", "max_consecutive:"),
+    (r"\bmin_dwell\b", "dwell: { min, max }"),
+    (r"\brequires_lost\b", "requires: [{ lost: <c> }]"),
+    (r"\bperiod_param\b", "period: $(param <name>) s"),
+    (r"\bbudget_period:", "the platform file's reservations: { budget, period }"),
+    (r"\back-(?:error|stale|renamed)\b", "deviation-error / -stale / -renamed"),
+    (r"\bmode-(?:exit-target|exit-unwired|advance-unwired)\b", "transition-target / transition-unwired"),
 ]
 # Markdown only: a mode's `window:` key in an example block.
 MD_ONLY: list[tuple[str, str]] = [
@@ -267,7 +282,7 @@ def self_test() -> int:
     and each kind's clean twin must not be."""
     cases = {
         "docs/x.md": ("Each rung is a mode.\n", "Each degradation level is a mode.\n"),
-        "README.md": ("modes:\n  stop:\n    window: 10s\n", "modes:\n  stop:\n    min_dwell: 10s\n"),
+        "README.md": ("modes:\n  stop:\n    window: 10s\n", "modes:\n  stop:\n    dwell: { min: 10s }\n"),
         "types/src/a.rs": (
             'fn f(rung: &str) { eprintln!("hazard {rung}: scope-budget over"); }\n',
             'fn f(rung: &str) { eprintln!("hazard {rung}: chain-latency over"); }\n',

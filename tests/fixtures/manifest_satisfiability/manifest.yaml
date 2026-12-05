@@ -22,7 +22,7 @@ nodes:
     sub:
       pointcloud: {}
       map:
-        state: true
+        sampled: true
         required: true
     pub:
       pose:
@@ -72,7 +72,7 @@ nodes:
     sub:
       pose_input: {}
       twist_input:
-        state: true
+        sampled: true
     pub:
       ekf_pose:
         min_rate: 10Hz

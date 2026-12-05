@@ -110,7 +110,7 @@ nodes:
   ekf:
     sub:
       twist:
-        state: true
+        sampled: true
         buffer: queue
     pub:
       out: {}
@@ -137,7 +137,7 @@ nodes:
   ekf:
     sub:
       twist:
-        state: true
+        sampled: true
         buffer: queue
     pub:
       out: {}
@@ -163,7 +163,7 @@ nodes:
   n:
     sub:
       twist:
-        state: true
+        sampled: true
     pub:
       out: {}
     paths:
@@ -188,7 +188,7 @@ nodes:
   n:
     sub:
       twist:
-        state: true
+        sampled: true
         buffer: queue
     pub:
       out: {}
@@ -213,7 +213,7 @@ nodes:
   n:
     sub:
       twist:
-        state: true
+        sampled: true
         buffer: queue
       cause: {}
     pub:
@@ -243,7 +243,7 @@ nodes:
       rate: { type: double }
     sub:
       twist:
-        state: true
+        sampled: true
         buffer: queue
     pub:
       out: {}

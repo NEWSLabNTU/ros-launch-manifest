@@ -15,9 +15,9 @@ nodes:
   trajectory_planner:
     sub:
       current_pose:
-        state: true
+        sampled: true
       route:
-        state: true
+        sampled: true
         required: true
     pub:
       trajectory:
@@ -30,9 +30,9 @@ nodes:
   controller:
     sub:
       trajectory:
-        state: true
+        sampled: true
       current_velocity:
-        state: true
+        sampled: true
     pub:
       control_cmd:
         min_rate: 30Hz

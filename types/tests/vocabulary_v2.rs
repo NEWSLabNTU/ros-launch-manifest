@@ -183,8 +183,8 @@ version: 1
 nodes:
   ekf:
     sub:
-      control_cmd: { state: true }
-      twist: { state: true, buffer: queue }
+      control_cmd: { sampled: true }
+      twist: { sampled: true, buffer: queue }
 "#;
     let m = parse_manifest_str(yaml).unwrap();
     let ekf = &m.nodes["ekf"];
@@ -573,7 +573,7 @@ version: 1
 nodes:
   n:
     sub:
-      x: { state: true, buffer: eager }
+      x: { sampled: true, buffer: eager }
 "#;
     let err = parse_manifest_str(yaml).unwrap_err();
     assert!(err.to_string().contains("invalid buffer"), "got: {err}");
@@ -586,7 +586,7 @@ version: 1
 nodes:
   n:
     sub:
-      x: { state: true, buffer: queue }
+      x: { sampled: true, buffer: queue }
 "#;
     let m = parse_manifest_str(yaml).unwrap();
     assert_eq!(m.nodes["n"].subscribers["x"].buffer, Some(Buffer::Queue));

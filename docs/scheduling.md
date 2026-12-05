@@ -52,11 +52,12 @@ contract keys behind those facts are in
 **An input's release bound is carried, not ranked** (since v0.1.68). A
 subscriber or a service server may state what bounds its arrivals:
 `arrival_curve: { min_interarrival }` (a sporadic task's T_min; on the
-endpoint itself before v0.3.32), or `budget` + `budget_period`
-(a served callback, Q per P; deprecated in the contract since v0.3.31, since
-a reservation is the target's platform file's, and read this release; since
-v0.3.35 the platform file states it per input, under
-`realization.nodes.<node>.reservations`, [below](#v2-platform-file)).
+endpoint itself before v0.3.32, refused there since v0.3.36), and the
+target's platform file may serve it with a budget Q per period P under
+`realization.nodes.<node>.reservations` ([below](#v2-platform-file); a
+contract's `budget` + `budget_period` was deprecated in v0.3.31 and is
+refused since v0.3.36, since a reservation is how a target runs the
+callback).
 The model carries them on `SubContract` and `SrvContract`
 (`min_interarrival_ms`, `budget_ms`, `budget_period_ms`), and no mapper
 reads them yet. A consumer that builds a task record per callback
@@ -176,8 +177,8 @@ realization:
 (`parse_realization_str`), so a value refused in a contract is refused here
 with the same message. A contract wrote these as `fault_reaction.mechanism`,
 `supervise: { mechanism, early, resume }` and `miss.action` before v0.3.34;
-they read this release with a `deprecated-spelling` warning, and the
-platform file's value wins where both state one.
+they read with a `deprecated-spelling` warning until v0.3.36 and are
+refused since, and `play_launch migrate` prints the entry to write here.
 
 `reservations` (since v0.3.35) is the server that runs ONE input's
 callback: a budget Q per period P for `sub.<endpoint>` or
@@ -567,7 +568,7 @@ nodes. A **segment** is a run of input-triggered paths: a message crosses it
 run-to-completion, and where it lands in the order is a scheduling decision.
 A **boundary** is a timer-triggered path: the message waits for a clock, and
 no priority assignment shortens that wait. Everything else in the graph --
-a second input into a boundary, a consumer off the route, a `state: true`
+a second input into a boundary, a consumer off the route, a `sampled: true`
 read -- is still scheduled, but from its own local facts rather than from
 the chain's budget.
 

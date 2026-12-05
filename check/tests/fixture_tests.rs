@@ -94,7 +94,7 @@ fn fixture_ndt_parses() {
 fn fixture_ndt_clean() {
     let m = parse_manifest(&fixture_path("manifest_ndt")).unwrap();
     let result = run_checks(&m);
-    // The EKF→NDT feedback uses state: true, so it should NOT be a causal cycle
+    // The EKF→NDT feedback uses sampled: true, so it should NOT be a causal cycle
     let cycle_errs: Vec<_> = result
         .diagnostics
         .iter()

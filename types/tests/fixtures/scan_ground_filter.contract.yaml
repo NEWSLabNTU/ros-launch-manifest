@@ -20,7 +20,7 @@ nodes:
   scan_ground_filter:
     sub:
       input:                                    # ~/input → /sensing/lidar/concatenated/pointcloud
-        state: true
+        sampled: true
     pub:
       no_ground_pointcloud:                     # ~/output → /perception/obstacle_segmentation/pointcloud
         min_rate: 10Hz

@@ -39,7 +39,7 @@ YAML file ──→ parse with spans ──→ Manifest AST ──→ build Data
    substitution.
 3. **Graph** (`check/src/graph.rs`) — a `petgraph::DiGraph<GraphNode,
    GraphEdge>` over manifest nodes and include scopes, with edges from
-   topic publisher → subscriber. Subscribers tagged `state: true` are
+   topic publisher → subscriber. Subscribers tagged `sampled: true` are
    skipped — that is how declared feedback loops break the causal cycle
    check.
 4. **Rules** (`check/src/rules/`) — each rule is an independent module
@@ -98,19 +98,19 @@ in `default_rules()`.
 | 4 | `qos-match` | Error / Warning | Structural: `depth: 0` (E), `keep_all` with depth (W), `best_effort` + `transient_local` (W). DDS pub/sub compatibility on `reliability`, `durability`, `liveliness` and `lease_duration` (E) — offered ≥ requested, checked only when both sides specify (no implicit ROS defaults) |
 | 5 | `rate-hierarchy` | Error | `pub.min_rate < topic.rate`; `topic.rate < sub.min_rate`; and since phase 70 the upper bounds `topic.rate > pub.max_rate` and `topic.rate > sub.max_rate` |
 | 6 | `chain-latency` | Warning | Flat conservative sum: scope `max_latency` < Σ node latencies + declared topic `max_transport` (the deprecated topic-level value only; subscriber transports are read by the consumer's route), each node contributing the **max** over its declared paths. Per-manifest fallback — the topology-aware critical path is the consumer's cross-scope diagnostic, which deletes this warning for every event chain it resolves a route for |
-| 7 | `causal-dag` | Error | Cycle in the causal dataflow graph (`state: true` on feedback endpoints breaks it) |
-| 8 | `drop-sanity` | Error | Effective delivery rate < subscriber demand; a `drop.max_count` rate outside [0,1]; `n > w` in `"N / W"`; `max_consecutive == 0`. Checked on topics and event chains (a node path's `drop:` is a parse error since v0.1.60) |
+| 7 | `causal-dag` | Error | Cycle in the causal dataflow graph (`sampled: true` on feedback endpoints breaks it) |
+| 8 | `drop-sanity` | Error | Effective delivery rate < subscriber demand; a `drop` rate (`max / in`) outside [0,1]; `n > w` in `"N / W"`; `max_consecutive == 0`. Checked on topics and event chains (a node path's `drop:` is a parse error since v0.1.60) |
 | 9 | `service-wiring` | Warning | Service client with no matching server |
 | 10 | `service-type` | Error / Warning | Service without `type` (E); server/client ref not declared on its node (W) |
 | 11 | `dangling-entity` | Warning / Error | Topic with 0 pubs or 0 subs (W); service/action with 0 servers (E) — unless that side is declared `external:` |
 | 12 | `satisfiability` | Warning / Error / Info | **Z3-backed.** Node unreachable under all valid arg assignments (W); some valid arg assignment produces a dangling entity (E). Skips topics whose subscribers are all state-only. Built without the `smt` feature, a stub with the same id emits one Info saying the analysis was not run — checking less is never silent |
-| 13 | `state-consistency` | Warning | Likely-missing `state: true` on a subscriber that is neither state-tagged nor referenced by any path trigger (two noise-gated heuristics) |
+| 13 | `state-consistency` | Warning | Likely-missing `sampled: true` on a subscriber that is neither state-tagged nor referenced by any path trigger (two noise-gated heuristics) |
 | 14 | `explicit-trigger` | Info | Path has no explicit `trigger:` — migration lint toward the Vocabulary v2 taxonomy; a timer whose rate is an unevaluated reference is explicit |
 | 16 | `once-durability` | Warning | `once`-triggered path publishes to a topic whose effective durability is not `transient_local` |
 | 17 | `sync-feasibility` | Warning | `sync.max_interval` / `sync.timeout` shorter than the slowest declared input period |
 | 18 | `queue-drain-rate` | Warning | Timer path `rate` lower than the summed input rates of its `buffer: queue` subscriptions |
 | 19 | `jitter-range` | Error / Info | `min_latency` above `max_latency` (E); `max_latency - min_latency > max_jitter` when both bounds are declared (E); `max_jitter` declared with no `min_latency`, so the bound cannot be checked (Info — an absent floor is unknown, not zero). A `max_latency` at or below `max_jitter` is clean without a floor: whatever it is, the spread cannot exceed the ceiling |
-| 20 | `drop-tightness` | Warning | A topic on an event chain's route, within the path's own manifest, permits a larger drop rate (`max_count`, `n / w`) than the event chain's end-to-end `drop` (phase 90 G3, contract-theory's tightness check). The consumer checks the same on the global route, across scopes |
+| 20 | `drop-tightness` | Warning | A topic on an event chain's route, within the path's own manifest, permits a larger drop rate (`max / in`) than the event chain's end-to-end `drop` (phase 90 G3, contract-theory's tightness check). The consumer checks the same on the global route, across scopes |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,
@@ -174,7 +174,7 @@ invokes. Cross-scope rule ids, emitted from
 | `fault-reaction-time`, `reaction-unreachable`, `reaction-within`, `reaction-unbudgeted`, `reaction-unguarded`, `hazard-unguarded` | FDTI + FRTI against a hazard's `ftti`, and the structural preconditions for deriving them |
 | `degradation-level-time`, `fallback-without-mrc`, `mode-requires-unguarded`, `override-target-missing` | Operational modes: each fallback degradation level judged against the ftti in its own right, a minimal risk condition that requires nothing losable, and override targets that name a real contract path |
 | `enters-not-removed` | A hazard enters a mode it does not take away: none of the functions its fault removes, a redundant group's `m` counted, is one the mode requires (warning) |
-| `level-within`, `requires-lost-at-mrc`, `transition-unwired` (`mode-advance-unwired` before v0.3.33) | v0.3.18: a level's row past its own `within` (error); a minimal risk condition that is available only after a loss (error); a transition guard's capability no node of the level takes on a path trigger (error) |
+| `level-within`, `requires-lost-at-mrc`, `transition-unwired` | v0.3.18: a level's row past its own `within` (error); a minimal risk condition that is available only after a loss (error); a transition guard's capability no node of the level takes on a path trigger (error) |
 | `lifespan-age`, `response-blocking`, `concurrency-decl`, `path-exclusion` | Declarations that contradict each other across the merged tree |
 
 Two properties of that layer are worth stating, because neither follows

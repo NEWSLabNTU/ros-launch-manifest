@@ -126,7 +126,7 @@ fn resolve_pub_min_rate(pub_ref: &str, manifest: &Manifest) -> Option<f64> {
 /// promises no rate, so nothing may be held to one on its account: a topic
 /// `rate_hz` beside it is a claim no publisher makes, and when every
 /// publisher of the topic is on demand, a subscriber's `min_rate_hz` is a
-/// requirement nothing can meet. A `state: true` subscriber reads the latest
+/// requirement nothing can meet. A `sampled: true` subscriber reads the latest
 /// value and requires no rate, so it is not held to one either.
 fn check_on_demand(
     id: &str,
@@ -233,7 +233,7 @@ mod max_rate_tests {
         // Nobody requires a rate: clean.
         assert!(errors(&base.replace("SUB", "{}")).is_empty());
         // A read-latest subscriber requires none either.
-        assert!(errors(&base.replace("SUB", "{ min_rate: 10Hz, state: true }")).is_empty());
+        assert!(errors(&base.replace("SUB", "{ min_rate: 10Hz, sampled: true }")).is_empty());
         let errs = errors(&base.replace("SUB", "{ min_rate: 10Hz }"));
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(

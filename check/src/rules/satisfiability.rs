@@ -328,7 +328,7 @@ fn is_conditional_ref(r: &str, conditional_nodes: &HashSet<&str>) -> bool {
         .is_some_and(|(node, _)| conditional_nodes.contains(node))
 }
 
-/// Check if all subscribers of a topic are state-only (state: true, not required: true).
+/// Check if all subscribers of a topic are state-only (sampled: true, not required: true).
 /// If so, 0 publishers is harmless — polled subscribers just read nothing.
 fn all_state_only_subs(subscribers: &[String], manifest: &Manifest) -> bool {
     subscribers.iter().all(|sub_ref| {

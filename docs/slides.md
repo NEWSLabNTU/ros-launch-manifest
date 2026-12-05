@@ -60,11 +60,11 @@ nodes:
       trajectory:
         min_rate: 10Hz           # I need at least 10 Hz
       map:
-        state: true               # polled, not causal
+        sampled: true               # polled, not causal
         required: true            # must receive at least once
 ```
 
-- `state: true` — read-latest (breaks feedback cycles in the graph)
+- `sampled: true` — read-latest (breaks feedback cycles in the graph)
 - `required: true` — node can't operate without initial data
 
 ---
@@ -81,7 +81,8 @@ topics:
     sub: [validator/input]
     rate: 30Hz
     drop:
-      max_count: 1 / 100          # 1% transport loss allowed
+      max: 1                      # 1% transport loss allowed:
+      in: 100                     # at most 1 in any 100
       max_consecutive: 3          # never 3+ drops in a row
     qos:
       reliability: reliable
@@ -100,7 +101,7 @@ The publisher produces, transport may drop, subscriber demands:
 ```
 pub.min_rate  >=  rate  >=  rate × (1 - n/w)  >=  sub.min_rate
      30                30          30 × 0.99 = 29.7           29
-                                   drop: { max_count: 1 / 100 }
+                                   drop: { max: 1, in: 100 }
 ```
 
 **supply ≥ channel ≥ effective delivery ≥ demand**
@@ -204,7 +205,7 @@ do not.
 
 - a node that **feeds** a guard (its publishers, and their upstream
   causal closure, state edges included),
-- one that **detects** one (a subscriber carrying `on_violation:`),
+- one that **detects** one (a subscriber carrying `fault_reaction:`),
 - or one that **reacts** (on the walk to the safe state)
 
 takes that hazard's severity — **max** over the hazards that reach it.
@@ -262,7 +263,7 @@ all at authoring time, before any code runs:
 | `latency-bound-overflow`* | Child path budget > ancestor path budget (part > whole) | Error |
 | `chain-latency` | Flat sum > scope budget (cross-scope: derived critical path) | Warning |
 | `drop-sanity` | `drop:` values out of range; effective rate < sub demand | Error |
-| `causal-dag` | Feedback cycle (state: true breaks it) | Error |
+| `causal-dag` | Feedback cycle (sampled: true breaks it) | Error |
 | `satisfiability` | Arg combo produces dangling entities (Z3) | Error/Warning |
 | `dangling-entity` | Topic with 0 publishers after filtering | Warning/Error |
 
@@ -320,10 +321,10 @@ paced by its **slowest** input. Taking the min in both cases understates
 a fan-in node's load by exactly the factor that decides whether it fits.
 
 Drop composition — one `drop:` block, three places it may sit:
-- **`max_count: N / W`** on a topic (transport), an event chain (E2E) or
+- **`max: N, in: W`** on a topic (transport), an event chain (E2E) or
   a node path (messages the node itself skips)
 - **`max_consecutive: K`** beside it — never K+ in a row
-- A bare `drop: 2 / 100` is shorthand for `max_count` alone
+- A bare `drop: 2 / 100` is shorthand for `max: 2, in: 100` alone
 
 ---
 

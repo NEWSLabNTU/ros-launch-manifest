@@ -6,7 +6,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 
 ## Counts
 
-- Rows in `types/src/field_table.rs`: 282 (213 live, 6 deprecated alias, 19 deprecated (one release), 44 removed).
+- Rows in `types/src/field_table.rs`: 282 (213 live, 0 deprecated alias, 0 deprecated (one release), 69 removed). Status cells updated by hand at v0.3.36; the counts of readers and writers are from the inputs below.
 - Distinct live key names: 149; contexts: 52.
 - Live rows by kind: ByEndpoint 2, Consequence 2, Fact 95, Meta 72, Requirement 42.
 - Contracts walked: play_launch 132, rlm 32, island 3, nano-ros 39.
@@ -53,7 +53,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `policy` |  | removed | 0.1.61 |  |  |  |  |  |
 | `links` | fact | live | 0.3.4 |  | chk 1, rt 2, ncg 2, nrt 2 | pl 11, rlm 2, island 3 | map 16 |  |
 | `supervision` |  | removed | 0.1.61 |  |  |  |  |  |
-| `acknowledged` |  | alias of `deviations` | 0.2.3 |  |  |  | list 5 |  |
+| `acknowledged` |  | removed | 0.2.3 |  |  |  | list 5 |  |
 | `deviations` | meta | live | 0.3.32 |  | **none** | **none** |  |  |
 | `let` | meta | live | 0.2.4 |  | **none** | pl 2, island 2 | map 4 |  |
 
@@ -83,20 +83,20 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `max_rate` | byendpoint | live | 0.3.21 |  | **none** | pl 2 | scalar 2 |  |
 | `max_age` | requirement | live | <=0.1.22 | duration \| {duration, param, source} | pl 19, exp 4, rt 6, ncg 8, nrt 15 | pl 52, rlm 1, island 8, nros 3 | scalar 53, map 11 |  |
 | `max_age_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
-| `state` |  | alias of `sampled` | <=0.1.22 |  |  |  | scalar 77 |  |
+| `state` |  | removed | <=0.1.22 |  |  |  | scalar 77 |  |
 | `sampled` | fact | live | 0.3.32 |  | rt 4 | **none** |  |  |
 | `required` | fact | live | <=0.1.22 |  | chk 1, pl 2, ncg 4 (*shared*) | pl 1, rlm 11 | scalar 12 |  |
 | `qos` | fact | live | <=0.1.22 |  | chk 12, pl 22, rt 10, ncg 19, nrt 120 (*shared*) | pl 90, rlm 3, island 61, nros 43 | map 197 |  |
 | `max_transport` |  | removed | <=0.1.22 | duration \| {duration, source} |  |  | scalar 3 | G3: the one place; the hop into this subscriber |
 | `link` | fact | live | 0.3.4 |  | pl 15, rt 6, ncg 24, nrt 18 | pl 19, rlm 4, island 10 | scalar 33 |  |
 | `max_transport_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
-| `on_violation` |  | alias of `fault_reaction` | 0.1.30 |  |  |  | map 152 |  |
+| `on_violation` |  | removed | 0.1.30 |  |  |  | map 152 |  |
 | `fault_reaction` | requirement | live | 0.3.32 |  | **none** | **none** |  |  |
 | `ingress` |  | removed | 0.1.64 |  |  |  | map 1 |  |
 | `arrival_curve` | requirement | live | 0.3.7 |  | ncg 3, nrt 1 | **none** |  |  |
-| `min_interarrival` |  | deprecated: `arrival_curve.min_interarrival` | 0.1.68 |  | nrt 2 | island 5 | scalar 5 |  |
-| `budget` |  | deprecated: `realization.nodes.<node>.reservations.sub.<endpoint> (platform file)` | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | island 1 | scalar 1 |  |
-| `budget_period` |  | deprecated: `realization.nodes.<node>.reservations.sub.<endpoint>.period (platform file)` | 0.1.68 |  | nrt 5 | island 1 | scalar 1 |  |
+| `min_interarrival` |  | removed | 0.1.68 |  | nrt 2 | island 5 | scalar 5 |  |
+| `budget` |  | removed | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | island 1 | scalar 1 |  |
+| `budget_period` |  | removed | 0.1.68 |  | nrt 5 | island 1 | scalar 1 |  |
 | `call` | fact | live | 0.1.69 |  | pl 3, rt 10, nrt 13 | pl 9, island 3 | scalar 12 |  |
 | `timeout` | fact | live | 0.2.5 |  | chk 2, pl 6, rt 3, ncg 9, nrt 10 | pl 31 | scalar 31 |  |
 | `on_timeout` | fact | live | 0.2.5 |  | pl 2 | pl 31 | map 31 |  |
@@ -113,9 +113,9 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 |---|---|---|---|---|---|---|---|---|
 | `max_response` | requirement | live | <=0.1.22 | duration \| {duration, source} | drv 1, pl 3, nrt 2 | pl 4 | scalar 4 |  |
 | `arrival_curve` | requirement | live | 0.3.32 |  | ncg 3, nrt 1 | **none** |  |  |
-| `min_interarrival` |  | deprecated: `arrival_curve.min_interarrival` | 0.1.68 |  | nrt 2 | island 3 | scalar 3 |  |
-| `budget` |  | deprecated: `realization.nodes.<node>.reservations.srv.<endpoint> (platform file)` | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | **none** |  |  |
-| `budget_period` |  | deprecated: `realization.nodes.<node>.reservations.srv.<endpoint>.period (platform file)` | 0.1.68 |  | nrt 5 | **none** |  |  |
+| `min_interarrival` |  | removed | 0.1.68 |  | nrt 2 | island 3 | scalar 3 |  |
+| `budget` |  | removed | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | **none** |  |  |
+| `budget_period` |  | removed | 0.1.68 |  | nrt 5 | **none** |  |  |
 | `idempotent` | fact | live | 0.2.5 |  | pl 1 | pl 1 | scalar 1 |  |
 | `stale_after` | fact | live | 0.2.5 |  | pl 2, rt 5, ncg 1 | **none** |  |  |
 | `max_response_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
@@ -211,8 +211,8 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `rate` | fact | live | 0.3.21 |  | pl 7, rt 3, ncg 3 | pl 183, rlm 1, island 18, nros 31 | scalar 231, map 2 |  |
 | `jitter` | fact | live | 0.1.49 | duration \| {duration, source} | pl 7, nrt 1 | pl 9, island 2 | scalar 9, map 2 |  |
 | `period` | fact | live | 0.3.31 |  | drv 2, pl 17, exp 3, rt 2, ncg 2, nrt 34 (*shared*) | **none** |  |  |
-| `param` |  | deprecated: `rate: $(param <name>) Hz` | 0.1.58 |  | pl 2 (*shared*) | pl 1 | scalar 1 |  |
-| `period_param` |  | deprecated: `period: $(param <name>) s` | 0.1.58 |  | pl 2 | pl 1 | scalar 1 |  |
+| `param` |  | removed | 0.1.58 |  | pl 2 (*shared*) | pl 1 | scalar 1 |  |
+| `period_param` |  | removed | 0.1.58 |  | pl 2 | pl 1 | scalar 1 |  |
 
 ### `sync`
 
@@ -230,7 +230,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 |---|---|---|---|---|---|---|---|---|
 | `max` | requirement | live | 0.3.32 |  | chk 1, drv 17, pl 23, exp 8, rt 96, ncg 80, nrt 186 (*shared*) | **none** |  |  |
 | `in` | requirement | live | 0.3.32 |  | ncg 4, nrt 11 | **none** |  |  |
-| `max_count` |  | deprecated: `max + in` | <=0.1.22 |  | chk 5, pl 5, rt 4 | pl 1, rlm 2 | scalar 3 |  |
+| `max_count` |  | removed | <=0.1.22 |  | chk 5, pl 5, rt 4 | pl 1, rlm 2 | scalar 3 |  |
 | `max_consecutive` | requirement | live | <=0.1.22 |  | chk 1, pl 5 | pl 1, rlm 2 | scalar 3 |  |
 
 ### `qos`
@@ -254,9 +254,9 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `max` | requirement | live | 0.3.32 |  | chk 1, drv 17, pl 23, exp 8, rt 96, ncg 80, nrt 186 (*shared*) | **none** |  |  |
 | `in` | requirement | live | 0.3.32 |  | ncg 4, nrt 11 | **none** |  |  |
 | `max_consecutive` | requirement | live | 0.3.32 |  | chk 1, pl 5 | **none** |  |  |
-| `tolerate` |  | deprecated: `max + in` | <=0.1.22 |  | pl 2 | pl 2 | scalar 2 |  |
-| `consecutive` |  | alias of `max_consecutive` | <=0.1.22 |  |  |  | scalar 1 |  |
-| `action` |  | deprecated: `realization.nodes.<node>.deadline_policy (platform file)` | <=0.1.22 |  | drv 1, pl 3, exp 1, ncg 21, nrt 21 (*shared*) | pl 2 | scalar 2 |  |
+| `tolerate` |  | removed | <=0.1.22 |  | pl 2 | pl 2 | scalar 2 |  |
+| `consecutive` |  | removed | <=0.1.22 |  |  |  | scalar 1 |  |
+| `action` |  | removed | <=0.1.22 |  | drv 1, pl 3, exp 1, ncg 21, nrt 21 (*shared*) | pl 2 | scalar 2 |  |
 
 ### `concurrency`
 
@@ -286,7 +286,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `leaves` | meta | live | 0.3.19 |  | pl 2 | pl 80, island 7, nros 3 | scalar 90 |  |
 | `reaction` | meta | live | 0.1.30 | name | pl 34, exp 3, rt 5, ncg 3, nrt 23 (*shared*) | pl 46, island 2 | scalar 48 | G4: a mode name (a ladder) or a scope path (one rung), told apart by lookup |
 | `when` | fact | live | 0.1.46 |  | pl 9, rt 14 (*shared*) | pl 43, island 3 | map 46 |  |
-| `detection` |  | alias of `fdti` | 0.1.65 |  |  |  | map 1 |  |
+| `detection` |  | removed | 0.1.65 |  |  |  | map 1 |  |
 | `fdti` | fact | live | 0.3.32 |  | pl 4, exp 1 | **none** |  |  |
 | `deadline_by` | requirement | live | 0.1.65 |  | pl 5 | pl 6 | scalar 6 |  |
 | `requirement` | meta | live | 0.3.13 |  | pl 3, ncg 1, nrt 4 | pl 13, island 9 | map 22 |  |
@@ -302,13 +302,13 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `reaction` | meta | live | 0.1.33 | name | pl 34, exp 3, rt 5, ncg 3, nrt 23 (*shared*) | pl 129, island 7, nros 3 | scalar 139 | G4: a scope path |
 | `overrides` | requirement | live | 0.1.33 |  | drv 2, pl 8, ncg 29, nrt 3 | pl 6 | map 6 |  |
 | `dwell` | requirement | live | 0.3.33 |  | nrt 1 | **none** |  |  |
-| `min_dwell` |  | deprecated: `dwell: { min, max, param, source }` | 0.3.3 |  | pl 9, exp 2, nrt 1 | pl 28, island 3, nros 1 | map 29, scalar 3 |  |
+| `min_dwell` |  | removed | 0.3.3 |  | pl 9, exp 2, nrt 1 | pl 28, island 3, nros 1 | map 29, scalar 3 |  |
 | `window` |  | removed | 0.1.46 | duration \| {duration, param, source} |  |  | map 1 |  |
 | `transitions` | requirement | live | 0.3.33 |  | rt 4 | **none** |  |  |
-| `exit` |  | deprecated: `transitions: [{ to, guard: { holds } }]` | 0.1.46 |  | pl 3, rt 2, ncg 2, nrt 1 | pl 29, island 3 | map 32 |  |
+| `exit` |  | removed | 0.1.46 |  | pl 3, rt 2, ncg 2, nrt 1 | pl 29, island 3 | map 32 |  |
 | `commands` | requirement | live | 0.3.13 |  | pl 8, rt 10, ncg 15 | pl 17, island 5 | map 22 |  |
-| `requires_lost` |  | deprecated: `requires: [{ lost: <capability> }]` | 0.3.18 |  | pl 4, rt 4 | pl 3, island 1, nros 1 | list 5 |  |
-| `advance` |  | deprecated: `transitions: [{ to: <next level>, guard: { holds } }]` | 0.3.18 |  | pl 3, ncg 110 | pl 2 | map 2 |  |
+| `requires_lost` |  | removed | 0.3.18 |  | pl 4, rt 4 | pl 3, island 1, nros 1 | list 5 |  |
+| `advance` |  | removed | 0.3.18 |  | pl 3, ncg 110 | pl 2 | map 2 |  |
 | `within` | requirement | live | 0.3.18 |  | drv 1, pl 10, exp 5, rt 10, nrt 4 | pl 2, island 1, nros 1 | scalar 3, map 1 |  |
 
 ### `hazards.<name>.monitors[]`
@@ -324,7 +324,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `on` | fact | live | 0.1.30 | class \| [classes] | pl 8, rt 3, nrt 2 (*shared*) | pl 140, island 9, nros 3 | list 152 |  |
 | `reaction` | meta | live | 0.1.30 | name | pl 34, exp 3, rt 5, ncg 3, nrt 23 (*shared*) | pl 140, island 9, nros 3 | scalar 152 | G4: a node path on the subscriber's node |
 | `within` | requirement | live | 0.1.30 | duration \| {duration, source} | drv 1, pl 10, exp 5, rt 10, nrt 4 | pl 74, island 9 | scalar 74, map 9 |  |
-| `mechanism` |  | deprecated: `realization.nodes.<node>.fault_reaction.<endpoint>.mechanism (platform file)` | 0.1.30 |  | pl 14, exp 6, rt 6, ncg 3, nrt 5 (*shared*) | pl 7, island 9, nros 3 | scalar 19 |  |
+| `mechanism` |  | removed | 0.1.30 |  | pl 14, exp 6, rt 6, ncg 3, nrt 5 (*shared*) | pl 7, island 9, nros 3 | scalar 19 |  |
 
 ### `arrival_curve`
 
@@ -465,10 +465,10 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 |---|---|---|---|---|---|---|---|---|
 | `reaction` | fact | live | 0.1.61 |  | pl 1 (*shared*) | pl 2, island 2 | scalar 4 |  |
 | `enters` | fact | live | 0.1.61 |  | pl 1 | pl 3, island 2 | scalar 5 |  |
-| `mechanism` |  | deprecated: `realization.nodes.<node>.supervise.<bound>.mechanism (platform file)` | 0.1.61 |  | pl 4, nrt 2 (*shared*) | pl 5, island 4 | scalar 9 |  |
+| `mechanism` |  | removed | 0.1.61 |  | pl 4, nrt 2 (*shared*) | pl 5, island 4 | scalar 9 |  |
 | `observes` | fact | live | 0.1.62 |  | pl 2 | pl 1, island 3 | map 4 |  |
-| `early` |  | deprecated: `realization.nodes.<node>.supervise.<bound>.early (platform file)` | 0.3.1 |  | pl 11, nrt 1 | island 2 | map 2 |  |
-| `resume` |  | deprecated: `realization.nodes.<node>.supervise.<bound>.resume (platform file)` | 0.3.2 |  | pl 3 | island 3 | map 3 |  |
+| `early` |  | removed | 0.3.1 |  | pl 11, nrt 1 | island 2 | map 2 |  |
+| `resume` |  | removed | 0.3.2 |  | pl 3 | island 3 | map 3 |  |
 
 ### `links.<name>`
 
@@ -555,7 +555,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | key | kind | status | since | accepted forms | readers | writers | forms written | note |
 |---|---|---|---|---|---|---|---|---|
 | `of` | meta | live | 0.3.13 |  | pl 4 | **none** |  |  |
-| `not_sharing` |  | alias of `coupling_factors` | 0.3.13 |  |  |  |  |  |
+| `not_sharing` |  | removed | 0.3.13 |  |  |  |  |  |
 | `coupling_factors` | requirement | live | 0.3.32 |  | **none** | **none** |  |  |
 
 ### `trigger.timer.rate (map form)`

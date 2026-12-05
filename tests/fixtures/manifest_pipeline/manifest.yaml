@@ -42,7 +42,7 @@ nodes:
         min_rate: 10Hz
       camera_objects:
         min_rate: 10Hz
-        state: true
+        sampled: true
     pub:
       fused_objects:
         min_rate: 10Hz

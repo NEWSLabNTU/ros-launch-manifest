@@ -225,6 +225,12 @@ writing N would be a second copy of the member count), `supervise`,
 (message_filters), `lifecycle`, `deadline_by`. Section 4's note on
 `acknowledged:` is superseded by N3.
 
+Progress (2026-12-06): v0.3.36 is R+1 and R+2 for N1-N6 and stage B, in
+one release by decision, as S3 did at v0.3.27: every old key is a `removed`
+row naming its replacement and `migrate`, which still rewrites it, and the
+old rule ids in `deviations:` are refused (named, not matched). play_launch
+0.43.0 shipped them warned at v0.3.35.
+
 ## 3c. Decided in play_launch phase 107 (v0.3.33): modes as guarded transitions, and "bound"
 
 Stage D of the same phase rewrote a mode's special-case keys in the
@@ -248,6 +254,14 @@ reaching the level from the fault, not a time spent in it, so it is not a
 dwell and not a transition. "budget" in the reservation sense (the
 platform file's `budget`, a CBS server's Q) and the rule ids `sync-budget`,
 `budget-rule` and `reaction-unbudgeted` keep the word.
+
+Progress (2026-12-06): v0.3.36 is R+1 and R+2 for N7-N8, and for the keys
+stages A and C moved to the platform file (a contract's
+`fault_reaction.mechanism`, `supervise.mechanism` / `early` / `resume`,
+`miss.action`, an input's `budget` + `budget_period`, a timer's `param` /
+`period_param`); a `use:` entry resolved only from the checker's bundle is
+refused too. `migrate` prints the platform-file entry for each key it cannot
+write.
 
 ## 4. Kept
 

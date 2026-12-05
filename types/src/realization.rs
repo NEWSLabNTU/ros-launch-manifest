@@ -486,9 +486,9 @@ mod tests {
         assert!(r.unmatched(&rep.matched).is_empty(), "{:?}", rep.matched);
     }
 
-    /// A supervision no one states the mechanism of is reported; a
-    /// contract's own value is kept where the platform file states none,
-    /// and replaced where it states one.
+    /// A supervision no one states the mechanism of is reported; the
+    /// platform file's value fills it (a contract states none since
+    /// v0.3.36).
     #[test]
     fn unstated_and_overridden_are_reported() {
         let (_, rep) = realize(CONTRACT, "nodes: {}\n");
@@ -498,22 +498,11 @@ mod tests {
                 at: "nodes.h.paths.stop.max_latency".into()
             }]
         );
-        let contract = CONTRACT.replace(
-            "supervise: { reaction: stop }",
-            "supervise: { reaction: stop, mechanism: executor }",
-        );
-        let (m, rep) = realize(&contract, "nodes: {}\n");
-        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
-        let sv = m.nodes["h"].paths["stop"]
-            .max_latency
-            .as_ref()
-            .unwrap()
-            .supervise
-            .clone()
-            .unwrap();
-        assert_eq!(sv.mechanism_from, Realized::Contract);
+        // Since v0.3.36 a contract states no mechanism (a refused row), so
+        // nothing is overridden: the platform file's is the only value.
+        let contract = CONTRACT;
         let (m, rep) = realize(
-            &contract,
+            contract,
             "nodes:\n  h:\n    supervise: { paths.stop.max_latency: { mechanism: timer } }\n",
         );
         let sv = m.nodes["h"].paths["stop"]
@@ -524,22 +513,17 @@ mod tests {
             .clone()
             .unwrap();
         assert_eq!(sv.mechanism, SuperviseMechanism::Timer);
-        assert_eq!(
-            rep.notes,
-            vec![RealizationNote::Overridden {
-                at: "nodes.h.paths.stop.max_latency.supervise.mechanism".into(),
-                key: "mechanism"
-            }]
-        );
+        assert_eq!(sv.mechanism_from, Realized::Platform);
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
     }
 
-    /// A per-input reservation (v0.3.35) fills the contract's `budget` +
-    /// `budget_period`: the platform file's wins over the contract's and is
-    /// reported; an entry naming an undeclared input or a non-input is
+    /// A per-input reservation (v0.3.35) fills the input's `budget` +
+    /// `budget_period` (the contract's own spelling is refused since
+    /// v0.3.36); an entry naming an undeclared input or a non-input is
     /// unusable.
     #[test]
     fn a_reservation_serves_one_input() {
-        let contract = "version: 1\nnodes:\n  h:\n    sub:\n      scan: {}\n      cfg: { budget: 1ms, budget_period: 50ms }\n    srv:\n      mode: {}\n";
+        let contract = "version: 1\nnodes:\n  h:\n    sub:\n      scan: {}\n      cfg: {}\n    srv:\n      mode: {}\n";
         let platform = "nodes:\n  /ns/h:\n    reservations:\n      sub.scan: { budget: 2ms, period: 100ms }\n      sub.cfg: { budget: 3ms, period: 30ms }\n      srv.mode: { budget: 1ms, period: 10ms }\n      sub.gone: { budget: 1ms, period: 10ms }\n      pub.out: { budget: 1ms, period: 10ms }\n";
         let (m, rep) = realize(contract, platform);
         let ms = |d: Option<Duration>| d.map(|d| d.as_nanos() as f64 / 1e6);
@@ -549,10 +533,6 @@ mod tests {
         assert_eq!(ms(h.subscribers["cfg"].budget), Some(3.0));
         assert_eq!(ms(h.subscribers["cfg"].budget_period), Some(30.0));
         assert_eq!(ms(h.srv["mode"].budget_period), Some(10.0));
-        assert!(rep.notes.contains(&RealizationNote::Overridden {
-            at: "nodes.h.sub.cfg.budget".into(),
-            key: "budget"
-        }));
         let unusable: Vec<&String> = rep
             .notes
             .iter()
@@ -570,7 +550,7 @@ mod tests {
             "{:?}",
             rep.notes
         );
-        assert_eq!(rep.notes.len(), 3, "{:?}", rep.notes);
+        assert_eq!(rep.notes.len(), 2, "{:?}", rep.notes);
         let r = parse_realization_str(platform).unwrap();
         assert!(r.unmatched(&rep.matched).is_empty());
     }

@@ -22,10 +22,10 @@ nodes:
       input_points:
         min_rate: 10Hz
       initial_pose:
-        state: true
+        sampled: true
         required: true
       map:
-        state: true
+        sampled: true
         required: true
     pub:
       ndt_pose:
@@ -47,7 +47,7 @@ nodes:
         min_rate: 10Hz
       imu:
         min_rate: 50Hz
-        state: true
+        sampled: true
     pub:
       ekf_pose:
         min_rate: 50Hz

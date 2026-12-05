@@ -4345,7 +4345,6 @@ nodes:
             duration: 2s
             supervise:
               reaction: r
-              mechanism: timer
               observes: h/kinematic_state   # kept
               early: { within: 1s, drop: 0.15 m/s }
 ";
@@ -4362,13 +4361,12 @@ nodes:
             "{}",
             m.output
         );
-        let back = crate::parse_manifest_str(&m.output).unwrap();
+        // `early` itself is the platform file's (refused in a contract since
+        // v0.3.36): reported with the entry to write, never moved.
         assert!(
-            back.deprecated_spellings
-                .iter()
-                .all(|d| d.new.starts_with("realization.")),
+            m.skipped.iter().any(|s| s.contains("early")),
             "{:?}",
-            back.deprecated_spellings
+            m.skipped
         );
         assert!(!migrate_str(&m.output).unwrap().changed());
     }
@@ -4702,6 +4700,9 @@ event_chains:
         // would, but for `b`, which is a hand edit.
         assert!(crate::parse_manifest_str(NODE_DROP).is_err());
         let fixed = m.output.replace("        drop: 1 / 10\n  c:", "  c:");
+        // A second pass gives the moved drop the weakly-hard shape (the old
+        // one is refused since v0.3.36).
+        let fixed = migrate_str(&fixed).unwrap().output;
         let after = crate::parse_manifest_str(&fixed).unwrap();
         assert!(after.topics["a_out"].drop.is_some());
         assert!(after.topics["c_z"].drop.is_some());
@@ -4958,23 +4959,25 @@ nodes:
             "{:?}",
             back.deprecated_spellings
         );
-        let before = crate::parse_manifest_str(src).unwrap();
-        for ep in ["a", "b", "c"] {
+        // The old place is refused since v0.3.36; the moved values are
+        // the ones written.
+        assert!(crate::parse_manifest_str(src).is_err());
+        let ms = |d: Option<crate::duration::Duration>| d.map(|d| d.as_millis_f64());
+        for (ep, want) in [("a", 50.0), ("b", 10.0), ("c", 100.0)] {
             assert_eq!(
-                before.nodes["n"].subscribers[ep].min_interarrival,
-                back.nodes["n"].subscribers[ep].min_interarrival,
-                "{ep}"
-            );
-            assert_eq!(
-                before.nodes["n"].subscribers[ep].arrival_curve,
-                back.nodes["n"].subscribers[ep].arrival_curve,
+                ms(back.nodes["n"].subscribers[ep].min_interarrival),
+                Some(want),
                 "{ep}"
             );
         }
         assert_eq!(
-            before.nodes["n"].srv["s"].min_interarrival,
-            back.nodes["n"].srv["s"].min_interarrival
+            back.nodes["n"].subscribers["b"]
+                .arrival_curve
+                .unwrap()
+                .burst,
+            2
         );
+        assert_eq!(ms(back.nodes["n"].srv["s"].min_interarrival), Some(20.0));
         assert!(!run(&m.output).changed());
     }
 
@@ -4983,24 +4986,27 @@ nodes:
     /// the shorthand is left. The parsed bounds do not move.
     #[test]
     fn drop_and_miss_take_the_weakly_hard_shape() {
-        let src = "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max_count: \"1 / 10\"\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1, action: skip_next }\n    sub:\n      a: {}\n    pub:\n      o: {}\n";
+        let src = "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max_count: \"1 / 10\"\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max: 1\n      in: 10\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1, action: skip_next }\n    sub:\n      a: {}\n    pub:\n      o: {}\n"
+            "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max: 1\n      in: 10\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n"
         );
-        let before = crate::parse_manifest_str(src).unwrap();
+        assert!(crate::parse_manifest_str(src).is_err());
         let back = crate::parse_manifest_str(&m.output).unwrap();
-        // `miss.action` is the platform file's since v0.3.34: reported, not
-        // rewritten, so its deprecation stays.
-        assert!(
-            back.deprecated_spellings
-                .iter()
-                .all(|d| d.new.starts_with("realization.")),
-            "{:?}",
-            back.deprecated_spellings
+        assert!(back.deprecated_spellings.is_empty());
+        let at: Vec<_> = back.bounds().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(
+            at,
+            vec![
+                "nodes.n.paths.p.miss.max",
+                "nodes.n.paths.p.miss.max_consecutive",
+                "topics./a.drop.max",
+                "topics./a.drop.max_consecutive",
+                "topics./b.drop.max",
+                "topics./c.drop.max",
+            ]
         );
-        assert_eq!(before.bounds(), back.bounds());
         assert!(!run(&m.output).changed());
     }
 
@@ -5038,11 +5044,14 @@ nodes:
             m.skipped
         );
         assert!(m.skipped.is_empty(), "{:?}", m.skipped);
-        let (old, new) = (
-            crate::parse_manifest_str(src).unwrap(),
-            crate::parse_manifest_str(&m.output).unwrap(),
-        );
-        assert_eq!(format!("{:?}", old.modes), format!("{:?}", new.modes));
+        assert!(crate::parse_manifest_str(src).is_err());
+        let new = crate::parse_manifest_str(&m.output).unwrap();
+        let t = &new.modes["takeover"];
+        assert_eq!(t.exit.as_ref().unwrap().to, "manual");
+        assert_eq!(t.advance.as_ref().unwrap().holds, "margin");
+        assert_eq!(t.dwell_charged_ms(), Some(15000.0));
+        assert_eq!(new.modes["hold"].requires_lost, ["hpc"]);
+        assert_eq!(new.modes["side"].requires_lost, ["a", "b"]);
         assert!(
             new.deprecated_spellings.is_empty(),
             "{:?}",

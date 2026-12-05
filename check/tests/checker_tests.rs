@@ -469,7 +469,8 @@ topics:
     type: String
     pub: [a/y]
     drop:
-      max_count: 5 / 100
+      max: 5
+      in: 100
       max_consecutive: 0
 "#;
     let errs = errors(yaml);
@@ -494,14 +495,16 @@ topics:
     type: String
     pub: [a/y]
     drop:
-      max_count: 2 / 100
+      max: 2
+      in: 100
       max_consecutive: 3
 event_chains:
   main:
     trigger: { input: [raw] }
     output: [out]
     drop:
-      max_count: 3 / 100
+      max: 3
+      in: 100
       max_consecutive: 5
 "#;
     let m = parse_manifest_str(yaml).unwrap();
@@ -530,7 +533,8 @@ topics:
     sub: [consumer/data]
     rate: 10Hz
     drop:
-      max_count: 50 / 100
+      max: 50
+      in: 100
 "#;
     let errs = errors(yaml);
     assert!(
@@ -1849,7 +1853,7 @@ topics:
     ignore = "satisfiability rule needs the smt feature (z3)"
 )]
 fn test_satisfiability_skips_state_only_subscribers() {
-    // All subscribers are state: true (not required) — 0 publishers is fine
+    // All subscribers are sampled: true (not required) — 0 publishers is fine
     let yaml = r#"
 version: 1
 args:
@@ -1862,7 +1866,7 @@ nodes:
   ekf:
     sub:
       twist_input:
-        state: true
+        sampled: true
 topics:
   twist_data:
     type: geometry_msgs/msg/TwistStamped
@@ -1889,7 +1893,7 @@ topics:
     ignore = "satisfiability rule needs the smt feature (z3)"
 )]
 fn test_satisfiability_state_required_still_errors() {
-    // Subscriber is state: true BUT required: true — needs at least one message
+    // Subscriber is sampled: true BUT required: true — needs at least one message
     let yaml = r#"
 version: 1
 args:
@@ -1902,7 +1906,7 @@ nodes:
   ndt:
     sub:
       map:
-        state: true
+        sampled: true
         required: true
 topics:
   pointcloud_map:
@@ -1946,7 +1950,7 @@ nodes:
   state_consumer:
     sub:
       input:
-        state: true
+        sampled: true
 topics:
   stream:
     type: std_msgs/msg/String
@@ -2041,7 +2045,7 @@ nodes:
     sub:
       pose_in: {}
       twist_in:
-        state: true
+        sampled: true
     pub: [output]
     paths:
       main: { trigger: { input: [pose_in] }, output: [output], max_latency: 5ms }

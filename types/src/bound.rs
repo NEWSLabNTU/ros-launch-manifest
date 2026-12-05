@@ -581,14 +581,14 @@ pub const BOUND_KEYS: &[BoundKey] = &[
 
 /// Bound spellings a release replaced, `(context, old, new)`: [`bound_key`]
 /// still finds a row by the old one, so a consumer building a contract in
-/// code (`spelled(Context::Drop, "max_count", ..)`) keeps working while the
-/// old key is read (play_launch phase 107 N1, N2).
+/// code with an old key keeps working (play_launch phase 107 N1, N2; the
+/// keys are refused in a contract since v0.3.36).
 pub const OLD_BOUND_SPELLINGS: &[(Context, &str, &str)] = &[
-    (Context::Drop, "max_count", "max"),
+    (Context::Drop, "max_count", "max"), // terms: allow
     (Context::Miss, "tolerate", "max"),
     (Context::Miss, "consecutive", "max_consecutive"),
     (Context::Hazard, "detection", "fdti"),
-    (Context::Mode, "min_dwell", "dwell"),
+    (Context::Mode, "min_dwell", "dwell"), // terms: allow
 ];
 
 /// The spelling `key` in `context`, when it is a bound key (or an old

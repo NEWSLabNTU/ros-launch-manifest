@@ -376,6 +376,7 @@ const fn alias(key: &'static str, context: Context, canonical: &'static str) -> 
     }
 }
 
+#[allow(dead_code)] // the next move's
 const fn deprecated(
     key: &'static str,
     context: Context,
@@ -567,12 +568,16 @@ pub const FIELDS: &[Field] = &[
         Context::Manifest,
         "Moved to the per-target platform file in v0.3.22 and refused here since v0.3.27 (phase 104 S3): the tick and switch time are facts of the processor and its scheduler, so state them in `<stem>.system.<target>.yaml` as `supervision: { tick, switch }`.",
     ),
-    alias("acknowledged", Context::Manifest, "deviations"),
+    removed(
+        "acknowledged",
+        Context::Manifest,
+        "Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N3): write `deviations:`, MISRA Compliance:2020's deviation record. `play_launch migrate <contract> --write` rewrites it.",
+    ),
     live(
         "deviations",
         Context::Manifest,
         Kind::Meta,
-        "Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; `acknowledged:` before v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding.",
+        "Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; renamed in v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding.",
     ),
     live(
         "let",
@@ -657,7 +662,7 @@ pub const FIELDS: &[Field] = &[
         "min_rate",
         Context::Endpoint,
         Kind::ByEndpoint,
-        "Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (`on_violation.mechanism`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21.",
+        "Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21.",
     ),
     removed(
         "max_rate_hz",
@@ -681,7 +686,11 @@ pub const FIELDS: &[Field] = &[
         Context::Endpoint,
         "Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
     ),
-    alias("state", Context::Endpoint, "sampled"),
+    removed(
+        "state",
+        Context::Endpoint,
+        "Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N6): write `sampled: true`, the communication semantics of cause-effect chain analysis (the input is read when the path runs, not a trigger). `play_launch migrate <contract> --write` rewrites it.",
+    ),
     live(
         "sampled",
         Context::Endpoint,
@@ -716,7 +725,11 @@ pub const FIELDS: &[Field] = &[
         Context::Endpoint,
         "Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
     ),
-    safety(alias("on_violation", Context::Endpoint, "fault_reaction")),
+    safety(removed(
+        "on_violation",
+        Context::Endpoint,
+        "Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N5): write `fault_reaction:` (ISO 26262's fault reaction). `play_launch migrate <contract> --write` rewrites it.",
+    )),
     safety(live(
         "fault_reaction",
         Context::Endpoint,
@@ -734,23 +747,20 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "Subscriber: what this endpoint is made to ABSORB, an arrival curve (network calculus, Cruz; Le Boudec and Thiran): the token bucket `{ rate, burst }` (rate ρ, burst σ), the sporadic bound `{ min_interarrival }`, or both. Not a QoS policy, and not the rate it needs (`min_rate`): a consumer bounds the device's read path and the router's pacing by it. `rate` and `burst` come together, so an unstated burst never reads as unbounded. Refused under `pub:`/`cli:`.",
     ),
-    deprecated(
+    removed(
         "min_interarrival",
         Context::Endpoint,
-        "arrival_curve.min_interarrival",
-        "Deprecated in v0.3.32 (play_launch phase 107 B): a least time between arrivals is one form of the input's arrival curve, so it is written there, `arrival_curve: { min_interarrival: <duration> }`. Read this release with a warning; `play_launch migrate` moves it.",
+        "Refused since v0.3.36 (deprecated in v0.3.32, play_launch phase 107 B): a least time between arrivals is one form of the input's arrival curve, `arrival_curve: { min_interarrival: <duration> }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
-    deprecated(
+    removed(
         "budget",
         Context::Endpoint,
-        "realization.nodes.<node>.reservations.sub.<endpoint> (platform file)",
-        "Deprecated in v0.3.31 (play_launch phase 107 A1): a server of budget Q per period P is a reservation, which is how a realizer runs the callback, not what the code does or must achieve. Since v0.3.35 the target's platform file states it for this one input, `realization: { nodes: { <node>: { reservations: { sub.<endpoint>: { budget, period } } } } }`, folded into the same model fields; not `overrides.<node>.budget`, which reserves the whole node and has no period. Read this release with a warning, and used where the platform file states none; `play_launch migrate` reports the entry to write.",
+        "Refused since v0.3.36 (deprecated in v0.3.31, play_launch phase 107 A1): a server of budget Q per period P is a reservation, how a realizer runs the callback, so the target's platform file states it: `realization: { nodes: { <node>: { reservations: { sub.<endpoint>: { budget, period } } } } }` (since v0.3.35). `play_launch migrate` prints the platform-file entry to write.",
     ),
-    deprecated(
+    removed(
         "budget_period",
         Context::Endpoint,
-        "realization.nodes.<node>.reservations.sub.<endpoint>.period (platform file)",
-        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1): the server period P of a reservation is the platform file's, `period` beside `budget` in the input's `reservations` entry (since v0.3.35).",
+        "Refused since v0.3.36 (deprecated in v0.3.31 with `budget`, play_launch phase 107 A1): `period` beside `budget` in the input's platform-file `reservations` entry. `play_launch migrate` prints the platform-file entry to write.",
     ),
     live(
         "call",
@@ -816,23 +826,20 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "The arrival curve of the requests, `{ min_interarrival }` (since v0.3.32): the least time between two requests, so the server's callback is a sporadic task (T_min). A token bucket (`rate`, `burst`) is a subscriber's only.",
     ),
-    deprecated(
+    removed(
         "min_interarrival",
         Context::SrvEndpoint,
-        "arrival_curve.min_interarrival",
-        "Deprecated in v0.3.32 (play_launch phase 107 B): written under `arrival_curve:`. Read this release with a warning; `play_launch migrate` moves it.",
+        "Refused since v0.3.36 (deprecated in v0.3.32, play_launch phase 107 B): written under `arrival_curve:`. `play_launch migrate <contract> --write` rewrites it.",
     ),
-    deprecated(
+    removed(
         "budget",
         Context::SrvEndpoint,
-        "realization.nodes.<node>.reservations.srv.<endpoint> (platform file)",
-        "Deprecated in v0.3.31 (play_launch phase 107 A1): a served callback's reservation is the platform file's, `realization: { nodes: { <node>: { reservations: { srv.<endpoint>: { budget, period } } } } }` since v0.3.35. See `budget` on a subscriber.",
+        "Refused since v0.3.36 (deprecated in v0.3.31, play_launch phase 107 A1): a served callback's reservation is the platform file's, `realization: { nodes: { <node>: { reservations: { srv.<endpoint>: { budget, period } } } } }`. `play_launch migrate` prints the platform-file entry to write.",
     ),
-    deprecated(
+    removed(
         "budget_period",
         Context::SrvEndpoint,
-        "realization.nodes.<node>.reservations.srv.<endpoint>.period (platform file)",
-        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1); since v0.3.35 `period` in the input's `reservations` entry.",
+        "Refused since v0.3.36 (deprecated in v0.3.31 with `budget`, play_launch phase 107 A1): `period` in the input's platform-file `reservations` entry. `play_launch migrate` prints the platform-file entry to write.",
     ),
     live(
         "idempotent",
@@ -1069,13 +1076,13 @@ pub const FIELDS: &[Field] = &[
         "drop",
         Context::Path,
         Kind::Requirement,
-        "Event chain only: the end-to-end loss bound, `max_count: N / W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it.",
+        "Event chain only: the end-to-end loss bound, `max: N, in: W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it.",
     ),
     live(
         "trigger",
         Context::Path,
         Kind::Fact,
-        "What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `state: true` subscriber, a latched service request) is where a reaction waits for a tick.",
+        "What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `sampled: true` subscriber, a latched service request) is where a reaction waits for a tick.",
     ),
     live(
         "sync",
@@ -1149,17 +1156,15 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "Timer period, instead of `rate` (one of the two): a duration with its unit (`100ms`), or read from the launch tree (`period: $(param period_s) s`). The trigger is the same timer at `1 / period`.",
     ),
-    deprecated(
+    removed(
         "param",
         Context::TriggerTimer,
-        "rate: $(param <name>) Hz",
-        "Deprecated in v0.3.31 (play_launch phase 107 A4): the parameter that holds the timer's rate, Hz. The value grammar reads a parameter directly, so the rate is written once: `rate: $(param update_rate) Hz`, which `play_launch migrate` writes.",
+        "Refused since v0.3.36 (deprecated in v0.3.31, play_launch phase 107 A4): the value grammar reads a parameter directly, so the rate is written once, `rate: $(param <name>) Hz`. `play_launch migrate <contract> --write` rewrites it.",
     ),
-    deprecated(
+    removed(
         "period_param",
         Context::TriggerTimer,
-        "period: $(param <name>) s",
-        "Deprecated in v0.3.31 (play_launch phase 107 A4): the parameter that holds the timer's period, seconds. Write `period: $(param period_s) s`, which `play_launch migrate` writes.",
+        "Refused since v0.3.36 (deprecated in v0.3.31, play_launch phase 107 A4): write `period: $(param <name>) s`. `play_launch migrate <contract> --write` rewrites it.",
     ),
     // ── sync ──
     live(
@@ -1203,11 +1208,10 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "The window of `max`, in consecutive messages (K), an integer >= 1 and >= `max`.",
     ),
-    deprecated(
+    removed(
         "max_count",
         Context::Drop,
-        "max + in",
-        "Deprecated in v0.3.32 (play_launch phase 107 N1): `max_count: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `miss:` shares. Read this release with a warning; `play_launch migrate` rewrites it.",
+        "Refused since v0.3.36 (deprecated in v0.3.32, play_launch phase 107 N1): `max_count: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `miss:` shares. `play_launch migrate <contract> --write` rewrites it.",
     ),
     live(
         "max_consecutive",
@@ -1281,20 +1285,22 @@ pub const FIELDS: &[Field] = &[
         "max_consecutive",
         Context::Miss,
         Kind::Requirement,
-        "Permitted consecutive misses (weakly-hard: at most n missed in a row; `consecutive:` before v0.3.32).",
+        "Permitted consecutive misses (weakly-hard: at most n missed in a row; renamed in v0.3.32).",
     ),
-    deprecated(
+    removed(
         "tolerate",
         Context::Miss,
-        "max + in",
-        "Deprecated in v0.3.32 (play_launch phase 107 N1): `tolerate: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `drop:` shares. Read this release with a warning; `play_launch migrate` rewrites it.",
+        "Refused since v0.3.36 (deprecated in v0.3.32, play_launch phase 107 N1): `tolerate: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `drop:` shares. `play_launch migrate <contract> --write` rewrites it.",
     ),
-    alias("consecutive", Context::Miss, "max_consecutive"),
-    deprecated(
+    removed(
+        "consecutive",
+        Context::Miss,
+        "Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N1): write `max_consecutive:`. `play_launch migrate <contract> --write` rewrites it.",
+    ),
+    removed(
         "action",
         Context::Miss,
-        "realization.nodes.<node>.deadline_policy (platform file)",
-        "Deprecated in v0.3.34 (play_launch phase 107 C): what the executor does on a miss (continue | skip_next | abort) is how a realizer runs the path, so the target's platform file states it, `realization: { nodes: { <node>: { deadline_policy: { <path>: <policy> } } } }` (an event chain's: `realization.event_chains.<chain>.deadline_policy`). Read this release with a warning, and used where the platform file states none; `play_launch migrate` reports the entry to write.",
+        "Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): what the executor does on a miss is how a realizer runs the path, the platform file's `realization: { nodes: { <node>: { deadline_policy: { <path>: continue | skip_next | abort } } } }` (an event chain's: `realization.event_chains.<chain>.deadline_policy`). `play_launch migrate` prints the platform-file entry to write.",
     ),
     // ── concurrency ──
     live(
@@ -1380,7 +1386,11 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "The value that is the fault, `{ field: <name>, <op>: <constant> }` (the constant may be read from the launch tree, since v0.3.18), on a hazard whose guard is a detector's output. Requires `reported` among the `on:` classes (`when-requires-reported`).",
     ),
-    alias("detection", Context::Hazard, "fdti"),
+    removed(
+        "detection",
+        Context::Hazard,
+        "Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N2): write `fdti:`, ISO 26262's fault detection time interval. `play_launch migrate <contract> --write` rewrites it.",
+    ),
     live(
         "fdti",
         Context::Hazard,
@@ -1415,7 +1425,7 @@ pub const FIELDS: &[Field] = &[
         "requires",
         Context::Mode,
         Kind::Fact,
-        "Capabilities (or bare topics) this mode needs; it is available while every one holds. Since v0.3.33 (play_launch phase 107 D) an item may be `{ lost: <capability> }`: at least one of those must be LOST for this level to be available, beside every plain item holding (`requires_lost:` before v0.3.33): a level that exists only after a loss, such as holding the lane while the main computer is gone. A hazard whose fault removes none of them skips the level: the walk neither checks nor charges it. A name may not be both held and lost (a parse error). Never on the minimal risk condition, which must always be available (`requires-lost-at-mrc`).",
+        "Capabilities (or bare topics) this mode needs; it is available while every one holds. Since v0.3.33 (play_launch phase 107 D) an item may be `{ lost: <capability> }`: at least one of those must be LOST for this level to be available, beside every plain item holding: a level that exists only after a loss, such as holding the lane while the main computer is gone. A hazard whose fault removes none of them skips the level: the walk neither checks nor charges it. A name may not be both held and lost (a parse error). Never on the minimal risk condition, which must always be available (`requires-lost-at-mrc`).",
     ),
     live(
         "fallback",
@@ -1439,13 +1449,12 @@ pub const FIELDS: &[Field] = &[
         "dwell",
         Context::Mode,
         Kind::Requirement,
-        "A transitional degradation level's dwell time, the least time in a mode before the next (the switched-systems dwell time; `min_dwell:` before v0.3.33, `window:` before v0.3.3): `{ min, max, param, source }`. While the level stays available the system stays AT LEAST `min` (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level, unless a transition's guard holds first. `max` (optional, at least `min`) is the longest the level lasts while available, and every level below is charged it (`min` when absent). The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock). When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. `param` binds the dwell to `<node>.<parameter>`, the parameter that enforces it, whose value must lie between `min` and `max` (`dwell-param`); unbound is `dwell-unbound`. Never on the minimal risk condition (`dwell-at-mrc`).",
+        "A transitional degradation level's dwell time, the least time in a mode before the next (the switched-systems dwell time; renamed in v0.3.3 and v0.3.33): `{ min, max, param, source }`. While the level stays available the system stays AT LEAST `min` (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level, unless a transition's guard holds first. `max` (optional, at least `min`) is the longest the level lasts while available, and every level below is charged it (`min` when absent). The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock). When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. `param` binds the dwell to `<node>.<parameter>`, the parameter that enforces it, whose value must lie between `min` and `max` (`dwell-param`); unbound is `dwell-unbound`. Never on the minimal risk condition (`dwell-at-mrc`).",
     ),
-    deprecated(
+    removed(
         "min_dwell",
         Context::Mode,
-        "dwell: { min, max, param, source }",
-        "Deprecated in v0.3.33 (play_launch phase 107 D): a dwell is written `dwell: { min, max, param, source }`, so its least and longest time are two keys of one map rather than a duration or a `{ duration: { min, max } }` range. Read this release with a warning; `play_launch migrate` rewrites it. The old forms: a duration, `{ duration, param, source }`, or `{ duration: { min, max }, param, source }`.",
+        "Refused since v0.3.36 (deprecated in v0.3.33, play_launch phase 107 D): a dwell is `dwell: { min, max, param, source }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
     removed(
         "window",
@@ -1458,11 +1467,10 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "The ways out of this level other than losing it (a statechart's transitions, each with its guard: Harel 1987; v0.3.33, play_launch phase 107 D), a list of `{ to: <mode>, guard: { holds: <capability> } }`. While the level is active, the capability holding takes the system to `to`. Only on a level with a dwell (a parse error otherwise): a level without one is left at once anyway. A transition whose `to` is this level's next level in the fallback sequence leaves the dwell early, downward (a deadline shortened by the situation); it only shortens the level, so what the levels below are charged is unchanged. Any other `to` ends the fallback sequence there: a mode outside every `fallback:` list, or a level above this one in a sequence that lists both, which is re-entered with its dwell restarted (`transition-target`). Some node implementing the level must take each guard's capability's topic on a path trigger (`transition-unwired`). At most one transition of each of the two kinds per level; a level that is the next level of two different ones in two fallback sequences cannot say which its downward transition means (a parse error). Losing a capability is not a guard: what a loss does is `fallback:`.",
     ),
-    deprecated(
+    removed(
         "exit",
         Context::Mode,
-        "transitions: [{ to, guard: { holds } }]",
-        "Deprecated in v0.3.33 (play_launch phase 107 D): `{ holds: <capability>, to: <mode> }` is one transition of `transitions:`, `{ to: <mode>, guard: { holds: <capability> } }`. While this level is active, the capability holding ends the fallback sequence in `to`. Only on a level with a dwell. `to` is outside every `fallback:` list, or a level ABOVE this one in a fallback sequence that lists both, which the exit re-enters (`transition-target`). Read this release with a warning; `play_launch migrate` rewrites it.",
+        "Refused since v0.3.36 (deprecated in v0.3.33, play_launch phase 107 D): `{ holds: <capability>, to: <mode> }` is a transition of `transitions:`, `{ to: <mode>, guard: { holds: <capability> } }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
     live(
         "commands",
@@ -1470,17 +1478,15 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "What this level commands: `{ <topic>: [<predicate>, ...] }`, each predicate in the `when:` shape (`{ field, <op>: <constant> }`; since v0.3.18 the value may read the launch tree, as in `when:`). While the level is active, every message on the topic satisfies every predicate (`safe-state-violated`). A topic named here is a final element: it has one publisher, its arbiter (`arbiter-bypass`); the level's reaction reaches it (`commands-unreached`); silence on it is judged by its consumer (`final-element-silent`).",
     ),
-    deprecated(
+    removed(
         "requires_lost",
         Context::Mode,
-        "requires: [{ lost: <capability> }]",
-        "Deprecated in v0.3.33 (play_launch phase 107 D): a capability that must be lost for this level to be available is an item of `requires:`, `{ lost: <capability> }`. Read this release with a warning; `play_launch migrate` moves each name into `requires:`.",
+        "Refused since v0.3.36 (deprecated in v0.3.33, play_launch phase 107 D): a capability that must be lost is an item of `requires:`, `{ lost: <capability> }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
-    deprecated(
+    removed(
         "advance",
         Context::Mode,
-        "transitions: [{ to: <next level>, guard: { holds } }]",
-        "Deprecated in v0.3.33 (play_launch phase 107 D): `{ holds: <capability> }` is the transition of `transitions:` whose `to` is the next level of the fallback sequence, `{ to: <next level>, guard: { holds: <capability> } }`. While this level is active, the capability holding takes the next level at once, before the dwell's least time. Only on a level with a dwell. Read this release with a warning; `play_launch migrate` rewrites it, naming the next level from the file's `fallback:` lists.",
+        "Refused since v0.3.36 (deprecated in v0.3.33, play_launch phase 107 D): `{ holds: <capability> }` is the transition of `transitions:` to the next level of the fallback sequence, `{ to: <next level>, guard: { holds: <capability> } }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
     live(
         "within",
@@ -1513,11 +1519,10 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "This hop's share of the fault reaction time.",
     ),
-    deprecated(
+    removed(
         "mechanism",
         Context::OnViolation,
-        "realization.nodes.<node>.fault_reaction.<endpoint>.mechanism (platform file)",
-        "Deprecated in v0.3.34 (play_launch phase 107 C): where the runtime observer reads the violation (qos, the default | diagnostics | application) is a realizer's mechanism, so the target's platform file states it, `realization: { nodes: { <node>: { fault_reaction: { <subscriber>: { mechanism } } } } }`. Read this release with a warning, and used where the platform file states none; `play_launch migrate` reports the entry to write.",
+        "Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): where the runtime observer reads the violation (qos | diagnostics | application) is a realizer's mechanism, the platform file's `realization: { nodes: { <node>: { fault_reaction: { <subscriber>: { mechanism } } } } }`. `play_launch migrate` prints the platform-file entry to write.",
     ),
     // ── ingress ──
     removed(
@@ -1744,13 +1749,13 @@ pub const FIELDS: &[Field] = &[
         "duration",
         Context::Budget,
         Kind::Requirement,
-        "The bound itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same bound as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response` and, until v0.3.33, a mode's `min_dwell` (a least time; since v0.3.33 `dwell: { min, max, param, source }`, a map of its own). See Bounds below.",
+        "The bound itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same bound as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response`. A mode's dwell is `dwell: { min, max, param, source }`, a map of its own (v0.3.33). See Bounds below.",
     ),
     live(
         "param",
         Context::Budget,
         Kind::Fact,
-        "The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_age`: a parameter of this subscriber's node (`max-age-param`). On a mode's `min_dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one.",
+        "The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_age`: a parameter of this subscriber's node (`max-age-param`). On a mode's `dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one.",
     ),
     live(
         "source",
@@ -1854,7 +1859,7 @@ pub const FIELDS: &[Field] = &[
         "reaction",
         Context::Supervise,
         Kind::Fact,
-        "The path a miss starts: a path of the bound's own node (as `on_violation.reaction`), else an event chain of the manifest. Exactly one of `reaction` and `enters`.",
+        "The path a miss starts: a path of the bound's own node (as `fault_reaction.reaction`), else an event chain of the manifest. Exactly one of `reaction` and `enters`.",
     ),
     live(
         "enters",
@@ -1862,11 +1867,10 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "The mode a miss enters; its `reaction:` event chain is what runs. Exactly one of `reaction` and `enters`.",
     ),
-    deprecated(
+    removed(
         "mechanism",
         Context::Supervise,
-        "realization.nodes.<node>.supervise.<bound>.mechanism (platform file)",
-        "Deprecated in v0.3.34 (play_launch phase 107 C), and no longer required: what checks the bound is a realizer's mechanism, so the target's platform file states it, `realization: { nodes: { <node>: { supervise: { <bound path below the node>: { mechanism } } } } }` (an event chain's under `realization.event_chains.<chain>.supervise`). `executor`: checked in the spin loop, so the detection waits for the longest callback on that executor, and a stuck callback is not caught (slowness, not a hang). `timer`: an independent timer and thread, which catches both and adds the platform's switch (`supervision.switch`). Read this release with a warning, and used where the platform file states none; a supervision neither states is reported by the consumer.",
+        "Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): what checks the bound (executor | timer) is a realizer's mechanism, the platform file's `realization: { nodes: { <node>: { supervise: { <bound path below the node>: { mechanism } } } } }` (an event chain's under `realization.event_chains.<chain>.supervise`). `play_launch migrate` prints the platform-file entry to write.",
     ),
     live(
         "observes",
@@ -1874,17 +1878,15 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "A settle's supervision only: what the platform watches to see the safe state reached, `{ input, reached }`. `input` is the subscriber it is seen on; `reached` is the predicate on that input's message that holds once the safe state is reached (`{ field: twist.twist.linear.x, le: 0.01 }`), and names the field an `early` check measures. The consumer derives how late the safe state is seen: the input's period (the slowest of the topic's `rate` and the subscriber's `min_rate`) + the subscriber's transport, and adds it to the supervised deadline. A run time needs `reached` to judge the settle without knowing the domain. Since v0.3.25 the bare string form (`observes: <node>/<subscriber>`) is deprecated: it reads for one release as `{ input }`, and `migrate` writes the map. Refused on any other budget.",
     ),
-    deprecated(
+    removed(
         "early",
         Context::Supervise,
-        "realization.nodes.<node>.supervise.<bound>.early (platform file)",
-        "Deprecated in v0.3.34 (play_launch phase 107 C): the response check, `{ within, decrease }`, tunes the run-time monitor, so the target's platform file states it beside the supervision's `mechanism`. A settle's supervision only. The platform arms a second, earlier due, command + `within` + the observation (`observes`, which stays in the contract), and judges the observed field (`observes.reached.field`) against the value it saw when it armed: met when it has decreased by at least `decrease`, or `reached` holds; a miss starts the same reaction as the settle's. The consumer charges its own overrun row and checks `decrease` against how much the nominal profile changes the field by `within` (`supervised-early`). Read this release with a warning, and used where the platform file states none.",
+        "Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): the response check `{ within, decrease }` tunes the run-time monitor, so the platform file states it beside the supervision's `mechanism`. `play_launch migrate` prints the platform-file entry to write.",
     ),
-    deprecated(
+    removed(
         "resume",
         Context::Supervise,
-        "realization.nodes.<node>.supervise.<bound>.resume (platform file)",
-        "Deprecated in v0.3.34 (play_launch phase 107 C): how long the reaction waits before it resumes the output it handed back, `{ after }`, tunes the run-time monitor, so the target's platform file states it beside the supervision's `mechanism`. Once the reaction has run, the path that normally publishes the reaction's output takes it over again when it next runs; if that path then stays silent for `after`, the reaction resumes the output, once and for good. The consumer charges the gap (`after` + this supervision's detection delay) once on every overrun row whose fallback is this reaction (`supervised-fit`). Read this release with a warning, and used where the platform file states none.",
+        "Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): `{ after }` tunes the run-time monitor, so the platform file states it beside the supervision's `mechanism`. `play_launch migrate` prints the platform-file entry to write.",
     ),
     // -- links.<name> (phase 97) --
     live(
@@ -2049,12 +2051,16 @@ pub const FIELDS: &[Field] = &[
         Kind::Meta,
         "The nodes or capabilities that must be independent, pairwise. At least two.",
     ),
-    alias("not_sharing", Context::Independence, "coupling_factors"),
+    removed(
+        "not_sharing",
+        Context::Independence,
+        "Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N4): write `coupling_factors:`, ISO 26262-9's term for what dependent failure analysis checks. `play_launch migrate <contract> --write` rewrites it.",
+    ),
     live(
         "coupling_factors",
         Context::Independence,
         Kind::Requirement,
-        "The coupling factors no two of them may share (ISO 26262-9, dependent failure analysis: a shared resource through which one failure reaches both; `not_sharing:` before v0.3.32): process | container | cpus. At least one. A host is not one: one resolved model runs on one host.",
+        "The coupling factors no two of them may share (ISO 26262-9, dependent failure analysis: a shared resource through which one failure reaches both; renamed in v0.3.32): process | container | cpus. At least one. A host is not one: one resolved model runs on one host.",
     ),
     // -- trigger.timer.rate_hz, map form (phase 93) --
     live(
@@ -2244,43 +2250,14 @@ fn render_bounds() -> String {
 /// stays deprecated past its schedule (`rule_names::overdue`): the five
 /// aliases v0.3.15 removed had been "removed in the next grammar release"
 /// since v0.1.59 and v0.1.60.
-pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[
-    (Context::Endpoint, "budget", "0.3.31"),
-    (Context::Endpoint, "budget_period", "0.3.31"),
-    (Context::SrvEndpoint, "budget", "0.3.31"),
-    (Context::SrvEndpoint, "budget_period", "0.3.31"),
-    (Context::TriggerTimer, "param", "0.3.31"),
-    (Context::TriggerTimer, "period_param", "0.3.31"),
-    (Context::Manifest, "acknowledged", "0.3.32"),
-    (Context::Endpoint, "state", "0.3.32"),
-    (Context::Endpoint, "on_violation", "0.3.32"),
-    (Context::Endpoint, "min_interarrival", "0.3.32"),
-    (Context::SrvEndpoint, "min_interarrival", "0.3.32"),
-    (Context::Drop, "max_count", "0.3.32"),
-    (Context::Miss, "tolerate", "0.3.32"),
-    (Context::Miss, "consecutive", "0.3.32"),
-    (Context::Hazard, "detection", "0.3.32"),
-    (Context::OnViolation, "mechanism", "0.3.34"),
-    (Context::Supervise, "mechanism", "0.3.34"),
-    (Context::Supervise, "early", "0.3.34"),
-    (Context::Supervise, "resume", "0.3.34"),
-    (Context::Miss, "action", "0.3.34"),
-    (Context::Independence, "not_sharing", "0.3.32"),
-    (Context::Mode, "min_dwell", "0.3.33"),
-    (Context::Mode, "exit", "0.3.33"),
-    (Context::Mode, "advance", "0.3.33"),
-    (Context::Mode, "requires_lost", "0.3.33"),
-];
+pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[];
 
 /// Deprecations no row can carry, because the key stays live in another use
 /// (play_launch phase 104 S1: value- and rule-level deprecations are where
 /// the retirement debt hid). `(what, release)`; the same test holds them to
 /// the schedule. A subscriber's `max_transport` is deprecated while a
 /// client's is not, and both are the `Endpoint` row.
-pub const DEPRECATED_USES: &[(&str, &str)] = &[(
-    "`vehicle.braking` resolved from the checker's bundle (`extension::BUNDLED`), not from a file",
-    "0.3.31",
-)];
+pub const DEPRECATED_USES: &[(&str, &str)] = &[];
 
 /// Keys added since v0.1.49, with the release that added each: what the
 /// format reference prints beside them. A column on

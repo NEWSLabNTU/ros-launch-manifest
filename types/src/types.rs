@@ -1507,11 +1507,11 @@ pub struct EndpointProps {
     /// manifest is parsed; writing both is refused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
-    /// Sub endpoint: buffering discipline for a `state: true` subscription
+    /// Sub endpoint: buffering discipline for a `sampled: true` subscription
     /// (Vocabulary v2, Phase 44.1 §3). `latest` (default) — staleness is
     /// the failure mode; `queue` — backlog is the failure mode, drained
     /// batch-wise by the consuming timer. Only meaningful alongside
-    /// `state: true`; parse-time error otherwise.
+    /// `sampled: true`; parse-time error otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub buffer: Option<Buffer>,
     /// The reaction this subscriber owes when its assumption is violated
@@ -1687,7 +1687,7 @@ pub struct ArrivalCurveDecl {
     pub burst: u32,
 }
 
-/// Buffering discipline for a `state: true` subscriber endpoint
+/// Buffering discipline for a `sampled: true` subscriber endpoint
 /// (Vocabulary v2, Phase 44.1 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

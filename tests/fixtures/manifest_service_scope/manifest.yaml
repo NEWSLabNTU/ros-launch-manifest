@@ -10,12 +10,12 @@ nodes:
   mission_planner:
     sub:
       vector_map:
-        state: true
+        sampled: true
         required: true
       odometry:
-        state: true
+        sampled: true
       modified_goal:
-        state: true
+        sampled: true
     pub:
       route: {}
       state: {}
@@ -27,9 +27,9 @@ nodes:
   route_selector:
     sub:
       planner_route:
-        state: true
+        sampled: true
       planner_state:
-        state: true
+        sampled: true
     pub:
       main_route: {}
       main_state: {}
