@@ -1,7 +1,7 @@
 //! One bound type (phase 90 G2).
 //!
 //! A contract writes a bound about fifteen ways: `max_latency`, `max_age`,
-//! `max_transport`, `ftti`, a mode's `min_dwell`, a settle's `response`, a
+//! `max_transport`, `ftti`, a mode's `dwell`, a settle's `response`, a
 //! drop count, a rate floor. Read by what they mean, every one of them is
 //! the same statement: a value with a unit (a duration, a rate or a count),
 //! what it limits (its [`BoundKind`]), from which side ([`Limit`]), where the
@@ -43,7 +43,7 @@ pub enum BoundKind {
     /// A time by which something must have happened (`ftti`, `within`).
     Deadline,
     /// A least time: a degradation level stays at least this long
-    /// (`min_dwell`).
+    /// (`dwell`).
     LeastTime,
 }
 
@@ -132,12 +132,12 @@ impl Serialize for Quantity {
 /// bare name on the bound's own node (`max_age: { param: <name> }`, and a
 /// timer's `trigger: { timer: { param | period_param } }`, whose
 /// [`crate::TimerParam`] says whether the parameter holds Hz or seconds),
-/// and `<node>.<parameter>` across the contract (`min_dwell: { param }`).
+/// and `<node>.<parameter>` across the contract (`dwell: { param }`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParamBinding {
     /// A parameter of the bound's own node (`max_age: { param: <name> }`).
     Own(String),
-    /// A parameter named across the contract (`min_dwell: { param:
+    /// A parameter named across the contract (`dwell: { param:
     /// <node>.<parameter> }`).
     Node(ParamRef),
 }
@@ -344,6 +344,10 @@ pub enum Form {
     /// from (or both, compared by `settle-conflict`), the vehicle's response
     /// added to either, and where the written duration comes from.
     Settle,
+    /// A mode's dwell (play_launch phase 107 D, v0.3.33): the map `{ min,
+    /// max, param, source }` only. The bound holds `min`; `max` is
+    /// `ModeDecl::dwell_max`.
+    Dwell,
 }
 
 /// One spelling of a bound: a key in one context, and what it parses to.
@@ -501,12 +505,12 @@ pub const BOUND_KEYS: &[BoundKey] = &[
     BoundKey {
         param: "`<node>.<parameter>`, seconds (`dwell-param`)",
         ..bk(
-            "min_dwell",
+            "dwell",
             Context::Mode,
             BoundKind::LeastTime,
             Limit::Min,
             "duration",
-            Form::MapParam,
+            Form::Dwell,
         )
     },
     bk(
@@ -584,6 +588,7 @@ pub const OLD_BOUND_SPELLINGS: &[(Context, &str, &str)] = &[
     (Context::Miss, "tolerate", "max"),
     (Context::Miss, "consecutive", "max_consecutive"),
     (Context::Hazard, "detection", "fdti"),
+    (Context::Mode, "min_dwell", "dwell"),
 ];
 
 /// The spelling `key` in `context`, when it is a bound key (or an old
@@ -696,7 +701,7 @@ impl crate::types::Manifest {
             put(&mut out, &format!("hazards.{h}"), "fdti", &d.detection);
         }
         for (m, d) in &self.modes {
-            put(&mut out, &format!("modes.{m}"), "min_dwell", &d.min_dwell);
+            put(&mut out, &format!("modes.{m}"), "dwell", &d.min_dwell);
             put(&mut out, &format!("modes.{m}"), "within", &d.within);
         }
         for (n, nd) in &self.nodes {
@@ -830,7 +835,7 @@ mod tests {
     fn every_bound_key_parses_to_its_row() {
         let m = crate::parse_manifest_str(
             "hazards:\n  h: { monitors: [/a], ftti: { duration: 1s, source: requirement }, fdti: 1s }\n\
-             modes:\n  m: { requires: [/a], min_dwell: { duration: 10s, param: n.t }, within: 20s }\n\
+             modes:\n  m: { requires: [/a], dwell: { min: 10s, param: n.t }, within: 20s }\n\
              topics:\n  /a: { type: std_msgs/msg/Empty, \
              drop: { max: 1, in: 10, max_consecutive: 2 } }\n\
              services:\n  /s: { type: x/srv/S }\n\
@@ -882,7 +887,7 @@ mod tests {
         // from the link it names; the bound is still the endpoint's.
         assert_eq!(get("nodes.n.sub.a.max_transport").ms(), Some(3.0));
         assert_eq!(
-            get("modes.m.min_dwell").param,
+            get("modes.m.dwell").param,
             Some(ParamBinding::Node(ParamRef {
                 node: "n".into(),
                 name: "t".into()

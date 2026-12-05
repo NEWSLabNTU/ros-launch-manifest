@@ -225,6 +225,30 @@ writing N would be a second copy of the member count), `supervise`,
 (message_filters), `lifecycle`, `deadline_by`. Section 4's note on
 `acknowledged:` is superseded by N3.
 
+## 3c. Decided in play_launch phase 107 (v0.3.33): modes as guarded transitions, and "bound"
+
+Stage D of the same phase rewrote a mode's special-case keys in the
+vocabulary of state machines, at release R in v0.3.33 (old keys read with
+a `deprecated-spelling` note; `migrate` rewrites them). The new spelling
+parses into the same types as the old, so the model and the realizers are
+unchanged.
+
+| # | Old | New | Source |
+|---|---|---|---|
+| N7 | `modes.<m>.min_dwell: <d>`, `{ duration, param, source }`, `{ duration: { min, max }, param, source }` | `dwell: { min, max, param, source }` | switched systems, dwell time |
+| N8 | `exit: { holds, to }`, `advance: { holds }`; rules `mode-exit-target`, `mode-exit-unwired`, `mode-advance-unwired` | `transitions: [{ to, guard: { holds } }]`; `transition-target`, `transition-unwired` | statecharts (Harel 1987) and hybrid automata: a transition and its guard |
+| N8 | `requires_lost: [c]` | an item `{ lost: c }` of `requires:` | |
+| N9 | "budget" for a time limit in prose (the `<budget>` map form, an event chain's "budget") | "bound" | M3 moved the rule ids; the prose kept the word |
+
+A transition whose `to` is the level's next level in a fallback sequence
+is the old `advance`; any other is the old `exit`. A guard tests a
+capability holding: a loss is what `fallback:` handles, so no key needs a
+loss guard. `modes.<m>.within` is not folded in: it is a deadline on
+reaching the level from the fault, not a time spent in it, so it is not a
+dwell and not a transition. "budget" in the reservation sense (the
+platform file's `budget`, a CBS server's Q) and the rule ids `sync-budget`,
+`budget-rule` and `reaction-unbudgeted` keep the word.
+
 ## 4. Kept
 
 These are standard already, or our own where nothing standard fits:

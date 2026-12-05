@@ -2153,6 +2153,220 @@ fn reframe(e: ParseError, ctx: &str) -> ParseError {
     }
 }
 
+const DWELL_NOTE: &str = "a dwell is one map, `dwell: { min, max, param, source }` (the \
+     switched-systems dwell time; play_launch phase 107 D): `min_dwell: <d>` is `dwell: { min: \
+     <d> }`, and its range form `{ duration: { min, max } }` is `dwell: { min, max }`; `migrate` \
+     rewrites it";
+const EXIT_NOTE: &str = "a way out of a dwelling level is a transition with a guard (statecharts): \
+     `transitions: [{ to: <mode>, guard: { holds: <capability> } }]`; `migrate` rewrites it";
+const ADVANCE_NOTE: &str = "leaving a dwell early is the transition to the next level of the \
+     fallback sequence: `transitions: [{ to: <next level>, guard: { holds: <capability> } }]`; \
+     `migrate` rewrites it";
+const REQUIRES_LOST_NOTE: &str = "a capability that must be lost for a level to be available is \
+     an item of `requires:`, `{ lost: <capability> }`; `migrate` moves it";
+
+/// `modes.<m>.dwell` (play_launch phase 107 D, v0.3.33): `{ min, max,
+/// param, source }`. The bound holds `min`; the second value is `max` when
+/// written. The same checks as the range form of `min_dwell`.
+fn parse_dwell(doc: &Yaml, ctx: &str) -> Result<(Option<Bound>, Option<Duration>), ParseError> {
+    let section = &doc["dwell"];
+    let wctx = &format_path(ctx, "dwell");
+    let Yaml::Hash(_) = section else {
+        return Err(type_err(
+            ctx,
+            "dwell",
+            "a mapping `{ min, max, param, source }` (a bare duration is `{ min: <d> }`)",
+            section,
+        ));
+    };
+    reject_unknown_keys(section, wctx, Context::Dwell)?;
+    if !section["supervise"].is_badvalue() {
+        return Err(field_err(
+            wctx,
+            "supervise",
+            "a dwell is a least time the level lasts, not a budget something can overrun: \
+             there is nothing to supervise",
+        ));
+    }
+    let read_min = ref_text(&section["min"]).is_some();
+    let read_max = ref_text(&section["max"]).is_some();
+    let min = yaml_duration_at(section, "min", wctx, true)?;
+    if min.is_none() && !read_min {
+        return Err(field_err(
+            wctx,
+            "min",
+            "required: the least time the level lasts while available, with a unit (`10s`)",
+        ));
+    }
+    let max = yaml_duration_at(section, "max", wctx, true)?;
+    if (read_min || read_max) && !section["source"].is_badvalue() {
+        return Err(field_err(
+            wctx,
+            "source",
+            "source-on-reference: a value read from the launch tree has its provenance \
+             recorded automatically, so `source:` beside a reference states a second, \
+             competing origin. Delete `source:`",
+        ));
+    }
+    let Some(min) = min else {
+        // A value read from the launch tree with no value yet: unknown.
+        return Ok((None, None));
+    };
+    if read_max && max.is_none() {
+        return Ok((None, None));
+    }
+    if min.as_millis_f64() <= 0.0 {
+        return Err(field_err(
+            wctx,
+            "min",
+            "a dwell of zero is no dwell -- the level would be left the moment it was entered",
+        ));
+    }
+    if let Some(max) = max
+        && max < min
+    {
+        return Err(field_err(
+            wctx,
+            "max",
+            &format!(
+                "`max` ({max}) is below `min` ({min}): the longest the level lasts cannot be \
+                 shorter than the least time it promises"
+            ),
+        ));
+    }
+    let param = yaml_string(section, "param", wctx)?
+        .map(|raw| parse_param_ref(&raw, wctx, "param"))
+        .transpose()?;
+    let source = if section["source"].is_badvalue() {
+        None
+    } else {
+        Some(parse_source(&section["source"], wctx)?)
+    };
+    let mut b = spelled(Context::Mode, "dwell", Quantity::Duration(min));
+    b.param = param.map(ParamBinding::Node);
+    b.source = source;
+    Ok((Some(b), max))
+}
+
+/// One `modes.<m>.transitions[i]` (v0.3.33) as written, before it is
+/// told apart into the exit or the advance it means.
+struct WrittenTransition {
+    to: String,
+    holds: String,
+    at: String,
+}
+
+/// `modes.<m>.transitions` (play_launch phase 107 D, v0.3.33): a list of
+/// `{ to, guard: { holds } }`. A guard tests a capability holding only.
+fn parse_transitions(doc: &Yaml, ctx: &str) -> Result<Vec<WrittenTransition>, ParseError> {
+    let section = &doc["transitions"];
+    let items = match section {
+        Yaml::BadValue | Yaml::Null => return Ok(Vec::new()),
+        Yaml::Array(items) => items,
+        other => {
+            return Err(type_err(
+                ctx,
+                "transitions",
+                "a list of `{ to: <mode>, guard: { holds: <capability> } }`",
+                other,
+            ));
+        }
+    };
+    let mut out = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let key = format!("transitions[{i}]");
+        let tctx = format_path(ctx, &key);
+        let Yaml::Hash(_) = item else {
+            return Err(type_err(
+                ctx,
+                &key,
+                "a mapping `{ to: <mode>, guard: { holds: <capability> } }`",
+                item,
+            ));
+        };
+        reject_unknown_keys(item, &tctx, Context::Transition)?;
+        let to = yaml_string(item, "to", &tctx)?
+            .ok_or_else(|| field_err(&tctx, "to", "required: the mode the transition takes"))?;
+        let guard = &item["guard"];
+        let gctx = format_path(&tctx, "guard");
+        let Yaml::Hash(_) = guard else {
+            if guard.is_badvalue() {
+                return Err(field_err(
+                    &tctx,
+                    "guard",
+                    "required: when the transition is taken, `{ holds: <capability> }`",
+                ));
+            }
+            return Err(type_err(
+                &tctx,
+                "guard",
+                "a mapping `{ holds: <capability> }`",
+                guard,
+            ));
+        };
+        if !guard["lost"].is_badvalue() {
+            return Err(field_err(
+                &gctx,
+                "lost",
+                "a guard tests a capability HOLDING: what losing one does is the level's \
+                 `fallback:` sequence, not a transition",
+            ));
+        }
+        reject_unknown_keys(guard, &gctx, Context::Guard)?;
+        let holds = yaml_string(guard, "holds", &gctx)?.ok_or_else(|| {
+            field_err(
+                &gctx,
+                "holds",
+                "required: the capability whose holding takes the transition",
+            )
+        })?;
+        out.push(WrittenTransition {
+            to,
+            holds,
+            at: tctx,
+        });
+    }
+    Ok(out)
+}
+
+/// `modes.<m>.requires` (v0.3.33 accepts `{ lost: <capability> }` items):
+/// the names that must hold, and the names of which one must be lost.
+fn parse_requires(doc: &Yaml, ctx: &str) -> Result<(Vec<String>, Vec<String>), ParseError> {
+    let Yaml::Array(items) = &doc["requires"] else {
+        return Ok((parse_string_or_list(doc, "requires", ctx)?, Vec::new()));
+    };
+    let (mut held, mut lost) = (Vec::new(), Vec::new());
+    for (i, item) in items.iter().enumerate() {
+        let key = format!("requires[{i}]");
+        match item {
+            Yaml::String(_) | Yaml::Integer(_) | Yaml::Real(_) | Yaml::Boolean(_) => {
+                held.push(yaml_str_owned(item));
+            }
+            Yaml::Hash(_) => {
+                let ictx = format_path(ctx, &key);
+                reject_unknown_keys(item, &ictx, Context::RequiresItem)?;
+                let name = yaml_string(item, "lost", &ictx)?.ok_or_else(|| {
+                    field_err(
+                        &ictx,
+                        "lost",
+                        "required: the capability of which at least one must be lost",
+                    )
+                })?;
+                lost.push(name);
+            }
+            other => {
+                return Err(type_err(
+                    ctx,
+                    &key,
+                    "a capability name or `{ lost: <capability> }`",
+                    other,
+                ));
+            }
+        }
+    }
+    Ok((held, lost))
+}
+
 fn parse_modes(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, ModeDecl>, ParseError> {
     let mut out = BTreeMap::new();
     let section = &doc["modes"];
@@ -2162,44 +2376,158 @@ fn parse_modes(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, ModeDecl>, Pars
     let hash = section
         .as_hash()
         .ok_or_else(|| type_err(ctx, "modes", "a mapping", section))?;
+    // The next level of each level in the file's fallback sequences: what
+    // tells a downward transition (the old `advance:`) from any other (the
+    // old `exit:`). A list that fails to parse is reported in the loop.
+    let mut next_level: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (k, v) in hash {
+        let mctx = format_path(ctx, &format!("modes.{}", yaml_str_owned(k)));
+        if let Ok(fallback) = parse_string_or_list(v, "fallback", &mctx) {
+            for w in fallback.windows(2) {
+                let n = next_level.entry(w[0].clone()).or_default();
+                if !n.contains(&w[1]) {
+                    n.push(w[1].clone());
+                }
+            }
+        }
+    }
     for (k, v) in hash {
         let name = yaml_str_owned(k);
         let mctx = format_path(ctx, &format!("modes.{name}"));
         reject_unknown_keys(v, &mctx, Context::Mode)?;
         let overrides = parse_mode_overrides(v, &mctx)?;
-        let (min_dwell, dwell_max) = parse_min_dwell(v, &mctx)?;
-        let exit = parse_exit(v, &mctx)?;
-        let advance = parse_advance(v, &mctx)?;
-        if advance.is_some() && min_dwell.is_none() && v["min_dwell"].is_badvalue() {
+        let has_dwell = !v["dwell"].is_badvalue() || !v["min_dwell"].is_badvalue();
+        let (min_dwell, dwell_max) = if v["dwell"].is_badvalue() {
+            if !v["min_dwell"].is_badvalue() {
+                note_deprecated(
+                    format_path(&mctx, "min_dwell"),
+                    "min_dwell",
+                    "dwell",
+                    DWELL_NOTE,
+                );
+            }
+            parse_min_dwell(v, &mctx)?
+        } else {
+            if !v["min_dwell"].is_badvalue() {
+                return Err(field_err(
+                    &mctx,
+                    "min_dwell",
+                    "`min_dwell:` is the old spelling of `dwell:` -- write `dwell:` alone",
+                ));
+            }
+            parse_dwell(v, &mctx)?
+        };
+        let mut exit = parse_exit(v, &mctx)?;
+        let mut exit_key = "exit".to_string();
+        if exit.is_some() {
+            note_deprecated(format_path(&mctx, "exit"), "exit", "transitions", EXIT_NOTE);
+        }
+        let mut advance = parse_advance(v, &mctx)?;
+        let mut advance_key = "advance".to_string();
+        if advance.is_some() {
+            note_deprecated(
+                format_path(&mctx, "advance"),
+                "advance",
+                "transitions",
+                ADVANCE_NOTE,
+            );
+        }
+        for t in parse_transitions(v, &mctx)? {
+            let nexts = next_level.get(&name).map(Vec::as_slice).unwrap_or_default();
+            let downward = nexts.contains(&t.to);
+            if downward && nexts.len() > 1 {
+                return Err(ParseError::Field {
+                    path: t.at,
+                    message: format!(
+                        "`{name}` is followed by {} in different fallback sequences, so a \
+                         transition to `{}` cannot say whether it leaves the dwell early \
+                         (to the next level) or ends the sequence there. Give the level one \
+                         next level",
+                        nexts
+                            .iter()
+                            .map(|n| format!("`{n}`"))
+                            .collect::<Vec<_>>()
+                            .join(" and "),
+                        t.to
+                    ),
+                });
+            }
+            let kind = if downward {
+                "to the next level of the fallback sequence"
+            } else {
+                "out of the fallback sequence"
+            };
+            let taken = if downward {
+                advance.is_some()
+            } else {
+                exit.is_some()
+            };
+            if taken {
+                return Err(ParseError::Field {
+                    path: t.at,
+                    message: format!(
+                        "a level has at most one transition {kind} (the old `{}:` is one too)",
+                        if downward { "advance" } else { "exit" }
+                    ),
+                });
+            }
+            let at =
+                t.at.rsplit_once('.')
+                    .map_or(t.at.clone(), |(_, k)| k.to_string());
+            if downward {
+                advance = Some(ModeAdvance { holds: t.holds });
+                advance_key = at;
+            } else {
+                exit = Some(ModeExit {
+                    holds: t.holds,
+                    to: t.to,
+                });
+                exit_key = at;
+            }
+        }
+        if advance.is_some() && min_dwell.is_none() && !has_dwell {
             return Err(field_err(
                 &mctx,
-                "advance",
-                "an advance leaves a dwell early -- it is only for a level with a \
-                 `min_dwell:`. A level without one is left at once anyway",
+                &advance_key,
+                "leaving a dwell early is only for a level with a `dwell:` -- a level \
+                 without one is left at once anyway",
             ));
         }
-        let requires = parse_string_or_list(v, "requires", &mctx)?;
-        let requires_lost = parse_string_or_list(v, "requires_lost", &mctx)?;
+        let (requires, mut requires_lost) = parse_requires(v, &mctx)?;
+        let written_lost = parse_string_or_list(v, "requires_lost", &mctx)?;
+        if !v["requires_lost"].is_badvalue() {
+            note_deprecated(
+                format_path(&mctx, "requires_lost"),
+                "requires_lost",
+                "requires",
+                REQUIRES_LOST_NOTE,
+            );
+        }
+        for n in written_lost {
+            if !requires_lost.contains(&n) {
+                requires_lost.push(n);
+            }
+        }
         if let Some(both) = requires_lost.iter().find(|f| requires.contains(f)) {
             return Err(field_err(
                 &mctx,
-                "requires_lost",
+                "requires",
                 &format!(
-                    "`{both}` is in both `requires` and `requires_lost`: the level would need it \
-                     held and lost at once, so it could never be available"
+                    "`{both}` is required both held and lost: the level would need it held and \
+                     lost at once, so it could never be available"
                 ),
             ));
         }
-        // An exit is the one way out of a TIMED level. On a level with no
-        // dwell it would be a general mode transition, which the grammar
-        // deliberately does not have (`operational-modes.md`: transitions
-        // are not folded in).
-        if exit.is_some() && min_dwell.is_none() && v["min_dwell"].is_badvalue() {
+        // A transition is a way out of a TIMED level only. On a level with
+        // no dwell it would be a general mode transition, which the grammar
+        // deliberately does not have (`operational-modes.md`).
+        if exit.is_some() && min_dwell.is_none() && !has_dwell {
             return Err(field_err(
                 &mctx,
-                "exit",
-                "an exit is only for a level with a `min_dwell:` -- add the dwell this level \
-                 waits out, or drop the exit. A general mode transition is not in the grammar",
+                &exit_key,
+                "a transition is only for a level with a `dwell:` -- add the dwell this \
+                 level waits out, or drop the transition. A general mode transition is not \
+                 in the grammar",
             ));
         }
         out.insert(
@@ -7154,7 +7482,7 @@ nodes:
     fn an_exit_needs_a_window_and_both_ends() {
         let m = |mode: &str| format!("version: 1\nmodes:\n  m:\n{mode}");
         let e = err_of(&m("    exit: { holds: driver, to: manual }\n"));
-        assert!(e.contains("only for a level with a `min_dwell:`"), "{e}");
+        assert!(e.contains("only for a level with a `dwell:`"), "{e}");
         let e = err_of(&m("    min_dwell: 10s\n    exit: { holds: driver }\n"));
         assert!(
             e.contains("modes.m.exit.to") && e.contains("required"),
@@ -7226,11 +7554,103 @@ nodes:
             Some(2000.0)
         );
         let e = err_of(&m("    advance: { holds: exhausted }\n"));
-        assert!(e.contains("only for a level with a `min_dwell:`"), "{e}");
+        assert!(e.contains("only for a level with a `dwell:`"), "{e}");
         let e = err_of(&m("    requires: [hpc]\n    requires_lost: hpc\n"));
-        assert!(e.contains("both `requires` and `requires_lost`"), "{e}");
+        assert!(e.contains("required both held and lost"), "{e}");
         let e = err_of(&m("    min_dwell: 10s\n    advance: { on: exhausted }\n"));
         assert!(e.contains("modes.m.advance"), "{e}");
+    }
+
+    /// play_launch phase 107 D (v0.3.33): `dwell:`, `transitions:` and a
+    /// `{ lost: }` item of `requires:` parse to what the old keys did, and
+    /// each old key is noted for the consumer's warning.
+    #[test]
+    fn modes_are_guarded_transitions() {
+        let new = "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    dwell: { min: 8s, max: 15s, param: h.t }\n    transitions:\n      - { to: manual, guard: { holds: driver } }\n      - { to: hold, guard: { holds: margin } }\n  hold:\n    requires: [steer, { lost: hpc }]\n    dwell: { min: 2s }\n  stop: {}\n  manual: {}\n";
+        let old = "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    min_dwell: { duration: { min: 8s, max: 15s }, param: h.t }\n    exit: { holds: driver, to: manual }\n    advance: { holds: margin }\n  hold:\n    requires: [steer]\n    requires_lost: [hpc]\n    min_dwell: 2s\n  stop: {}\n  manual: {}\n";
+        let (n, o) = (
+            parse_manifest_str(new).unwrap(),
+            parse_manifest_str(old).unwrap(),
+        );
+        assert_eq!(format!("{:?}", n.modes), format!("{:?}", o.modes));
+        let t = &n.modes["takeover"];
+        assert_eq!(t.exit.as_ref().unwrap().to, "manual");
+        assert_eq!(t.advance.as_ref().unwrap().holds, "margin");
+        assert_eq!(t.dwell_charged_ms(), Some(15000.0));
+        assert_eq!(n.modes["hold"].requires_lost, ["hpc"]);
+        assert!(
+            n.deprecated_spellings.is_empty(),
+            "{:?}",
+            n.deprecated_spellings
+        );
+        let mut olds: Vec<_> = o.deprecated_spellings.iter().map(|d| d.old).collect();
+        olds.sort_unstable();
+        assert_eq!(
+            olds,
+            ["advance", "exit", "min_dwell", "min_dwell", "requires_lost"]
+        );
+        assert!(
+            n.bounds().iter().any(|(p, _)| p == "modes.takeover.dwell"),
+            "{:?}",
+            n.bounds().iter().map(|(p, _)| p).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_transition_is_refused_where_it_cannot_be_read() {
+        let m = |body: &str| format!("version: 1\nmodes:\n{body}");
+        // Two fallback sequences give `t` two next levels.
+        let e = err_of(&m(
+            "  a: { fallback: [t, x] }\n  b: { fallback: [t, y] }\n  t:\n    dwell: { min: 2s }\n    transitions: [{ to: x, guard: { holds: c } }]\n  x: {}\n  y: {}\n",
+        ));
+        assert!(
+            e.contains("modes.t.transitions[0]") && e.contains("one next level"),
+            "{e}"
+        );
+        // Two ways out of the sequence.
+        let e = err_of(&m(
+            "  t:\n    dwell: { min: 2s }\n    transitions: [{ to: x, guard: { holds: c } }, { to: y, guard: { holds: d } }]\n",
+        ));
+        assert!(
+            e.contains("transitions[1]") && e.contains("at most one"),
+            "{e}"
+        );
+        // The old key and a transition of the same kind.
+        let e = err_of(&m(
+            "  t:\n    dwell: { min: 2s }\n    exit: { holds: c, to: x }\n    transitions: [{ to: y, guard: { holds: d } }]\n",
+        ));
+        assert!(e.contains("at most one"), "{e}");
+        // A guard on a loss.
+        let e = err_of(&m(
+            "  t:\n    dwell: { min: 2s }\n    transitions: [{ to: x, guard: { lost: c } }]\n",
+        ));
+        assert!(e.contains("HOLDING") && e.contains("fallback"), "{e}");
+        // No dwell.
+        let e = err_of(&m(
+            "  t:\n    transitions: [{ to: x, guard: { holds: c } }]\n",
+        ));
+        assert!(
+            e.contains("modes.t.transitions[0]") && e.contains("`dwell:`"),
+            "{e}"
+        );
+        // Both dwell spellings.
+        let e = err_of(&m("  t:\n    dwell: { min: 2s }\n    min_dwell: 2s\n"));
+        assert!(e.contains("write `dwell:` alone"), "{e}");
+        // A dwell is a map with `min`.
+        let e = err_of(&m("  t:\n    dwell: 2s\n"));
+        assert!(e.contains("{ min: <d> }"), "{e}");
+        let e = err_of(&m("  t:\n    dwell: { max: 2s }\n"));
+        assert!(
+            e.contains("modes.t.dwell.min") && e.contains("required"),
+            "{e}"
+        );
+        let e = err_of(&m("  t:\n    dwell: { min: 5s, max: 2s }\n"));
+        assert!(e.contains("below `min`"), "{e}");
+        // Held and lost at once.
+        let e = err_of(&m("  t:\n    requires: [a, { lost: a }]\n"));
+        assert!(e.contains("held and lost"), "{e}");
+        let e = err_of(&m("  t:\n    requires: [{ gone: a }]\n"));
+        assert!(e.contains("gone"), "{e}");
     }
 
     /// v0.1.59 (phase 90 G4): a hazard leaves a mode (`enters:` before
@@ -7541,7 +7961,7 @@ nodes:
         let sources = m.budget_sources();
         let src = |k: &str| *sources.get(k).unwrap_or_else(|| panic!("{k}"));
         assert_eq!(src("hazards.h.ftti").kind, SourceKind::Requirement);
-        assert_eq!(src("modes.tor.min_dwell").kind, SourceKind::Requirement);
+        assert_eq!(src("modes.tor.dwell").kind, SourceKind::Requirement);
         assert_eq!(src("nodes.n.sub.a.max_age").kind, SourceKind::Requirement);
         assert_eq!(
             src("nodes.n.sub.a.fault_reaction.within").kind,

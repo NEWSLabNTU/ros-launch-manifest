@@ -6,6 +6,55 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.33 - 2026-12-05
+
+play_launch phase 107, stage D with renames N7 to N9, at release R:
+a mode's ways out are guarded transitions (statecharts, Harel 1987), its
+dwell is one map, and a loss it needs is an item of `requires:`. Every old
+spelling reads this release with a `deprecated-spelling` note naming its
+replacement, and `migrate` rewrites it; nothing is refused. The new
+spelling is sugar: it parses into the same `ModeDecl` (`min_dwell`,
+`dwell_max`, `exit`, `advance`, `requires_lost`), so the model, play_launch's
+readers and nano-ros are unchanged. GRAMMAR_VERSION 0.3.33; workspace
+version 0.17.0 (API: `Context::{Dwell, Transition, Guard, RequiresItem}`,
+`Form::Dwell`; the bound key is `dwell`).
+
+- **`dwell: { min, max, param, source }`** replaces `min_dwell:` (a
+  duration, `{ duration, param, source }`, or `{ duration: { min, max },
+  param, source }`). `min` is required; `max` defaults to `min`. A bare
+  duration under `dwell:` is refused (write `{ min: <d> }`), and writing
+  both spellings is an error. `Manifest::bounds` names it
+  `modes.<m>.dwell`; `bound_key(Context::Mode, "min_dwell")` still finds
+  the row (`OLD_BOUND_SPELLINGS`). `migrate`: `min-dwell-dwell`, keeping
+  each value's text.
+- **`transitions: [{ to, guard: { holds } }]`** replaces `exit: { holds,
+  to }` and `advance: { holds }`. A transition whose `to` is the level's
+  next level in the file's `fallback:` lists is the old advance (leave the
+  dwell early); any other is the old exit. Refused: a guard on `lost`
+  (what a loss does is `fallback:`), a transition on a level without a
+  dwell, two transitions of one kind (or one beside the old key of that
+  kind), and a transition to a level that is the next level of two
+  different ones in two sequences, which cannot say which kind it is.
+  `migrate`: `exit-advance-transitions`, which names an advance's `to`
+  from the file's `fallback:` lists, and leaves for a hand edit an advance
+  whose next level is not one name there and an exit that names the next
+  level (a transition to it would read as an advance).
+- **`requires: [..., { lost: <c> }]`** replaces `requires_lost: [<c>]`.
+  `migrate`: `requires-lost-requires`, into an existing flow list or a
+  name, or as a new `requires:`; a block list is left for a hand edit.
+- **Rule ids** (`RENAMED_RULES`, `Accepted`): `mode-exit-target` ->
+  `transition-target`; `mode-exit-unwired` and `mode-advance-unwired` ->
+  `transition-unwired`. The consumer emits them. Key renames for
+  `deviations` paths (`RENAMED_KEYS`): `min_dwell` -> `dwell`, `exit` and
+  `advance` -> `transitions`, `requires_lost` -> `requires`.
+  `current_path` now follows a key renamed twice (`window` -> `min_dwell`
+  -> `dwell`).
+- **N9 prose.** "budget" in the sense of a time limit is "bound" in the
+  field table and `launch-manifest.md` (the map form is `<bound> (map
+  form)`); the reservation's `budget` and the rule ids keep the word.
+- `modes.<m>.within` is unchanged: it is a deadline on reaching the level,
+  not a dwell.
+
 ## v0.3.32 - 2026-12-05
 
 play_launch phase 107, stage B and renames N1-N6, at release R: one place

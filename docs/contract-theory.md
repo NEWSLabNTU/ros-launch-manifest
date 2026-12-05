@@ -927,7 +927,7 @@ capabilities it needs), `fallback` (the ordered fallback sequence), `reaction` a
   \text{dwell}_{\max}) + \text{route} + \text{settle}$; a level without a
   dwell is judged against the FTTI and its `within`, a dwelling level only
   against its `within`. The binding row is the judged pair with the largest
-  share of its deadline. A level with `requires_lost:` is run only by a
+  share of its deadline. A level requiring a `{ lost: }` capability is run only by a
   hazard that removes one of the named functions; any other skips it
   (`launch-manifest.md`, "Which levels a hazard runs, and which rows are
   judged").

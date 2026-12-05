@@ -212,7 +212,7 @@ graph. Scopes contain nodes, topics, services, and child scopes.
   (scope-level paths, input/output are topic names). No launch file
   equivalent — this is the contract layer that manifests add.
   See [Paths](#paths), [Latency and Data Freshness](#latency-and-data-freshness),
-  [Drop Budgets](#drop-budgets).
+  [Drop Bounds](#drop-bounds).
 
 ## Background
 
@@ -265,7 +265,7 @@ The **launch tree provides context** to the manifest:
 - **Args**: from `<arg>` declarations and `<let>` assignments — used to
   substitute `$(var name)` and evaluate conditions
 - **Parent-child relationships**: from `<include>` tags — used for
-  scope-tree budget checks
+  scope-tree bound checks
 
 This context is captured in the **scope table** (produced by the launch
 parser; carried in the SystemModel's `structure.scopes` — the
@@ -528,10 +528,10 @@ sensor_points ──→ [cropbox: 5ms] ──→ [ground_filter: 15ms] ──→
   scope to the last `rcl_publish` out of the scope. This INCLUDES
   internal transport between nodes within the scope.
 
-A scope budget covers internal transport that individual node budgets do
+A scope bound covers internal transport that individual node bounds do
 not — but it is **not** required to exceed their sum, and the two checks
 that read it differ on exactly this point. The per-manifest
-`chain-latency` rule compares the budget against the flat sum Σ node
+`chain-latency` rule compares the bound against the flat sum Σ node
 latencies + declared transport, which is conservative and wrong for
 parallel branches; the consumer's topology-aware check compares it
 against the critical path, where two branches contribute `max`, not their
@@ -548,7 +548,7 @@ value, so once it is moved onto the subscribers the flat sum carries no
 transport; the topology-aware check reads each subscriber's (converging
 the flat sum on it is design issue #55's third reader, and would change
 the warnings of contracts that state subscriber transports today).
-Hops without `max_transport` contribute 0 to the budget sum — the
+Hops without `max_transport` contribute 0 to the bound sum — the
 undeclared transport is absorbed into the scope's residual headroom.
 
 **`max_age`** — the maximum acceptable age of data when a subscriber
@@ -706,19 +706,19 @@ assumption/guarantee separation helps diagnosis at runtime:
 | Assumption | Guarantee | Diagnosis |
 |------------|-----------|-----------|
 | met | met | Nominal |
-| met | violated | **Node bug** — exceeds its declared budget |
+| met | violated | **Node bug** — exceeds its declared bound |
 | violated | met | Upstream problem, but this node is robust |
 | violated | violated | Upstream problem — not this node's fault |
 
 **Scope contract** — owned by the system integrator. Declares an E2E
-budget across a subtree of nodes:
+bound across a subtree of nodes:
 
 ```yaml
 event_chains:
   perception:
     trigger: { input: [/sensing/pointcloud] }
     output: [/perception/objects]
-    max_latency: 85ms                  # E2E budget for the whole pipeline
+    max_latency: 85ms                  # E2E bound for the whole pipeline
     drop: 2 / 25                       # at most 2 of every 25 messages lost
 ```
 
@@ -727,12 +727,12 @@ traces the dataflow between them, considering only nodes within the
 scope's subtree.
 
 **Partial decomposition** connects the two levels: start with the scope
-budget (top-down), fill in node budgets as you measure them (bottom-up).
+bound (top-down), fill in node bounds as you measure them (bottom-up).
 A node with no `max_latency` contributes nothing to either the flat sum
 or the critical path, so an undeclared node is *transparent* rather than
 free — the headroom it consumes is real and simply unaccounted. The
-**residual** (how much of the scope budget remains after subtracting the
-declared node budgets) is specified in
+**residual** (how much of the scope bound remains after subtracting the
+declared node bounds) is specified in
 [contract-theory.md](contract-theory.md#partial-decomposition) but is
 **not emitted today**; the only verdicts a checker gives on an event chain
 are `chain-latency`, `chain-sampling-feasibility` and
@@ -741,9 +741,9 @@ are `chain-latency`, `chain-sampling-feasibility` and
 See [contract-theory.md](contract-theory.md#what-is-a-contract) for
 the formal contract definitions and
 [Partial Decomposition](contract-theory.md#partial-decomposition) for
-checker behavior with incomplete budgets.
+checker behavior with incomplete bounds.
 
-### Drop Budgets
+### Drop Bounds
 
 Messages can be lost in transport between nodes — DDS queue overflow,
 network congestion, or QoS mismatch. The manifest lets you declare how
@@ -1252,7 +1252,7 @@ Key features demonstrated:
   dependency in the dataflow graph
 - **`required: true`** — controller needs at least one operation_mode
   message before it can operate
-- **Event chain** — E2E latency budget; `input:`/`output:` reference
+- **Event chain** — E2E latency bound; `input:`/`output:` reference
   topic names (same resolution rules as topic keys)
 
 ## Format Reference
@@ -1364,7 +1364,7 @@ manifest:
 - **Namespace**: from `<push-ros-namespace>` in the launch file. Used
   to resolve relative topic/service keys at check time.
 - **Parent/child relationships**: from `<include>` tags. Determines the
-  scope tree for budget checks.
+  scope tree for bound checks.
 - **Args**: from `<arg>` declarations and `<let>` assignments, captured
   in the scope table.
 
@@ -1782,7 +1782,7 @@ topic names on a scope. The fields below are the common ones:
 | `max_jitter`   | Permitted variation in this path's latency | Not checked |
 | `sync`         | Fan-in policy: `exact`, `approximate` or `timeout_any` with its window | Inputs unsynchronised; each fires the callback |
 | `tolerance`    | Removed in v0.3.16: the same quantity as `sync.max_interval`, which is where it is written; `play_launch migrate` folds it into an existing `sync:` | See `sync` |
-| `drop`         | Event chain only: the E2E loss budget, `{ max: N, in: W, max_consecutive: K }`; refused on a node path since v0.1.60 (state it on the output topic) | Drop not checked |
+| `drop`         | Event chain only: the E2E loss bound, `{ max: N, in: W, max_consecutive: K }`; refused on a node path since v0.1.60 (state it on the output topic) | Drop not checked |
 | `miss`         | What a missed deadline costs: `{ max: N, in: W, max_consecutive: K, action: continue \| skip_next \| abort }` | Not checked |
 | `safe_state`   | What this path emits when it is a hazard reaction, and the plant's settle time | Path is not a reaction |
 
@@ -1803,7 +1803,7 @@ topic on an event chain's route permits more than the path. A node path's
 The checker traces the dataflow between the input and output topics,
 considering only nodes within this scope's subtree. When a parent scope
 and child scope declare paths with the same resolved (input, output)
-topics, `latency-bound-overflow` checks that the child's budget ≤ the parent's.
+topics, `latency-bound-overflow` checks that the child's bound ≤ the parent's.
 
 ### External Topics
 
@@ -2055,7 +2055,7 @@ nodes:
 ### Cross-scope event chains
 
 An end-to-end requirement is stated as a top-level `event_chains:` entry naming
-its two ends and a budget. The route between them is **derived** from
+its two ends and a bound. The route between them is **derived** from
 the `trigger:`/`output:` facts the nodes already declare, joined through
 the topic graph:
 
@@ -2064,14 +2064,14 @@ event_chains:
   sensing_to_actuation:
     trigger: { input: [/perception/points] }   # where the requirement starts
     output: [/control/cmd]                     # where it ends
-    max_latency: 150ms                         # end-to-end budget
+    max_latency: 150ms                         # end-to-end bound
 ```
 
 | Field | Meaning |
 |-------|---------|
 | `trigger` | What starts the requirement. `{ input: [<topic>] }` for a route beginning at a topic. |
 | `output` | The topic(s) the requirement ends at. |
-| `max_latency` | End-to-end budget the derived route must fit within. |
+| `max_latency` | End-to-end bound the derived route must fit within. |
 
 #### The derived route, and what it costs
 
@@ -2108,11 +2108,11 @@ applies — never less conservative than charging by node.
 warnings, all cross-scope:
 
 - **`chain-sampling-feasibility`** — `sampling_cost >= max_latency`. This
-  is a different and worse claim than a total over budget: it is the time
+  is a different and worse claim than a total over its bound: it is the time
   the route spends *waiting for clocks* rather than running, so no
   priority assignment can reduce it. The only fixes are a faster boundary
-  rate or a looser budget. It is emitted **before** `chain-latency`, so the
-  structural verdict reads first — the budget warning necessarily fires
+  rate or a looser bound. It is emitted **before** `chain-latency`, so the
+  structural verdict reads first — the bound warning necessarily fires
   too, and on its own it invites an author to go optimise callbacks that
   are not the problem.
 - **`chain-latency`** — `critical_path > max_latency`. The message names
@@ -2156,7 +2156,7 @@ key. That is the whole list, and there is no sixteenth:
 
 | Removed | Write instead |
 |---------|---------------|
-| `chains:`, `segments:` | an event chain: two ends and a budget, route derived (phase 68) |
+| `chains:`, `segments:` | an event chain: two ends and a bound, route derived (phase 68) |
 | `jitter`, `jitter_ms` on an endpoint | `max_jitter` on a path or event chain (phase 68) |
 | `correlation` | `sync:`, present or absent (phase 70) |
 | `exclude_patterns` | `external:` on the topic, service or action (phase 70) |
@@ -2496,7 +2496,7 @@ taken.
 
 This is the normative statement every consumer implements (play_launch's
 checker, its run-time observer and `measure`, and nano-ros's build-time
-budget), so that all of them report the same verdict and the same binding
+bound), so that all of them report the same verdict and the same binding
 row. The arithmetic of the last two steps is
 `ros_launch_manifest_derive::levels`.
 
@@ -2505,8 +2505,8 @@ row. The arithmetic of the last two steps is
    `reaction: <event chain>` runs one level, which is its minimal risk
    condition.
 2. **Skipped levels.** The hazard skips a level when the level `requires` a
-   capability the fault removes, or when the level has `requires_lost:` and
-   the fault removes none of those capabilities. A skipped level is neither
+   capability the fault removes, or when the level requires a `{ lost: }`
+   capability and the fault removes none of those capabilities. A skipped level is neither
    judged nor charged, and it is not in the model's `degradation_levels`
    for that hazard.
 3. **One row per level run**: detection + every dwelling level run above
@@ -2527,7 +2527,7 @@ row. The arithmetic of the last two steps is
    the earlier level and, on one level, to `ftti` before `within`. A share
    rather than slack in milliseconds, because one hazard's deadlines run
    from tens of milliseconds (taking authority) to minutes (reaching the
-   minimal risk condition). `--explain` and a build-time budget print this
+   minimal risk condition). `--explain` and a build-time bound print this
    row with each level's deadline.
 
 So one fault carries every time the safety concept states: the island's
@@ -2535,30 +2535,34 @@ So one fault carries every time the safety concept states: the island's
 minimal risk condition on the floor, without a second hazard on the same
 monitor.
 
-**A level entered on a loss (`requires_lost:`).** `requires_lost: [f, ...]`
-makes a level available only while at least one of the named capabilities is
-lost (and every `requires` holds). A level that holds the lane while the
+**A level entered on a loss (`{ lost: }` in `requires:`).** `requires: [g,
+{ lost: f }, ...]` makes a level available only while at least one of the
+capabilities named `lost` is lost (and every other item holds;
+`requires_lost: [f]` before v0.3.33). A level that holds the lane while the
 main computer is gone lists that computer's capability: a hazard that leaves
 the computer running (an operating-domain condition) skips the level and
 is charged nothing for it, and the run time selects the level only while
-the capability is lost. A name may not be in both lists (a parse error), and
+the capability is lost. A name may not be both held and lost (a parse error), and
 the minimal risk condition may not have one: it must always be available
 (`requires-lost-at-mrc`).
 
-**A dwell as a range, and leaving it early.** `min_dwell: { duration: {
-min: 8s, max: 15s }, param: <node>.<parameter> }` states a dwell whose
-length is chosen per configuration (per operating-domain class, from a
-parameter file the launch selects). `min` is the promise to whoever the
-level waits for (the level below starts no sooner); `max` is the longest
-the level lasts while available, and every level below is charged `max`.
-The parameter's launch value must lie in `[min, max]` (`dwell-param`).
-`advance: { holds: <capability> }` lets the level go DOWN early: while the
-level is active, the capability holding takes the next level at once, before
-`min` (a deadline the situation shortens). It only shortens the level, so
-no charge changes; some node implementing the level must take the
-capability's topic on a path trigger (`mode-advance-unwired`).
+**A dwell as a range, and leaving it early.** `dwell: { min: 8s, max: 15s,
+param: <node>.<parameter> }` states a dwell whose length is chosen per
+configuration (per operating-domain class, from a parameter file the launch
+selects). `min` is the promise to whoever the level waits for (the level
+below starts no sooner); `max` is the longest the level lasts while
+available, and every level below is charged `max`. The parameter's launch
+value must lie in `[min, max]` (`dwell-param`). A transition whose `to` is
+the level's next level, `transitions: [{ to: <next level>, guard: { holds:
+<capability> } }]`, lets the level go DOWN early: while the level is active,
+the capability holding takes the next level at once, before `min` (a
+deadline the situation shortens). It only shortens the level, so no charge
+changes; some node implementing the level must take the capability's topic
+on a path trigger (`transition-unwired`). Before v0.3.33 the dwell was
+`min_dwell: { duration: { min, max }, param }` and this transition
+`advance: { holds }`.
 
-**An exit back to a level above (`exit.to` a level).** An exit's `to` may
+**A transition back to a level above.** A transition's `to` may
 name a level above the exiting one in a fallback sequence that lists both:
 the one reversible step, handing authority back to a constrained mode
 rather than to the top. Taking the exit re-enters that level: its dwell
@@ -2567,8 +2571,9 @@ no term for a re-entry. The exit is taken only when its capability holds,
 which ends the episode the fault opened; a fault after the re-entry is
 walked from the top like any other, and its rows already bound it (the
 re-entered level's remaining dwell is at most its `max`, which the rows
-charge in full). `to` naming a level below the exiting one, or a level of
-a sequence that does not list the exiting level, is `mode-exit-target`.
+charge in full). `to` naming a level below the exiting one other than its
+next level, or a level of a sequence that does not list the exiting level,
+is `transition-target`.
 
 ### Per-mode requirement values (`overrides:`)
 
@@ -2634,8 +2639,8 @@ modes:
   takeover_request:
     requires: [hpc_alive]
     reaction: island.tor
-    min_dwell: { duration: 10s, param: mrm_handler.takeover_request_timeout }
-    exit: { holds: driver_took_over, to: manual }
+    dwell: { min: 10s, param: mrm_handler.takeover_request_timeout }
+    transitions: [{ to: manual, guard: { holds: driver_took_over } }]
   comfortable_stop:
     requires: [hpc_alive]
     reaction: island.comfortable_stop
@@ -2676,9 +2681,11 @@ takes skips every degradation level that requires a removed capability, and neit
 nor charges it: above, `hpc_loss` (omission) lands straight on
 `emergency_stop`, while `odd_exit` waits out the takeover request.
 
-**`window:`** is `10s` (unbound) or `{ duration, param: <node>.<parameter> }`.
-A degradation level with a `min_dwell` is transitional: while it stays available the system stays
-AT LEAST `duration`, then takes the next degradation level even if this one is still
+**`dwell:`** is `{ min, max, param: <node>.<parameter>, source }` (the
+switched-systems dwell time; `min_dwell:` before v0.3.33, `window:` before
+v0.3.3); without `param` it is unbound.
+A degradation level with a dwell is transitional: while it stays available the system stays
+AT LEAST `min`, then takes the next degradation level even if this one is still
 available. The duration is a guarantee to whoever the degradation level waits for -- a
 driver's takeover time, Drive Pilot's 10 s -- so the degradation level below must not
 start before the deadline (the degradation level's own route to its output, then
@@ -2698,18 +2705,25 @@ charged twice. A degradation level left early because a capability it requires i
 that fault lands on. It is never a safe state, so it is never the minimal risk condition, and
 it has no settle; what it costs -- its route plus its window -- is charged to
 every degradation level below it. Written out: the degradation level below starts no sooner than
-`duration` after the degradation level went on, and no later than
-`route + duration + route below` after the fault was detected.
+`min` after the degradation level went on, and no later than
+`route + max + route below` after the fault was detected.
 
-**`exit: { holds: <capability>, to: <mode> }`** is allowed only on a windowed
-degradation level (a parse error otherwise), so the grammar still has no general
-transitions. While the degradation level is active, the capability holding ends the fallback sequence
-in `to`, which is outside every `fallback:` list or (since v0.3.18) a level
-above this one in a sequence that lists both, re-entered (see "Which levels
-a hazard runs" above). Before v0.1.59 the
-capability was written `on:`; that spelling still parses for one release, with
-a `deprecated-spelling` warning (`on` names fault classes everywhere else:
-`hazards.<h>.on`, `fault_reaction.on`), and `play_launch migrate` rewrites it.
+**`transitions: [{ to: <mode>, guard: { holds: <capability> } }]`** are the
+ways out of a dwelling degradation level other than losing it: a statechart's
+transitions, each taken when its guard holds (Harel 1987). They are allowed
+only on a level with a dwell (a parse error otherwise), so the grammar still
+has no general transitions. A guard tests a capability holding; what losing
+one does is the `fallback:` sequence. A transition whose `to` is the level's
+next level in the fallback sequence leaves the dwell early (above). Any
+other `to` ends the fallback sequence there: a mode outside every
+`fallback:` list, or (since v0.3.18) a level above this one in a sequence
+that lists both, re-entered (see "Which levels a hazard runs" above). A
+level has at most one transition of each kind, and a level that is the
+next level of two different ones in two sequences cannot say which kind a
+transition to one of them is (a parse error). Before v0.3.33 the two kinds
+were `exit: { holds, to }` and `advance: { holds }`; both still parse for
+one release with a `deprecated-spelling` warning, and `play_launch migrate`
+rewrites them, naming an advance's `to` from the file's `fallback:` lists.
 
 **`entry_speed`** (a velocity, `30 km/h`) on a hazard, and **`settle: { decel,
 jerk }`** naming two parameters of the path's node, derive the settle per
@@ -2733,7 +2747,7 @@ is shorthand for `settle: { duration: 2s }`. `response` is the vehicle's respons
 command to the deceleration it then holds; it is added to the settle
 whether that is a written `duration` or derived from a profile, and
 omitted means 0 (a written duration that already includes the response
-omits it). `source` says where a written `duration` comes from (a budget's
+omits it). `source` says where a written `duration` comes from (a bound's
 `source:`); a profile-only settle has none. With both a duration and a
 profile, the comparison (`settle-conflict`) is of the two totals, each
 with the response. A safe state commanded
@@ -2746,16 +2760,15 @@ The consumer's rules for these keys:
 |------|----------|------|
 | `when-requires-reported` | Error | A hazard's `when:` without `reported` among its `on:` classes |
 | `when-field-unknown` | Error / Warning | The field is not in the topic's `.msg`, is not a scalar, or the constant is not declared there (error); the `.msg` is not on the ament index, so nothing was checked (warning) |
-| `dwell-at-mrc` | Error | The last degradation level of a fallback sequence has a `min_dwell` |
+| `dwell-at-mrc` | Error | The last degradation level of a fallback sequence has a `dwell` |
 | `dwell-param` | Error | The named parameter's resolved launch value, in seconds, is not the dwell (outside `[min, max]` for a range), or it has none |
-| `dwell-unbound` | Warning | A `min_dwell` with no `param:` |
+| `dwell-unbound` | Warning | A `dwell` with no `param:` |
 | `dwell-expiry` | Error / Warning | The route of a degradation level below a dwelling level does not start at the node the dwell's `param:` names and no timer path of that node reaches the level's output, or it starts there with an input path that charges the node less than the period of its timer that publishes the dwelling level's output, so the late notice of the deadline is charged nowhere (error); no timer of that node publishes the dwelling level's output and none reaches the level below, so when the deadline is noticed is undeclared (warning). A timer path of the owner that reaches the level below is its route from the deadline, the tick charged on its first hop, whichever node detected the fault |
-| `mode-exit-target` | Error | `to:` is not a mode, or is a degradation level of a fallback sequence that does not list the exiting level above it (v0.3.18: a level above the exiting one in the same sequence is a re-entry) |
-| `mode-advance-unwired` | Error | No node publishing the dwelling level's reaction output takes the `advance` capability's topic on a path trigger (v0.3.18) |
-| `requires-lost-at-mrc` | Error | The last degradation level of a fallback sequence has a `requires_lost:` (v0.3.18) |
+| `transition-target` | Error | `to:` is not a mode, or is a degradation level of a fallback sequence that does not list the exiting level above it (v0.3.18: a level above the exiting one in the same sequence is a re-entry) |
+| `transition-unwired` | Error | No node publishing the dwelling level's reaction output takes a transition guard's capability's topic on a path trigger, so there is no take to trace (`mode-exit-unwired` and `mode-advance-unwired` before v0.3.33) |
+| `requires-lost-at-mrc` | Error | The last degradation level of a fallback sequence requires a `{ lost: }` capability (v0.3.18) |
 | `level-within` | Error | A level's row (detection + the dwelling levels above + route + settle) exceeds its own `within` (v0.3.18) |
-| `mode-exit-unwired` | Error | No node publishing the degradation level's reaction output takes the exit capability's topic on a path trigger, so there is no take to trace |
-| `degradation-level-time` | Error | Now cumulative: detection + every degradation level with a `min_dwell` passed (route + dwell, a range's `max`) + the degradation level's route + settle, against the interval. Not on a dwelling level, which is judged against its own `within` only |
+| `degradation-level-time` | Error | Now cumulative: detection + every degradation level with a `dwell` passed (route + dwell, a range's `max`) + the degradation level's route + settle, against the interval. Not on a dwelling level, which is judged against its own `within` only |
 | `settle-derived` | Info | The derivation's trace, printed (any extension's settle) |
 | `settle-entry-missing` | Warning | A derived settle reached by a hazard that writes no value for a key the derivation needs (a braking profile and no `entry_speed`) |
 | `settle-param-unresolved` | Error | A parameter the derivation reads with no numeric launch value on the node |
@@ -2777,7 +2790,7 @@ second table.
 | 3 | `qos-compat`        | Invalid QoS values                                             | Error         |
 | 4 | `qos-match`         | Publisher and subscriber QoS incompatible per DDS offered ≥ requested, on `reliability`, `durability`, `liveliness` and `lease_duration` | Error |
 | 5 | `rate-hierarchy`    | Lower bounds `pub.min_rate >= rate >= sub.min_rate`, and (phase 70) upper bounds `pub.max_rate >= rate <= sub.max_rate` | Error |
-| 6 | `chain-latency`      | Conservative flat sum: scope budget < Σ node latencies + each topic hop's declared transport (its largest edge, by the one precedence; v0.3.4) (the consumer runs the topology-aware version) | Warning |
+| 6 | `chain-latency`      | Conservative flat sum: scope bound < Σ node latencies + each topic hop's declared transport (its largest edge, by the one precedence; v0.3.4) (the consumer runs the topology-aware version) | Warning |
 | 7 | `causal-dag`        | Cycles in the dataflow graph (`sampled:` breaks cycles)          | Error         |
 | 8 | `drop-sanity`       | Effective delivery rate < sub.min_rate; drop values out of range (`n > w`, `max_consecutive: 0`) — on topics and event chains | Error |
 | 9 | `service-wiring`    | Service client with no matching server across tree             | Warning       |
@@ -2790,21 +2803,21 @@ second table.
 | 17 | `sync-feasibility` (44.1/44.2) | `sync:` `max_interval`/`timeout` too narrow for the slowest declared input's inter-arrival period | Warning |
 | 18 | `queue-drain-rate` (44.1/44.2) | Sum of `buffer: queue` producer `rate` exceeds the consuming `timer` path's rate — backlog accumulates every period (warning); the timer's rate is a reference not evaluated here, so the comparison was not made (info) | Warning/Info |
 | 19 | `jitter-range` (70 W2) | `min_latency` above `max_latency`; both bounds declared and `max_latency - min_latency > max_jitter` (errors); `max_jitter` with no `min_latency`, so the bound is unverifiable (info — an absent floor is unknown, not zero) | Error/Info |
-| 20 | `drop-tightness` (90 G3) | A topic on an event chain's route (in the same manifest) permits a larger drop rate (`max` in `in`) than the event chain's end-to-end budget: a part looser than its whole. The consumer checks the route across scopes | Warning |
+| 20 | `drop-tightness` (90 G3) | A topic on an event chain's route (in the same manifest) permits a larger drop rate (`max` in `in`) than the event chain's end-to-end bound: a part looser than its whole. The consumer checks the route across scopes | Warning |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer
 (`ros-launch-resolve`, invoked by `play_launch check`), which has the
-merged `ManifestIndex` needed to resolve names, budgets and routes
+merged `ManifestIndex` needed to resolve names, bounds and routes
 across manifest files. The ones that bear on this document:
 
 | Rule | What it catches | Severity |
 |------|-----------------|----------|
 | `manifest-parse` | A contract file that could not be read at all. Counted and reported separately from the per-manifest tallies, because the file it names is absent from the index and would otherwise count as clean | Error |
 | `consistency` | Same resolved topic/service has conflicting `type:`, `rate:`, `max_transport:`, topic-level `qos:` or `drop:` across scopes; or an `external_topics:` `type:` contradicting the internal `topics:` one | Error |
-| `latency-bound-overflow` | Descendant path budget exceeds a matched ancestor path budget (part > whole) | Error |
+| `latency-bound-overflow` | Descendant path bound exceeds a matched ancestor path bound (part > whole) | Error |
 | `chain-latency` | An event chain's DERIVED route total (critical path, `max` over fork-join branches) exceeds its declared `max_latency`; supersedes the per-manifest flat sum where a route was traced | Warning |
-| `chain-sampling-feasibility` | An event chain's sampling cost (clock boundaries alone) already meets or exceeds its budget — structurally infeasible, no scheduling assignment can fix it. Emitted before `chain-latency` | Warning |
+| `chain-sampling-feasibility` | An event chain's sampling cost (clock boundaries alone) already meets or exceeds its bound — structurally infeasible, no scheduling assignment can fix it. Emitted before `chain-latency` | Warning |
 | `jitter-feasibility` | An event chain's declared `max_jitter` is below the sampling jitter its route already carries — one whole period per clock boundary crossed | Warning |
 | `sync-budget` | A `sync:` window wider than the path's own `max_latency` — the synchroniser may wait that long before the callback starts | Warning |
 | `causal-dag-global` | Cycles in the merged graph, including edges derived from launch-file remaps | Error |
@@ -2899,7 +2912,7 @@ warning[chain-sampling-feasibility]: event chain 'perception' (scope 3) is
   structurally infeasible: sampling cost alone (100.00ms, one period per
   clock boundary crossed: ekf → tracker) meets or exceeds the declared
   max_latency (85ms). No priority assignment can reduce this — raise the
-  boundary's rate or the budget
+  boundary's rate or the bound
 
 warning[chain-latency]: event chain 'perception' (scope 3) max_latency_ms (85)
   is less than critical path: cropbox → ground_filter → detector = 125.00ms
@@ -2907,7 +2920,7 @@ warning[chain-latency]: event chain 'perception' (scope 3) max_latency_ms (85)
 
 error[latency-bound-overflow]: event chain 'detect' (scope 7) max_latency_ms (60)
   exceeds ancestor path 'perception' (scope 3) max_latency_ms (50) — child
-  budget cannot exceed parent budget on the same (input, output) topics
+  bound cannot exceed parent bound on the same (input, output) topics
 
 error[consistency]: topic '/localization/kinematic_state' type mismatch:
   'nav_msgs/msg/Odometry' (existing) vs 'geometry_msgs/msg/PoseStamped' in

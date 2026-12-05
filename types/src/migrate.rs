@@ -345,6 +345,33 @@ pub const REWRITES: &[Rewrite] = &[
         find: state_sampled,
     },
     Rewrite {
+        id: "min-dwell-dwell",
+        unit: "107 D",
+        since: "0.3.33",
+        from: "modes.<m>.min_dwell: <d> | { duration: <d>, param, source } | { duration: { min, max }, param, source }",
+        to: "modes.<m>.dwell: { min: <d> } | { min: <d>, param, source } | { min, max, param, source }",
+        when: "every value is written on its key's line; a `dwell:` already written beside it is left for a hand edit",
+        find: min_dwell_dwell,
+    },
+    Rewrite {
+        id: "exit-advance-transitions",
+        unit: "107 D",
+        since: "0.3.33",
+        from: "modes.<m>.exit: { holds: <c>, to: <mode> }; modes.<m>.advance: { holds: <c> }",
+        to: "modes.<m>.transitions: [{ to: <mode>, guard: { holds: <c> } }, { to: <next level>, guard: { holds: <c> } }]",
+        when: "an advance's next level is one name in this file's `fallback:` lists, and an exit's `to` is not that next level (a transition to it would read as leaving the dwell early); otherwise, or beside a written `transitions:`, left for a hand edit",
+        find: exit_advance_transitions,
+    },
+    Rewrite {
+        id: "requires-lost-requires",
+        unit: "107 D",
+        since: "0.3.33",
+        from: "modes.<m>.requires_lost: [<c>, ...]",
+        to: "modes.<m>.requires: [..., { lost: <c> }, ...]",
+        when: "`requires:` is absent, a name, or a flow list; a block list is left for a hand edit",
+        find: requires_lost_requires,
+    },
+    Rewrite {
         id: "rule-id-renamed",
         unit: "98",
         since: "0.3.3",
@@ -2186,6 +2213,318 @@ fn all_endpoint_maps(doc: &Doc) -> Vec<(Vec<String>, Yaml)> {
         .collect()
 }
 
+/// Every `modes.<m>` mapping at every manifest level, and the next level
+/// of each level in that level's `fallback:` lists.
+fn mode_maps(doc: &Doc) -> Vec<(Vec<String>, String, Yaml, Vec<String>)> {
+    let mut out = Vec::new();
+    for (level, y) in manifest_levels(doc) {
+        let Some(modes) = y["modes"].as_hash() else {
+            continue;
+        };
+        let mut next: HashMap<String, Vec<String>> = HashMap::new();
+        for (_, m) in modes {
+            if let Some(fb) = yaml_strings(&m["fallback"]) {
+                for w in fb.windows(2) {
+                    let n = next.entry(w[0].clone()).or_default();
+                    if !n.contains(&w[1]) {
+                        n.push(w[1].clone());
+                    }
+                }
+            }
+        }
+        for (k, m) in modes {
+            if let Some(name) = key_str(k) {
+                let n = next.get(&name).cloned().unwrap_or_default();
+                out.push((with(&level, &["modes", &name]), name, m.clone(), n));
+            }
+        }
+    }
+    out
+}
+
+/// The entry at `kpath` rewritten as `new_key: value`: the key and an
+/// inline value, or the key's whole lines when its value is a block.
+fn replace_entry(
+    doc: &Doc,
+    id: &'static str,
+    kpath: &[String],
+    new_key: &str,
+    value: &str,
+) -> Option<Edit> {
+    let dotted = kpath.join(".");
+    let Some(r) = doc.key(kpath) else {
+        doc.skip(id, &dotted, "key token not found");
+        return None;
+    };
+    let vs = doc.value_start(&r);
+    let ve = doc.inline_value_end(vs, doc.flow.contains(kpath));
+    if ve > vs {
+        return Some(doc.edit(id, &dotted, r.start..ve, format!("{new_key}: {value}")));
+    }
+    if !doc.starts_line(&r) {
+        doc.skip(
+            id,
+            &dotted,
+            "the key is not on a line of its own: rewrite by hand",
+        );
+        return None;
+    }
+    let ind = r.start - doc.line_start(r.start);
+    Some(doc.edit(
+        id,
+        &dotted,
+        doc.line_start(r.start)..doc.block_end(&r),
+        format!("{}{new_key}: {value}\n", " ".repeat(ind)),
+    ))
+}
+
+/// play_launch phase 107 D (v0.3.33): `min_dwell:` is `dwell: { min, max,
+/// param, source }`. Every value keeps the text it was written with.
+fn min_dwell_dwell(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "min-dwell-dwell";
+    let mut out = Vec::new();
+    for (mpath, _, m, _) in mode_maps(doc) {
+        let v = &m["min_dwell"];
+        if v.is_badvalue() {
+            continue;
+        }
+        let kpath = with(&mpath, &["min_dwell"]);
+        let dotted = kpath.join(".");
+        if !m["dwell"].is_badvalue() {
+            doc.skip(ID, &dotted, "`dwell:` is written too: delete one by hand");
+            continue;
+        }
+        let text = |tail: &[&str]| doc.inline_value(&with(&kpath, tail));
+        let value = if v.as_hash().is_some() {
+            let mut parts = Vec::new();
+            let d = &v["duration"];
+            if d.as_hash().is_some() {
+                let (Some(min), Some(max)) =
+                    (text(&["duration", "min"]), text(&["duration", "max"]))
+                else {
+                    doc.skip(
+                        ID,
+                        &dotted,
+                        "the range is not written inline: rewrite by hand",
+                    );
+                    continue;
+                };
+                parts.push(format!("min: {}", min.trim()));
+                parts.push(format!("max: {}", max.trim()));
+            } else if let Some(dur) = text(&["duration"]) {
+                parts.push(format!("min: {}", dur.trim()));
+            } else {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "the duration is not written inline: rewrite by hand",
+                );
+                continue;
+            }
+            let mut inline = true;
+            for k in ["param", "source"] {
+                if v[k].is_badvalue() {
+                    continue;
+                }
+                match text(&[k]) {
+                    Some(t) => parts.push(format!("{k}: {}", t.trim())),
+                    None => inline = false,
+                }
+            }
+            if !inline {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "a value is not written inline: rewrite by hand",
+                );
+                continue;
+            }
+            format!("{{ {} }}", parts.join(", "))
+        } else {
+            let Some(t) = doc.inline_value(&kpath) else {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "the value is not written inline: rewrite by hand",
+                );
+                continue;
+            };
+            format!("{{ min: {} }}", t.trim())
+        };
+        out.extend(replace_entry(doc, ID, &kpath, "dwell", &value));
+    }
+    out
+}
+
+/// play_launch phase 107 D (v0.3.33): `exit:` and `advance:` are the
+/// transitions of `transitions:`, each `{ to, guard: { holds } }`. An
+/// advance's `to` is the level's next level in the file's fallback lists.
+fn exit_advance_transitions(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "exit-advance-transitions";
+    let mut out = Vec::new();
+    for (mpath, _, m, next) in mode_maps(doc) {
+        let (has_exit, has_adv) = (!m["exit"].is_badvalue(), !m["advance"].is_badvalue());
+        if !has_exit && !has_adv {
+            continue;
+        }
+        let first = if has_exit { "exit" } else { "advance" };
+        let dotted = with(&mpath, &[first]).join(".");
+        if has_exit && !m["exit"]["on"].is_badvalue() {
+            continue; // `exit-on-holds` first; the next pass takes it
+        }
+        if !m["transitions"].is_badvalue() {
+            doc.skip(ID, &dotted, "`transitions:` is written too: merge by hand");
+            continue;
+        }
+        let text = |tail: &[&str]| doc.inline_value(&with(&mpath, tail));
+        let mut items = Vec::new();
+        if has_exit {
+            let (Some(holds), Some(to)) = (text(&["exit", "holds"]), text(&["exit", "to"])) else {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "the exit is not written inline: rewrite by hand",
+                );
+                continue;
+            };
+            if key_str(&m["exit"]["to"]).is_some_and(|t| next.contains(&t)) {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "the exit names the level's next level, which a transition reads as \
+                     leaving the dwell early: rewrite by hand",
+                );
+                continue;
+            }
+            items.push(format!(
+                "{{ to: {}, guard: {{ holds: {} }} }}",
+                to.trim(),
+                holds.trim()
+            ));
+        }
+        if has_adv {
+            let adv = with(&mpath, &["advance"]).join(".");
+            let Some(holds) = text(&["advance", "holds"]) else {
+                doc.skip(
+                    ID,
+                    &adv,
+                    "the advance is not written inline: rewrite by hand",
+                );
+                continue;
+            };
+            let [to] = next.as_slice() else {
+                doc.skip(
+                    ID,
+                    &adv,
+                    "the level's next level is not one name in this file's `fallback:` lists: \
+                     write the transition's `to:` by hand",
+                );
+                continue;
+            };
+            items.push(format!(
+                "{{ to: {}, guard: {{ holds: {} }} }}",
+                flow_scalar(to),
+                holds.trim()
+            ));
+        }
+        let Some(e) = replace_entry(
+            doc,
+            ID,
+            &with(&mpath, &[first]),
+            "transitions",
+            &format!("[{}]", items.join(", ")),
+        ) else {
+            continue;
+        };
+        out.push(e);
+        if has_exit && has_adv {
+            let apath = with(&mpath, &["advance"]);
+            let Some(del) = doc.entry_range(&apath) else {
+                doc.skip(ID, &apath.join("."), "cannot delete the key");
+                out.pop();
+                continue;
+            };
+            out.push(doc.edit(ID, &apath.join("."), del, String::new()));
+        }
+    }
+    out
+}
+
+/// play_launch phase 107 D (v0.3.33): `requires_lost: [c]` is an item
+/// `{ lost: c }` of `requires:`.
+fn requires_lost_requires(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "requires-lost-requires";
+    let mut out = Vec::new();
+    for (mpath, _, m, _) in mode_maps(doc) {
+        let rl = &m["requires_lost"];
+        if rl.is_badvalue() {
+            continue;
+        }
+        let lpath = with(&mpath, &["requires_lost"]);
+        let dotted = lpath.join(".");
+        let Some(names) = yaml_strings(rl) else {
+            doc.skip(
+                ID,
+                &dotted,
+                "not a name or a list of names: rewrite by hand",
+            );
+            continue;
+        };
+        let lost = names
+            .iter()
+            .map(|n| format!("{{ lost: {} }}", flow_scalar(n)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if m["requires"].is_badvalue() {
+            out.extend(replace_entry(
+                doc,
+                ID,
+                &lpath,
+                "requires",
+                &format!("[{lost}]"),
+            ));
+            continue;
+        }
+        let rpath = with(&mpath, &["requires"]);
+        let Some(r) = doc.key(&rpath) else {
+            doc.skip(ID, &dotted, "key token not found");
+            continue;
+        };
+        let vs = doc.value_start(&r);
+        let ve = doc.inline_value_end(vs, doc.flow.contains(&rpath));
+        if ve <= vs {
+            doc.skip(
+                ID,
+                &dotted,
+                "`requires:` is a block list: move the names by hand",
+            );
+            continue;
+        }
+        let b = doc.src.as_bytes();
+        let add = if b[vs] == b'[' {
+            let mut j = ve - 1; // the closing bracket
+            while j > vs + 1 && matches!(b[j - 1], b' ' | b'\t' | b'\n') {
+                j -= 1;
+            }
+            if j == vs + 1 {
+                doc.edit(ID, &dotted, vs + 1..ve - 1, lost.clone())
+            } else {
+                doc.edit(ID, &dotted, j..j, format!(", {lost}"))
+            }
+        } else {
+            let t = doc.src[vs..ve].to_string();
+            doc.edit(ID, &dotted, vs..ve, format!("[{t}, {lost}]"))
+        };
+        let Some(del) = doc.entry_range(&lpath) else {
+            doc.skip(ID, &dotted, "cannot delete the key");
+            continue;
+        };
+        out.push(add);
+        out.push(doc.edit(ID, &dotted, del, String::new()));
+    }
+    out
+}
+
 /// play_launch phase 107 N5 (v0.3.32): `on_violation:` is
 /// `fault_reaction:`.
 fn on_violation_fault_reaction(doc: &Doc) -> Vec<Edit> {
@@ -3311,6 +3650,7 @@ hazards:
             ids,
             vec![
                 ("use-implicit", "use", 2),
+                ("min-dwell-dwell", "modes.tor.min_dwell", 8),
                 ("exit-on-holds", "modes.tor.exit.on", 9),
                 ("hazard-reaction-enters", "hazards.blind.reaction", 18),
             ]
@@ -3319,11 +3659,21 @@ hazards:
         let want = LADDER
             .replace("version: 1\n", "version: 1\nuse:\n  iso26262: \"^1\"\n")
             .replace("exit: { on: driver", "exit: { holds: driver")
+            .replace("    min_dwell: 10s\n", "    dwell: { min: 10s }\n")
             .replace("reaction: driving ", "leaves: driving ");
         assert_eq!(m.output, want);
         assert!(m.skipped.is_empty());
-        // Idempotent: a migrated file has nothing left to rewrite.
-        assert!(!migrate_str(&m.output).unwrap().changed());
+        // The exit becomes a transition on the next pass (it waits for
+        // `exit-on-holds`), and then nothing is left to rewrite.
+        let m2 = migrate_str(&m.output).unwrap();
+        assert_eq!(
+            m2.edits.iter().map(|e| e.rewrite).collect::<Vec<_>>(),
+            ["exit-advance-transitions"]
+        );
+        assert!(m2.output.contains(
+            "transitions: [{ to: manual, guard: { holds: driver_took_over } }]   # flow form"
+        ));
+        assert!(!migrate_str(&m2.output).unwrap().changed());
     }
 
     /// S3 (v0.3.19): `functions:` is `capabilities:`, a hazard's `enters:`
@@ -3543,14 +3893,23 @@ acknowledged:
     fn non_ascii_before_a_key_keeps_byte_offsets_right() {
         let src = "version: 1\n# déjà vu — em dash\nmodes:\n  a:\n    min_dwell: 1s\n    exit:\n      on: f\n      to: b\n  b: {}\n";
         let m = migrate_str(src).unwrap();
-        assert_eq!(m.output, src.replace("      on: f", "      holds: f"));
+        // `exit-advance-transitions` waits for `exit-on-holds` (next pass).
+        assert_eq!(
+            m.output,
+            src.replace("      on: f", "      holds: f")
+                .replace("min_dwell: 1s", "dwell: { min: 1s }")
+        );
     }
 
     #[test]
     fn quoted_keys_keep_their_quotes() {
         let src = "version: 1\nmodes:\n  a:\n    min_dwell: 1s\n    exit: { \"on\": f, to: b }\n  b: {}\n";
         let m = migrate_str(src).unwrap();
-        assert_eq!(m.output, src.replace("\"on\"", "\"holds\""));
+        assert_eq!(
+            m.output,
+            src.replace("\"on\"", "\"holds\"")
+                .replace("min_dwell: 1s", "dwell: { min: 1s }")
+        );
     }
 
     #[test]
@@ -4392,7 +4751,14 @@ nodes:
             "{:?}",
             m.edits
         );
-        assert!(!run(&m.output).changed());
+        // The next pass takes `min_dwell:` on to `dwell:` (phase 107 D).
+        let m2 = run(&m.output);
+        assert!(
+            m2.edits.iter().all(|e| e.rewrite == "min-dwell-dwell") && m2.edits.len() == 3,
+            "{:?}",
+            m2.edits
+        );
+        assert!(!run(&m2.output).changed());
     }
 
     /// Phase 98 N6: `guards`, `ingress`, `on_demand` and
@@ -4513,6 +4879,57 @@ nodes:
         assert!(!run(&m.output).changed());
     }
 
+    /// play_launch phase 107 D: the old mode keys become `dwell:`,
+    /// `transitions:` and `{ lost: }` items, in flow and block form, and the
+    /// result parses to the same modes.
+    #[test]
+    fn modes_take_dwell_and_transitions() {
+        let src = "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    min_dwell: { duration: { min: 8s, max: 15s }, param: h.t, source: requirement }\n    advance: { holds: margin }\n    exit: { holds: driver, to: manual }\n  hold:\n    requires: [steer]\n    requires_lost: [hpc]\n    min_dwell: 2s\n  side: { requires_lost: [a, b], min_dwell: { duration: 1s }, exit: { holds: c, to: manual } }\n  stop: {}\n  manual: {}\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    dwell: { min: 8s, max: 15s, param: h.t, source: requirement }\n    transitions: [{ to: manual, guard: { holds: driver } }, { to: hold, guard: { holds: margin } }]\n  hold:\n    requires: [steer, { lost: hpc }]\n    dwell: { min: 2s }\n  side: { requires: [{ lost: a }, { lost: b }], dwell: { min: 1s }, transitions: [{ to: manual, guard: { holds: c } }] }\n  stop: {}\n  manual: {}\n",
+            "{:?}",
+            m.skipped
+        );
+        assert!(m.skipped.is_empty(), "{:?}", m.skipped);
+        let (old, new) = (
+            crate::parse_manifest_str(src).unwrap(),
+            crate::parse_manifest_str(&m.output).unwrap(),
+        );
+        assert_eq!(format!("{:?}", old.modes), format!("{:?}", new.modes));
+        assert!(
+            new.deprecated_spellings.is_empty(),
+            "{:?}",
+            new.deprecated_spellings
+        );
+        assert!(!run(&m.output).changed());
+    }
+
+    /// An advance whose next level the file cannot name, and an exit to
+    /// the next level, are left for a hand edit.
+    #[test]
+    fn a_transition_the_file_cannot_tell_apart_is_left() {
+        let src = "version: 1\nmodes:\n  a: { fallback: [t, x] }\n  b: { fallback: [t, y] }\n  t:\n    min_dwell: 2s\n    advance: { holds: m }\n  u:\n    min_dwell: 2s\n    exit: { holds: m, to: v }\n  c: { fallback: [u, v] }\n  x: {}\n  y: {}\n  v: {}\n";
+        let m = run(src);
+        assert!(
+            m.edits
+                .iter()
+                .all(|e| e.rewrite != "exit-advance-transitions"),
+            "{:?}",
+            m.edits
+        );
+        assert_eq!(
+            m.skipped
+                .iter()
+                .filter(|s| s.starts_with("exit-advance-transitions"))
+                .count(),
+            2,
+            "{:?}",
+            m.skipped
+        );
+    }
+
     /// play_launch phase 107 A1: a contract's reservation is reported, and
     /// nothing is written.
     #[test]
@@ -4538,7 +4955,7 @@ nodes:
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\ndeviations:\n  - rule: integrity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"integrity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.min_dwell, reason: w }\n"
+            "version: 1\ndeviations:\n  - rule: integrity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"integrity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.dwell, reason: w }\n"
         );
         assert_eq!(m.edits.len(), 4, "{:?} {:?}", m.edits, m.skipped);
         assert!(!run(&m.output).changed());

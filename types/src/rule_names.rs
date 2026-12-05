@@ -163,6 +163,27 @@ pub const RENAMED_RULES: &[RenamedRule] = &[
         since: "0.3.32",
         stage: Stage::Accepted,
     },
+    // Play_launch phase 107 D (v0.3.33): a mode's `exit:` and `advance:`
+    // are transitions of `transitions:`, and their rules are named for it.
+    // Both unwired rules become one: the check is the same for either kind.
+    RenamedRule {
+        old: "mode-exit-target",
+        new: "transition-target",
+        since: "0.3.33",
+        stage: Stage::Accepted,
+    },
+    RenamedRule {
+        old: "mode-exit-unwired",
+        new: "transition-unwired",
+        since: "0.3.33",
+        stage: Stage::Accepted,
+    },
+    RenamedRule {
+        old: "mode-advance-unwired",
+        new: "transition-unwired",
+        since: "0.3.33",
+        stage: Stage::Accepted,
+    },
 ];
 
 /// A renamed key as a diagnostic path spells it: the segment `old` under a
@@ -314,6 +335,31 @@ pub const RENAMED_KEYS: &[RenamedKey] = &[
         old: "min_interarrival",
         new: "arrival_curve.min_interarrival",
         stage: Stage::Accepted,
+    }, // Play_launch phase 107 D (v0.3.33): modes as guarded transitions.
+    // `exit` and `advance` name the list; which item is the consumer's.
+    RenamedKey {
+        section: "modes",
+        old: "min_dwell",
+        new: "dwell",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "modes",
+        old: "exit",
+        new: "transitions",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "modes",
+        old: "advance",
+        new: "transitions",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "modes",
+        old: "requires_lost",
+        new: "requires",
+        stage: Stage::Accepted,
     },
 ];
 
@@ -327,6 +373,20 @@ pub fn current_path(at: &str) -> String {
 }
 
 fn rewrite_path(at: &str, applies: impl Fn(Stage) -> bool) -> String {
+    // A key renamed twice (`window` -> `min_dwell` -> `dwell`) is followed
+    // to its current name.
+    let mut cur = at.to_string();
+    for _ in 0..8 {
+        let next = rewrite_once(&cur, &applies);
+        if next == cur {
+            break;
+        }
+        cur = next;
+    }
+    cur
+}
+
+fn rewrite_once(at: &str, applies: &impl Fn(Stage) -> bool) -> String {
     let segs: Vec<&str> = at.split('.').collect();
     let mut out: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
     for (i, seg) in segs.iter().enumerate() {
@@ -555,10 +615,10 @@ mod tests {
     fn a_renamed_key_in_a_path_is_rewritten_where_the_grammar_puts_it() {
         assert_eq!(current_path("hazards.h.severity"), "hazards.h.integrity");
         assert_eq!(current_path("severity_levels"), "integrity_levels");
-        assert_eq!(current_path("modes.tor.window"), "modes.tor.min_dwell");
+        assert_eq!(current_path("modes.tor.window"), "modes.tor.dwell");
         assert_eq!(
             current_path("modes.tor.window.param"),
-            "modes.tor.min_dwell.param"
+            "modes.tor.dwell.param"
         );
         assert_eq!(
             current_path("includes.sub.hazards.h.severity"),
@@ -584,7 +644,7 @@ mod tests {
         assert_eq!(current_path("hazards.h.guards"), "hazards.h.monitors");
         assert_eq!(noticed_path("topics.guards"), "topics.guards");
         assert_eq!(noticed_path("modes.m.window"), "modes.m.window");
-        assert_eq!(current_path("modes.m.window"), "modes.m.min_dwell");
+        assert_eq!(current_path("modes.m.window"), "modes.m.dwell");
     }
 
     /// play_launch phase 107: the `@<key>` and `~<key>` forms match where

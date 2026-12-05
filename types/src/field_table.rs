@@ -102,6 +102,15 @@ pub enum Context {
     Advance,
     /// The range form of a dwell's `duration`, `{ min, max }` (v0.3.18).
     DwellRange,
+    /// `modes.<name>.dwell` (play_launch phase 107 D, v0.3.33): `{ min,
+    /// max, param, source }`.
+    Dwell,
+    /// One `modes.<name>.transitions[i]` (v0.3.33): `{ to, guard }`.
+    Transition,
+    /// A transition's `guard` (v0.3.33): `{ holds }`.
+    Guard,
+    /// One mapping item of `modes.<name>.requires` (v0.3.33): `{ lost }`.
+    RequiresItem,
     /// The map form of `safe_state.settle` (phase 90 G6): `{ duration |
     /// decel, jerk ; response ; source }`, a written duration or a braking
     /// profile (v0.1.46).
@@ -182,14 +191,18 @@ impl Context {
             Context::Exit => "modes.<name>.exit",
             Context::Advance => "modes.<name>.advance",
             Context::DwellRange => "modes.<name>.min_dwell.duration (range form)",
+            Context::Dwell => "modes.<name>.dwell",
+            Context::Transition => "modes.<name>.transitions[]",
+            Context::Guard => "modes.<name>.transitions[].guard",
+            Context::RequiresItem => "modes.<name>.requires[] (map item)",
             Context::Settle => "safe_state.settle",
-            Context::Budget => "<budget> (map form)",
+            Context::Budget => "<bound> (map form)",
             Context::Measured => "source.measured",
             Context::MeasuredTerm => "source.measured.terms.<name>",
             Context::Derived => "source.derived",
-            Context::Supervise => "<budget>.supervise",
+            Context::Supervise => "<bound>.supervise",
             Context::SuperviseEarly => "safe_state.settle.supervise.early",
-            Context::SuperviseResume => "<budget>.supervise.resume",
+            Context::SuperviseResume => "<bound>.supervise.resume",
             Context::SuperviseObserves => "safe_state.settle.supervise.observes",
             Context::Link => "links.<name>",
             Context::TimerRate => "trigger.timer.rate (map form)",
@@ -290,6 +303,10 @@ impl Context {
             | Context::Exit
             | Context::Advance
             | Context::DwellRange
+            | Context::Dwell
+            | Context::Transition
+            | Context::Guard
+            | Context::RequiresItem
             | Context::Settle
             | Context::Supervise
             | Context::SuperviseEarly
@@ -471,7 +488,7 @@ pub const FIELDS: &[Field] = &[
         "event_chains",
         Context::Manifest,
         Kind::Meta,
-        "Event chains: end-to-end requirements naming two topics and a budget (AUTOSAR TIMEX's `TimingDescriptionEventChain`: a latency from stimulus to response). The route between the ends is derived from the nodes' paths, never written. `paths:` before v0.3.20, the word a node's internal paths keep.",
+        "Event chains: end-to-end requirements naming two topics and a bound (AUTOSAR TIMEX's `TimingDescriptionEventChain`: a latency from stimulus to response). The route between the ends is derived from the nodes' paths, never written. `paths:` before v0.3.20, the word a node's internal paths keep.",
     ),
     safety(live(
         "hazards",
@@ -1026,7 +1043,7 @@ pub const FIELDS: &[Field] = &[
         "max_latency",
         Context::Path,
         Kind::Requirement,
-        "Latency budget for this path. On a NODE path: take -> publish of one callback, and the cost a reaction route charges for the hop; an embedded realizer may ALSO turn it into a derived node deadline and a runtime latency monitor in the image, so a cost that must not be a deadline (a queueing wait, a link) belongs in its own key (`max_transport`, a timer's `jitter`), not here. On a EVENT CHAIN: the NOMINAL end-to-end traversal of the subtree, checked by `chain-latency`; a hazard's fault route is derived separately by walking the reactions, and does not read it.",
+        "Latency bound for this path. On a NODE path: take -> publish of one callback, and the cost a reaction route charges for the hop; an embedded realizer may ALSO turn it into a derived node deadline and a runtime latency monitor in the image, so a cost that must not be a deadline (a queueing wait, a link) belongs in its own key (`max_transport`, a timer's `jitter`), not here. On a EVENT CHAIN: the NOMINAL end-to-end traversal of the subtree, checked by `chain-latency`; a hazard's fault route is derived separately by walking the reactions, and does not read it.",
     ),
     removed(
         "max_latency_ms",
@@ -1052,7 +1069,7 @@ pub const FIELDS: &[Field] = &[
         "drop",
         Context::Path,
         Kind::Requirement,
-        "Event chain only: the end-to-end loss budget, `max_count: N / W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it.",
+        "Event chain only: the end-to-end loss bound, `max_count: N / W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it.",
     ),
     live(
         "trigger",
@@ -1398,7 +1415,7 @@ pub const FIELDS: &[Field] = &[
         "requires",
         Context::Mode,
         Kind::Fact,
-        "Capabilities (or bare topics) this mode needs; it is available while every one holds.",
+        "Capabilities (or bare topics) this mode needs; it is available while every one holds. Since v0.3.33 (play_launch phase 107 D) an item may be `{ lost: <capability> }`: at least one of those must be LOST for this level to be available, beside every plain item holding (`requires_lost:` before v0.3.33): a level that exists only after a loss, such as holding the lane while the main computer is gone. A hazard whose fault removes none of them skips the level: the walk neither checks nor charges it. A name may not be both held and lost (a parse error). Never on the minimal risk condition, which must always be available (`requires-lost-at-mrc`).",
     ),
     live(
         "fallback",
@@ -1419,10 +1436,16 @@ pub const FIELDS: &[Field] = &[
         "Requirement values that apply IN THIS MODE, pinned over the scalar declared elsewhere.",
     ),
     live(
-        "min_dwell",
+        "dwell",
         Context::Mode,
         Kind::Requirement,
-        "A transitional degradation level's dwell time (`window:` before v0.3.3): while the level stays available the system stays AT LEAST this long (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level. The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock), so a guard edge's `max_transport` is not charged there. When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. A duration, or `{ duration, param }` binding it to the parameter that enforces it. Since v0.3.18 the duration may be a range, `{ duration: { min: 8s, max: 15s }, param }`: `min` is the least time promised, `max` the longest the level lasts while available, and every level below is charged `max` (a single duration is both); the parameter's value must lie in the range (`dwell-param`). Never on the minimal risk condition (`dwell-at-mrc`); unbound is `dwell-unbound`.",
+        "A transitional degradation level's dwell time, the least time in a mode before the next (the switched-systems dwell time; `min_dwell:` before v0.3.33, `window:` before v0.3.3): `{ min, max, param, source }`. While the level stays available the system stays AT LEAST `min` (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level, unless a transition's guard holds first. `max` (optional, at least `min`) is the longest the level lasts while available, and every level below is charged it (`min` when absent). The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock). When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. `param` binds the dwell to `<node>.<parameter>`, the parameter that enforces it, whose value must lie between `min` and `max` (`dwell-param`); unbound is `dwell-unbound`. Never on the minimal risk condition (`dwell-at-mrc`).",
+    ),
+    deprecated(
+        "min_dwell",
+        Context::Mode,
+        "dwell: { min, max, param, source }",
+        "Deprecated in v0.3.33 (play_launch phase 107 D): a dwell is written `dwell: { min, max, param, source }`, so its least and longest time are two keys of one map rather than a duration or a `{ duration: { min, max } }` range. Read this release with a warning; `play_launch migrate` rewrites it. The old forms: a duration, `{ duration, param, source }`, or `{ duration: { min, max }, param, source }`.",
     ),
     removed(
         "window",
@@ -1430,10 +1453,16 @@ pub const FIELDS: &[Field] = &[
         "Renamed `min_dwell:` in v0.3.3 (phase 98): a least time in a mode before the next is the switched-systems dwell time. `play_launch migrate <contract> --write` rewrites it.",
     ),
     live(
-        "exit",
+        "transitions",
         Context::Mode,
         Kind::Requirement,
-        "`{ holds: <capability>, to: <mode> }`: while this level is active, the capability holding ends the fallback sequence in `to`. Only on a level with a `min_dwell`. `to` is outside every `fallback:` list, or (since v0.3.18) a level ABOVE this one in a fallback sequence that lists both, which the exit re-enters: its dwell restarts, and a fault from then on is walked as any other (`mode-exit-target`).",
+        "The ways out of this level other than losing it (a statechart's transitions, each with its guard: Harel 1987; v0.3.33, play_launch phase 107 D), a list of `{ to: <mode>, guard: { holds: <capability> } }`. While the level is active, the capability holding takes the system to `to`. Only on a level with a dwell (a parse error otherwise): a level without one is left at once anyway. A transition whose `to` is this level's next level in the fallback sequence leaves the dwell early, downward (a deadline shortened by the situation); it only shortens the level, so what the levels below are charged is unchanged. Any other `to` ends the fallback sequence there: a mode outside every `fallback:` list, or a level above this one in a sequence that lists both, which is re-entered with its dwell restarted (`transition-target`). Some node implementing the level must take each guard's capability's topic on a path trigger (`transition-unwired`). At most one transition of each of the two kinds per level; a level that is the next level of two different ones in two fallback sequences cannot say which its downward transition means (a parse error). Losing a capability is not a guard: what a loss does is `fallback:`.",
+    ),
+    deprecated(
+        "exit",
+        Context::Mode,
+        "transitions: [{ to, guard: { holds } }]",
+        "Deprecated in v0.3.33 (play_launch phase 107 D): `{ holds: <capability>, to: <mode> }` is one transition of `transitions:`, `{ to: <mode>, guard: { holds: <capability> } }`. While this level is active, the capability holding ends the fallback sequence in `to`. Only on a level with a dwell. `to` is outside every `fallback:` list, or a level ABOVE this one in a fallback sequence that lists both, which the exit re-enters (`transition-target`). Read this release with a warning; `play_launch migrate` rewrites it.",
     ),
     live(
         "commands",
@@ -1441,17 +1470,17 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "What this level commands: `{ <topic>: [<predicate>, ...] }`, each predicate in the `when:` shape (`{ field, <op>: <constant> }`; since v0.3.18 the value may read the launch tree, as in `when:`). While the level is active, every message on the topic satisfies every predicate (`safe-state-violated`). A topic named here is a final element: it has one publisher, its arbiter (`arbiter-bypass`); the level's reaction reaches it (`commands-unreached`); silence on it is judged by its consumer (`final-element-silent`).",
     ),
-    live(
+    deprecated(
         "requires_lost",
         Context::Mode,
-        Kind::Fact,
-        "Capabilities (or bare topics) of which at least one must be LOST for this level to be available, beside every `requires` holding: a level that exists only after a loss (holding the lane while the main computer is gone). A hazard whose fault removes none of them skips the level: the walk neither checks nor charges it, as it skips a level whose `requires` the fault removes. A name may not be in both lists (a parse error). Never on the minimal risk condition, which must always be available (`requires-lost-at-mrc`).",
+        "requires: [{ lost: <capability> }]",
+        "Deprecated in v0.3.33 (play_launch phase 107 D): a capability that must be lost for this level to be available is an item of `requires:`, `{ lost: <capability> }`. Read this release with a warning; `play_launch migrate` moves each name into `requires:`.",
     ),
-    live(
+    deprecated(
         "advance",
         Context::Mode,
-        Kind::Requirement,
-        "`{ holds: <capability> }`: while this level is active, the capability holding takes the next level of the fallback sequence at once, before the dwell's least time: the way DOWN out of a dwell early (a deadline shortened by the situation). Only on a level with a `min_dwell` (a parse error otherwise). It only shortens the level, so what the levels below are charged is unchanged. Some node implementing the level must take the capability's topic on a path trigger (`mode-advance-unwired`).",
+        "transitions: [{ to: <next level>, guard: { holds } }]",
+        "Deprecated in v0.3.33 (play_launch phase 107 D): `{ holds: <capability> }` is the transition of `transitions:` whose `to` is the next level of the fallback sequence, `{ to: <next level>, guard: { holds: <capability> } }`. While this level is active, the capability holding takes the next level at once, before the dwell's least time. Only on a level with a dwell. Read this release with a warning; `play_launch migrate` rewrites it, naming the next level from the file's `fallback:` lists.",
     ),
     live(
         "within",
@@ -1595,12 +1624,64 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "The field is at least the constant, a number.",
     ),
+    // -- modes.<name>.dwell --
+    live(
+        "min",
+        Context::Dwell,
+        Kind::Requirement,
+        "The least time the level lasts while available, positive, with a unit or read from the launch tree (`$(param ...) s`): the promise to whoever it waits for. The level below starts no sooner, unless a transition's guard holds. Required.",
+    ),
+    live(
+        "max",
+        Context::Dwell,
+        Kind::Requirement,
+        "The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it. Absent: `min`.",
+    ),
+    live(
+        "param",
+        Context::Dwell,
+        Kind::Fact,
+        "`<node>.<parameter>`, the parameter that enforces the dwell; its value, in seconds, must lie between `min` and `max` (`dwell-param`). Absent: unbound (`dwell-unbound`).",
+    ),
+    live(
+        "source",
+        Context::Dwell,
+        Kind::Meta,
+        "Where the dwell's numbers come from, as a bound's `source:`. Not beside a value read from the launch tree.",
+    ),
+    // -- modes.<name>.transitions[] --
+    live(
+        "to",
+        Context::Transition,
+        Kind::Meta,
+        "The mode the transition takes: this level's next level in the fallback sequence (leaving the dwell early), a mode outside every `fallback:` list, or a level above this one in a sequence that lists both (`transition-target`). Required.",
+    ),
+    live(
+        "guard",
+        Context::Transition,
+        Kind::Fact,
+        "When the transition is taken: `{ holds: <capability> }`. Required.",
+    ),
+    // -- modes.<name>.transitions[].guard --
+    live(
+        "holds",
+        Context::Guard,
+        Kind::Fact,
+        "The capability whose holding takes the transition. Some node implementing the level must take its topic on a path trigger (`transition-unwired`).",
+    ),
+    // -- modes.<name>.requires[], map item --
+    live(
+        "lost",
+        Context::RequiresItem,
+        Kind::Fact,
+        "A capability (or bare topic) of which at least one must be LOST for this level to be available.",
+    ),
     // -- modes.<name>.exit --
     live(
         "holds",
         Context::Exit,
         Kind::Fact,
-        "The capability whose holding ends the fallback sequence. Some node implementing the level must take its topic on a path trigger (`mode-exit-unwired`).",
+        "The capability whose holding ends the fallback sequence. Some node implementing the level must take its topic on a path trigger (`transition-unwired`).",
     ),
     removed(
         "on",
@@ -1611,14 +1692,14 @@ pub const FIELDS: &[Field] = &[
         "to",
         Context::Exit,
         Kind::Meta,
-        "The mode the exit ends in: one outside every `fallback:` list, or (since v0.3.18) a level above this one in a fallback sequence that lists both, re-entered with its dwell restarted (`mode-exit-target`).",
+        "The mode the exit ends in: one outside every `fallback:` list, or (since v0.3.18) a level above this one in a fallback sequence that lists both, re-entered with its dwell restarted (`transition-target`).",
     ),
     // -- modes.<name>.advance --
     live(
         "holds",
         Context::Advance,
         Kind::Fact,
-        "The capability whose holding leaves the dwelling level early, to the next level of the fallback sequence. Some node implementing the level must take its topic on a path trigger (`mode-advance-unwired`).",
+        "The capability whose holding leaves the dwelling level early, to the next level of the fallback sequence. Some node implementing the level must take its topic on a path trigger (`transition-unwired`).",
     ),
     // -- modes.<name>.min_dwell.duration, range form --
     live(
@@ -1650,7 +1731,7 @@ pub const FIELDS: &[Field] = &[
         "source",
         Context::Settle,
         Kind::Meta,
-        "Where the written `duration` comes from, as a budget's `source:` (phase 10). Requires `duration`: a profile's settle is derived from its parameters.",
+        "Where the written `duration` comes from, as a bound's `source:` (phase 10). Requires `duration`: a profile's settle is derived from its parameters.",
     ),
     live(
         "supervise",
@@ -1658,12 +1739,12 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "The runtime supervision of the WHOLE settle (since v0.1.62): from the safe state's command to standstill, the written `duration` or the derived profile plus the `response`. `{ reaction: <path> | enters: <mode>, mechanism: executor | timer, observes: <node>/<subscriber> }`: the platform arms due = command + settle + how late it sees standstill (`observes`: that input's period + its `max_transport`), and a vehicle not at standstill by then starts the reaction. The consumer's overrun case charges the level up to the settle's end, that observation, the detection and the reaction's route and settle. v0.1.61 took it on a written `duration` only.",
     ),
-    // -- the map form of a budget (phase 10) --
+    // -- the map form of a bound (phase 10) --
     live(
         "duration",
         Context::Budget,
         Kind::Requirement,
-        "The budget itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same budget as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response` and a mode's `min_dwell` (where it is the least time the level lasts while it stays available: the level below starts no sooner; positive; since v0.3.18 also the range `{ min, max }`). See Bounds below.",
+        "The bound itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same bound as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response` and, until v0.3.33, a mode's `min_dwell` (a least time; since v0.3.33 `dwell: { min, max, param, source }`, a map of its own). See Bounds below.",
     ),
     live(
         "param",
@@ -1675,13 +1756,13 @@ pub const FIELDS: &[Field] = &[
         "source",
         Context::Budget,
         Kind::Meta,
-        "Where the budget comes from: `requirement` (chosen: a hazard analysis, a decision, a configured value), `measured` (an observed maximum plus a margin: NOT a bound), `derived` (computed from other numbers of the contract or the image's parameters) or `analysed` (an upper bound from an analysis). `{ measured: { max, n, margin } }` states the observations, and the consumer checks that `max x (1 + margin)`, rounded up to the next ms, reproduces `duration` (`budget-rule`). `allocated` (since v0.1.61): chosen inside a range the consumer derives.",
+        "Where the bound comes from: `requirement` (chosen: a hazard analysis, a decision, a configured value), `measured` (an observed maximum plus a margin: NOT a bound), `derived` (computed from other numbers of the contract or the image's parameters) or `analysed` (an upper bound from an analysis). `{ measured: { max, n, margin } }` states the observations, and the consumer checks that `max x (1 + margin)`, rounded up to the next ms, reproduces `duration` (`budget-rule`). `allocated` (since v0.1.61): chosen inside a range the consumer derives.",
     ),
     safety(live(
         "supervise",
         Context::Budget,
         Kind::Requirement,
-        "The runtime checks the budget while the system runs and a miss starts a fallback: `{ reaction: <path> | enters: <mode>, mechanism: executor | timer }`. The consumer derives the detection delay and checks that the overrun case (the budget + the detection + the fallback's route and settle) fits the hazard's FTTI. A budget's level is derived from this and `source`: analysed -> bound; supervised; measured alone -> unsupervised. Not on a `min_dwell` (a least time).",
+        "The runtime checks the bound while the system runs and a miss starts a fallback: `{ reaction: <path> | enters: <mode>, mechanism: executor | timer }`. The consumer derives the detection delay and checks that the overrun case (the bound + the detection + the fallback's route and settle) fits the hazard's FTTI. A bound's level is derived from this and `source`: analysed -> bound; supervised; measured alone -> unsupervised. Not on a `min_dwell` (a least time).",
     )),
     // -- source: { measured: ... } --
     live(
@@ -1768,12 +1849,12 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "A timer tick's period, charged without margin.",
     ),
-    // -- <budget>.supervise (phase 93) --
+    // -- <bound>.supervise (phase 93) --
     live(
         "reaction",
         Context::Supervise,
         Kind::Fact,
-        "The path a miss starts: a path of the budget's own node (as `on_violation.reaction`), else an event chain of the manifest. Exactly one of `reaction` and `enters`.",
+        "The path a miss starts: a path of the bound's own node (as `on_violation.reaction`), else an event chain of the manifest. Exactly one of `reaction` and `enters`.",
     ),
     live(
         "enters",
@@ -1785,7 +1866,7 @@ pub const FIELDS: &[Field] = &[
         "mechanism",
         Context::Supervise,
         Kind::Fact,
-        "What checks the budget. Required. `executor`: checked in the spin loop, so the detection waits for the longest callback on that executor, and a stuck callback is not caught (slowness, not a hang). `timer`: an independent timer and thread, which catches both and adds the platform's switch (`supervision.switch`).",
+        "What checks the bound. Required. `executor`: checked in the spin loop, so the detection waits for the longest callback on that executor, and a stuck callback is not caught (slowness, not a hang). `timer`: an independent timer and thread, which catches both and adds the platform's switch (`supervision.switch`).",
     ),
     live(
         "observes",
@@ -1823,7 +1904,7 @@ pub const FIELDS: &[Field] = &[
         Context::Link,
         "Removed in v0.3.15: it was parsed and read by nothing (play_launch phase 97 P5, a runtime link monitor, was not adopted). A link's bound is measured and sourced, and `check --against` holds it against runs; a fault on the link is detected by the receiver's own silence detector.",
     ),
-    // -- <budget>.supervise.resume (v0.3.2) --
+    // -- <bound>.supervise.resume (v0.3.2) --
     live(
         "after",
         Context::SuperviseResume,
@@ -1986,7 +2067,7 @@ pub const FIELDS: &[Field] = &[
         "source",
         Context::TimerRate,
         Kind::Meta,
-        "Where the rate comes from, as a budget's `source:`. `allocated`: chosen inside the range the consumer derives, which refuses a period outside it.",
+        "Where the rate comes from, as a bound's `source:`. `allocated`: chosen inside the range the consumer derives, which refuses a period outside it.",
     ),
 ];
 
@@ -2126,7 +2207,7 @@ fn render_bounds() -> String {
          (`source`, in the map form) and, for two of them, the parameter of the \
          image that must carry it (`param`). The keys keep their names; each \
          parses to the bound its row gives. **map form** says what the key \
-         accepts besides its bare value: `{ duration, source }` (the budget map \
+         accepts besides its bare value: `{ duration, source }` (the bound map \
          form above), or that plus `param`.\n\n",
     );
     out.push_str("| key | where | kind | limit | unit | map form |\n|---|---|---|---|---|---|\n");
@@ -2136,6 +2217,7 @@ fn render_bounds() -> String {
             Form::Map => "`{ duration, source }`".to_string(),
             Form::MapParam => format!("`{{ duration, source, param }}`; `param`: {}", b.param),
             Form::Settle => "`{ duration ; response ; source }` plus a used extension's keys (`settle: <d>` is `{ duration: <d> }`)".to_string(),
+            Form::Dwell => format!("`{{ min, max, param, source }}` only (no bare form); `param`: {}", b.param),
         };
         let deprecated = lookup(b.context, b.key).is_some_and(|f| f.status == Status::Deprecated);
         let form = if deprecated {
@@ -2179,6 +2261,10 @@ pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[
     (Context::Miss, "consecutive", "0.3.32"),
     (Context::Hazard, "detection", "0.3.32"),
     (Context::Independence, "not_sharing", "0.3.32"),
+    (Context::Mode, "min_dwell", "0.3.33"),
+    (Context::Mode, "exit", "0.3.33"),
+    (Context::Mode, "advance", "0.3.33"),
+    (Context::Mode, "requires_lost", "0.3.33"),
 ];
 
 /// Deprecations no row can carry, because the key stays live in another use
@@ -2313,6 +2399,16 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Miss, "max_consecutive", "0.3.32"),
     (Context::Hazard, "fdti", "0.3.32"),
     (Context::Independence, "coupling_factors", "0.3.32"),
+    (Context::Mode, "dwell", "0.3.33"),
+    (Context::Mode, "transitions", "0.3.33"),
+    (Context::Dwell, "min", "0.3.33"),
+    (Context::Dwell, "max", "0.3.33"),
+    (Context::Dwell, "param", "0.3.33"),
+    (Context::Dwell, "source", "0.3.33"),
+    (Context::Transition, "to", "0.3.33"),
+    (Context::Transition, "guard", "0.3.33"),
+    (Context::Guard, "holds", "0.3.33"),
+    (Context::RequiresItem, "lost", "0.3.33"),
 ];
 
 /// The release that added `key` in `context`, when it is dated in [`SINCE`].
