@@ -6,6 +6,56 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.31 - 2026-12-05
+
+play_launch phase 107, stages A and E, at release R: what is not the
+contract's leaves it, and the grammar says which keys are the safety
+layer. Every old spelling reads this release with a `deprecated-spelling`
+note naming its replacement; nothing is refused. GRAMMAR_VERSION 0.3.31;
+workspace version 0.15.0 (API: `Field::layer` and the type `Layer`,
+`DeprecatedSpelling::note`, `extension::bundled_deprecation` and
+`BUNDLED_RULE`, `profile::reference_named`; `integrity::DEFAULT_INTEGRITY_LEVELS`
+removed). The model is unchanged.
+
+- **A contract states no reservation (A1).** A subscriber's or a server's
+  `budget` and `budget_period` are a server's (Q, P): how a realizer runs
+  the callback, which is the target's platform file's (`overrides.<node>:
+  { budget }` beside `reservations:`). Deprecated rows; the parser notes
+  each with the reason, and the model still carries them this release
+  (nano-ros reads `SubContract::budget_ms`/`budget_period_ms`). `migrate`
+  reports each (`contract-reservation`) and writes nothing: the contract
+  does not say which target's platform file.
+- **No integrity scale in the core (A2).** `DEFAULT_INTEGRITY_LEVELS` is
+  gone, and the format reference no longer prints an ASIL table as core
+  grammar: ISO 26262's scale and map are the `iso26262` profile's
+  (`profile::reference_named("iso26262")`), as every other standard's is
+  its profile's. A contract with hazards already names its profile in
+  `use:`.
+- **The bundled `vehicle.braking` is deprecated (A3).** It stays in
+  `extension::BUNDLED` this release, unedited (every `rlm.lock` pins its
+  hash). A consumer that resolves a `use:` entry from the bundle, with no
+  file beside the contract or in an `rlm_extensions` package, warns
+  `deprecated-bundled-extension` with `extension::bundled_deprecation`,
+  which names how to ship the file. Tracked in `DEPRECATED_USES`.
+- **A timer reads its parameter once (A4).** `trigger.timer.period`
+  (a duration, or `$(param <p>) s`) is the same timer at `1 / period`, one
+  of `rate` and `period`. `param` and `period_param` are deprecated: write
+  `rate: $(param <p>) Hz` or `period: $(param <p>) s`, which `migrate`
+  (`timer-param-read`) writes. The read form binds nothing: the rate IS
+  the parameter's value, so `timer-param`'s agreement holds by
+  construction. The written number is dropped, so a node the launch tree
+  does not start, or a parameter no launch source sets, is
+  `param-node-unknown`/`param-unset` where the old form reported
+  `timer-param` or nothing.
+- **The layer column (E).** Every field-table row is `core` or `safety`,
+  printed in the format reference. Safety: hazards, capabilities, modes,
+  independence, a subscriber's `on_violation`, a path's `safe_state`, a
+  bound's `supervise`, and every key under them (`Context::layer`; a test
+  pins the safety rows of the mixed contexts).
+- `DeprecatedSpelling` gains `note`: the sentence a consumer prints after
+  the replacement when a key moves or is written another way rather than
+  renamed.
+
 ## v0.3.30 - 2026-12-03
 
 A process's `output` reaches the model (play_launch issue #0112).

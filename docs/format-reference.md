@@ -8,504 +8,507 @@ This is the **core** grammar. A contract that `use:`s an extension may also writ
 
 The **kind** column is the rule of `contract-primitives.md` as data: a *fact* is what the code does, a *requirement* is what it must achieve, *meta* is structure, and a **consequence** is computable from the facts — a second copy the graph already knows, kept only where the graph has no answer (an external source). `scripts/derivation_census.py` counts how often each consequence agrees.
 
+The **layer** column (play_launch phase 107) separates the core grammar every contract may use from the **safety** layer: hazards, capabilities, modes, independence, a subscriber's `on_violation`, a path's `safe_state` and the supervision of a bound. A contract without a hazard analysis needs no safety row. The layer is not an extension: its keys carry rules, and an extension may not add rules.
+
 ## `manifest`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `version` | meta |  | Manifest format version. Absent means 1. |
-| `use` | meta |  | The extensions this contract uses, a map of name -> version requirement (`use: { vehicle.braking: "^1" }`; `^`, `~`, `=` or `>=`). With it, `hazards.<name>` and `safe_state.settle` may carry the keys those extensions declare; without it an unknown key is an error. |
-| `rlm` | meta | since v0.1.49 | The grammar release this file needs, `v<major>.<minor>.<patch>` (or `>=` that). Checked before any other key: a checker whose grammar is older refuses the file naming both releases, instead of refusing the first key it does not know as if it were a typo. A checker before v0.1.49 refuses the key itself as unknown. Optional; beside `version`, which is the file format and stays 1. |
-| `args` | meta |  | Arguments this manifest requires, supplied by the launch scope. |
-| `exclude_patterns` |  | **removed** | Removed in phase 70 — it was parsed and read by nothing, so it excluded nothing. Mark an expected-absent side with `external:`. |
-| `nodes` | meta |  | Node declarations, keyed by bare node name. |
-| `topics` | meta |  | Topic declarations, keyed by topic name. |
-| `services` | meta |  | Service declarations, keyed by service name. |
-| `actions` | meta |  | Action declarations, keyed by action name. |
-| `includes` | meta |  | Child scopes, each an inline manifest (the file-reference form was removed in v0.1.59). |
-| `paths` |  | **removed** | Renamed `event_chains:` in v0.3.20 and refused since v0.3.27 (phase 104 S3): a manifest level's end-to-end requirement is an event chain (AUTOSAR TIMEX's `TimingDescriptionEventChain`); a node's internal `paths:` keep the word. `play_launch migrate <contract> --write` rewrites it. |
-| `event_chains` | meta | since v0.3.20 | Event chains: end-to-end requirements naming two topics and a budget (AUTOSAR TIMEX's `TimingDescriptionEventChain`: a latency from stimulus to response). The route between the ends is derived from the nodes' paths, never written. `paths:` before v0.3.20, the word a node's internal paths keep. |
-| `hazards` | meta |  | Hazards: what is watched, how long the system has, and which path reaches the safe state. |
-| `functions` |  | **removed** | Renamed `capabilities:` in v0.3.19 and refused since v0.3.27 (phase 104 S3): it is a monitored capability, not IEC 61508's safety function. `play_launch migrate <contract> --write` rewrites it. |
-| `capabilities` | meta | since v0.3.19 | Named capabilities: what a set of topics together provides, available while its topics are and lost when a fault removes them (capability monitoring in the automated-driving literature; `functions:` before v0.3.19). A mode `requires` capabilities; a hazard may monitor one by name. |
-| `modes` | meta |  | Operational modes: what each requires, and the fallback sequence (the ordered degradation levels) to fall to when it is lost. |
-| `independence` | requirement | since v0.3.13 | Independence requirements, a list of `{ of, not_sharing }`: the nodes or capabilities in `of` share none of the deployment facts in `not_sharing`, pairwise (`independence-violated`). Freedom from interference between nodes of different integrity in one process is derived, with no key (`interference-shared-process`). |
-| `severity_levels` |  | **removed** | Renamed `integrity_levels:` in v0.3.3 (phase 98): an ASIL, SIL or DAL is an integrity level, and ISO 26262's severity is the S0-S3 class it is derived from. `play_launch migrate <contract> --write` rewrites it. |
-| `integrity_levels` |  | **removed** | Deprecated in v0.3.24 and refused since v0.3.27 (phase 104 S3): a scale is a profile, named by `use:`: `use: { iso26262: "^1" }` for `[QM, ASIL_A..ASIL_D]`, `iec61508` for `[none, SIL_1..SIL_4]`, or a local `<name>.profile.yaml` for another scale. `play_launch migrate <contract> --write` writes the `use:` entry when the list is a reference profile's scale. |
-| `external_topics` |  | **removed** | Removed in v0.3.15 (deprecated since v0.1.59, phase 90 G3): the second place for the fact `topics.<name>.external` states. Move each entry under `topics:` as `<name>: { external: <side>, type, qos }`; `play_launch migrate <contract> --write` does it. |
-| `chains` |  | **removed** | Removed in phase 68 — state the requirement as an event chain and let the route be derived. |
-| `if` | meta |  | Only on an INLINE `includes:` entry, whose value is a nested manifest: include this child only when the condition holds. Refused at the root of a standalone manifest. |
-| `unless` | meta |  | Only on an INLINE `includes:` entry: include this child unless the condition holds. Refused at the root of a standalone manifest. |
-| `policy` |  | **removed** | Deprecated in v0.3.24 and refused since v0.3.27 (phase 104 S3): a rule's severity is project policy for the tool, not a fact of the system. Pass `check --deny <rule>` instead (`--deny measured-unsupervised` for `unsupervised_measured: error`). |
-| `links` | fact | since v0.3.4 | Named links (play_launch phase 97): `<name>: { max_transport, clock }`, one transport stated once, with its source. A subscriber names the link its hop crosses (`sub.<ep>.link`). Visible to this manifest and its inline includes. |
-| `supervision` |  | **removed** | Moved to the per-target platform file in v0.3.22 and refused here since v0.3.27 (phase 104 S3): the tick and switch time are facts of the processor and its scheduler, so state them in `<stem>.system.<target>.yaml` as `supervision: { tick, switch }`. |
-| `acknowledged` | meta | since v0.2.3 | Findings the author has read and keeps: a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as acknowledged, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be acknowledged), and one matching nothing is a warning, so an acknowledgement cannot outlive its finding. |
-| `let` | meta | since v0.2.4 | Names for values, stated once and read as `$(let <name>)`: a mapping of name to value, in order, at the contract's root. An entry may read earlier entries (and `$(param)`, `$(var)`); a forward reference or a cycle is an error. Separate from launch configurations: `$(var)` never reads it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `version` | meta | core |  | Manifest format version. Absent means 1. |
+| `use` | meta | core |  | The extensions this contract uses, a map of name -> version requirement (`use: { vehicle.braking: "^1" }`; `^`, `~`, `=` or `>=`). With it, `hazards.<name>` and `safe_state.settle` may carry the keys those extensions declare; without it an unknown key is an error. |
+| `rlm` | meta | core | since v0.1.49 | The grammar release this file needs, `v<major>.<minor>.<patch>` (or `>=` that). Checked before any other key: a checker whose grammar is older refuses the file naming both releases, instead of refusing the first key it does not know as if it were a typo. A checker before v0.1.49 refuses the key itself as unknown. Optional; beside `version`, which is the file format and stays 1. |
+| `args` | meta | core |  | Arguments this manifest requires, supplied by the launch scope. |
+| `exclude_patterns` |  | core | **removed** | Removed in phase 70 — it was parsed and read by nothing, so it excluded nothing. Mark an expected-absent side with `external:`. |
+| `nodes` | meta | core |  | Node declarations, keyed by bare node name. |
+| `topics` | meta | core |  | Topic declarations, keyed by topic name. |
+| `services` | meta | core |  | Service declarations, keyed by service name. |
+| `actions` | meta | core |  | Action declarations, keyed by action name. |
+| `includes` | meta | core |  | Child scopes, each an inline manifest (the file-reference form was removed in v0.1.59). |
+| `paths` |  | core | **removed** | Renamed `event_chains:` in v0.3.20 and refused since v0.3.27 (phase 104 S3): a manifest level's end-to-end requirement is an event chain (AUTOSAR TIMEX's `TimingDescriptionEventChain`); a node's internal `paths:` keep the word. `play_launch migrate <contract> --write` rewrites it. |
+| `event_chains` | meta | core | since v0.3.20 | Event chains: end-to-end requirements naming two topics and a budget (AUTOSAR TIMEX's `TimingDescriptionEventChain`: a latency from stimulus to response). The route between the ends is derived from the nodes' paths, never written. `paths:` before v0.3.20, the word a node's internal paths keep. |
+| `hazards` | meta | safety |  | Hazards: what is watched, how long the system has, and which path reaches the safe state. |
+| `functions` |  | core | **removed** | Renamed `capabilities:` in v0.3.19 and refused since v0.3.27 (phase 104 S3): it is a monitored capability, not IEC 61508's safety function. `play_launch migrate <contract> --write` rewrites it. |
+| `capabilities` | meta | safety | since v0.3.19 | Named capabilities: what a set of topics together provides, available while its topics are and lost when a fault removes them (capability monitoring in the automated-driving literature; `functions:` before v0.3.19). A mode `requires` capabilities; a hazard may monitor one by name. |
+| `modes` | meta | safety |  | Operational modes: what each requires, and the fallback sequence (the ordered degradation levels) to fall to when it is lost. |
+| `independence` | requirement | safety | since v0.3.13 | Independence requirements, a list of `{ of, not_sharing }`: the nodes or capabilities in `of` share none of the deployment facts in `not_sharing`, pairwise (`independence-violated`). Freedom from interference between nodes of different integrity in one process is derived, with no key (`interference-shared-process`). |
+| `severity_levels` |  | core | **removed** | Renamed `integrity_levels:` in v0.3.3 (phase 98): an ASIL, SIL or DAL is an integrity level, and ISO 26262's severity is the S0-S3 class it is derived from. `play_launch migrate <contract> --write` rewrites it. |
+| `integrity_levels` |  | core | **removed** | Deprecated in v0.3.24 and refused since v0.3.27 (phase 104 S3): a scale is a profile, named by `use:`: `use: { iso26262: "^1" }` for `[QM, ASIL_A..ASIL_D]`, `iec61508` for `[none, SIL_1..SIL_4]`, or a local `<name>.profile.yaml` for another scale. `play_launch migrate <contract> --write` writes the `use:` entry when the list is a reference profile's scale. |
+| `external_topics` |  | core | **removed** | Removed in v0.3.15 (deprecated since v0.1.59, phase 90 G3): the second place for the fact `topics.<name>.external` states. Move each entry under `topics:` as `<name>: { external: <side>, type, qos }`; `play_launch migrate <contract> --write` does it. |
+| `chains` |  | core | **removed** | Removed in phase 68 — state the requirement as an event chain and let the route be derived. |
+| `if` | meta | core |  | Only on an INLINE `includes:` entry, whose value is a nested manifest: include this child only when the condition holds. Refused at the root of a standalone manifest. |
+| `unless` | meta | core |  | Only on an INLINE `includes:` entry: include this child unless the condition holds. Refused at the root of a standalone manifest. |
+| `policy` |  | core | **removed** | Deprecated in v0.3.24 and refused since v0.3.27 (phase 104 S3): a rule's severity is project policy for the tool, not a fact of the system. Pass `check --deny <rule>` instead (`--deny measured-unsupervised` for `unsupervised_measured: error`). |
+| `links` | fact | core | since v0.3.4 | Named links (play_launch phase 97): `<name>: { max_transport, clock }`, one transport stated once, with its source. A subscriber names the link its hop crosses (`sub.<ep>.link`). Visible to this manifest and its inline includes. |
+| `supervision` |  | core | **removed** | Moved to the per-target platform file in v0.3.22 and refused here since v0.3.27 (phase 104 S3): the tick and switch time are facts of the processor and its scheduler, so state them in `<stem>.system.<target>.yaml` as `supervision: { tick, switch }`. |
+| `acknowledged` | meta | core | since v0.2.3 | Findings the author has read and keeps: a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as acknowledged, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be acknowledged), and one matching nothing is a warning, so an acknowledgement cannot outlive its finding. |
+| `let` | meta | core | since v0.2.4 | Names for values, stated once and read as `$(let <name>)`: a mapping of name to value, in order, at the contract's root. An entry may read earlier entries (and `$(param)`, `$(var)`); a forward reference or a cycle is an error. Separate from launch configurations: `$(var)` never reads it. |
 
 ## `nodes.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `if` | meta |  | Include this node only when the condition holds. |
-| `unless` | meta |  | Include this node unless the condition holds. |
-| `lifecycle` | fact |  | True for a ROS 2 managed node; runtime monitors skip checks until it is Active. |
-| `pub` | meta |  | Publisher endpoints, keyed by endpoint name. A key is a LOCAL name: the node's FQN is prefixed to it, so a `/` in a key is refused; connect the topic with a launch remap or a `topics:` entry. |
-| `sub` | meta |  | Subscriber endpoints, keyed by endpoint name. A key is a LOCAL name: the node's FQN is prefixed to it, so a `/` in a key is refused; connect the topic with a launch remap or a `topics:` entry. |
-| `srv` | meta |  | Service server endpoints, keyed by LOCAL endpoint name. Not neutral when omitted: a consumer sizes the image's pools from this list (an embedded realizer derives its service counts from it), so a server the code creates and the contract leaves out is found at boot, not here. |
-| `cli` | meta |  | Service client endpoints, keyed by LOCAL endpoint name. Not neutral when omitted, for the same reason as `srv:`: pools are sized from the list. A reaction route crosses a client -> server edge as a message (the resolver's reaction walk); a server with no path its request triggers latches the request for its own timer, and the walk charges that timer's period as a sampling hop. |
-| `paths` | meta |  | This node's internal paths, keyed by path name. |
-| `criticality` | **consequence** |  | Scheduling criticality: high | medium | low. A CONSEQUENCE of the hazards a node monitors, reacts for, commands for (on a degradation level's path to a topic it `commands`, or that topic's arbiter), or feeds (phase 72): the MAX over the hazards that reach it, never a sum, so a node reached by two ASIL_B hazards is ASIL_B; the severity-to-criticality map is under "Severity to criticality" below. Written on a node a hazard reaches it is an error (`derivable-criticality`, `criticality-mismatch`: delete it). Written on a node no hazard reaches it stands, and is the scheduler mapper's input there. |
-| `concurrency` | fact |  | Which of this node's paths may NOT run concurrently. Absent means all of them serialize: every path of the node waits for any other that is running (a single-threaded executor), and the checker charges that wait (`path-exclusion`). Declare `exclusive` groups to say which may in fact overlap. |
-| `params` | fact |  | Parameters this node declares, keyed by name, each `{ type: <ROS 2 type> }`. Names and types only: a string or array capacity is a board fact, not a contract one. `params: {}` means the node declares no parameters; a missing `params:` means not stated. The two stay distinct in the model: `{}` becomes an empty `contracts.node_params` entry, a missing key none. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `if` | meta | core |  | Include this node only when the condition holds. |
+| `unless` | meta | core |  | Include this node unless the condition holds. |
+| `lifecycle` | fact | core |  | True for a ROS 2 managed node; runtime monitors skip checks until it is Active. |
+| `pub` | meta | core |  | Publisher endpoints, keyed by endpoint name. A key is a LOCAL name: the node's FQN is prefixed to it, so a `/` in a key is refused; connect the topic with a launch remap or a `topics:` entry. |
+| `sub` | meta | core |  | Subscriber endpoints, keyed by endpoint name. A key is a LOCAL name: the node's FQN is prefixed to it, so a `/` in a key is refused; connect the topic with a launch remap or a `topics:` entry. |
+| `srv` | meta | core |  | Service server endpoints, keyed by LOCAL endpoint name. Not neutral when omitted: a consumer sizes the image's pools from this list (an embedded realizer derives its service counts from it), so a server the code creates and the contract leaves out is found at boot, not here. |
+| `cli` | meta | core |  | Service client endpoints, keyed by LOCAL endpoint name. Not neutral when omitted, for the same reason as `srv:`: pools are sized from the list. A reaction route crosses a client -> server edge as a message (the resolver's reaction walk); a server with no path its request triggers latches the request for its own timer, and the walk charges that timer's period as a sampling hop. |
+| `paths` | meta | core |  | This node's internal paths, keyed by path name. |
+| `criticality` | **consequence** | core |  | Scheduling criticality: high | medium | low. A CONSEQUENCE of the hazards a node monitors, reacts for, commands for (on a degradation level's path to a topic it `commands`, or that topic's arbiter), or feeds (phase 72): the MAX over the hazards that reach it, never a sum, so a node reached by two ASIL_B hazards is ASIL_B; the severity-to-criticality map is under "Severity to criticality" below. Written on a node a hazard reaches it is an error (`derivable-criticality`, `criticality-mismatch`: delete it). Written on a node no hazard reaches it stands, and is the scheduler mapper's input there. |
+| `concurrency` | fact | core |  | Which of this node's paths may NOT run concurrently. Absent means all of them serialize: every path of the node waits for any other that is running (a single-threaded executor), and the checker charges that wait (`path-exclusion`). Declare `exclusive` groups to say which may in fact overlap. |
+| `params` | fact | core |  | Parameters this node declares, keyed by name, each `{ type: <ROS 2 type> }`. Names and types only: a string or array capacity is a board fact, not a contract one. `params: {}` means the node declares no parameters; a missing `params:` means not stated. The two stay distinct in the model: `{}` becomes an empty `contracts.node_params` entry, a missing key none. |
 
 ## `pub/sub/cli.<endpoint>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `min_rate_hz` |  | **removed** | Renamed `min_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`min_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `min_rate` | fact (pub) / requirement (sub) | since v0.3.21 | Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (`on_violation.mechanism`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21. |
-| `max_rate_hz` |  | **removed** | Renamed `max_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`max_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `max_rate` | fact (pub) / requirement (sub) | since v0.3.21 | Upper bound on this endpoint's rate. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
-| `max_age` | requirement |  | Subscriber: maximum data age at receive (now - header.stamp). |
-| `max_age_ms` |  | **removed** | Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `state` | fact |  | Subscriber: read-latest rather than causal. The node caches the message and a timer path reads it, so a reaction arriving here waits for that timer: the walk charges one period (the timer's `jitter` too, when stated) as a sampling hop, shown as `(+Nms sampling)` in a route. |
-| `required` | fact |  | Subscriber: this endpoint must be connected. |
-| `qos` | fact |  | QoS overrides for this endpoint. |
-| `max_transport` |  | **removed** | Refused on an endpoint since v0.3.27 (a subscriber's since v0.3.17, a client's deprecated in v0.3.24; phase 104 S3): a transport is the hop of one endpoint, stated once with its source on a link the endpoint names (`link: <l>`, `links.<l>.max_transport`). The link's value is the endpoint's: charged in path and chain latencies, in a hazard's reaction route on the guard edge, and on a call's request leg. `play_launch migrate <contract> --write` writes the link. |
-| `link` | fact | since v0.3.4 | The link this endpoint's hop crosses, a name under `links:`: a subscriber's (play_launch phase 97), the edge that ends at it, or since v0.3.24 a client's, its request leg (charged on a reaction route's success branch through the call; the response leg is not modelled). The link's `max_transport` is the endpoint's, charged wherever a written one is; writing both is refused. A `max_transport` written on the subscriber instead is refused since v0.3.17. |
-| `max_transport_ms` |  | **removed** | Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `on_violation` | requirement |  | The reaction this subscriber owes when its assumption is violated. |
-| `ingress` |  | **removed** | Renamed `arrival_curve:` in v0.3.7 (phase 98): a token bucket bounding what arrives is network calculus's arrival curve. `play_launch migrate <contract> --write` rewrites it. |
-| `arrival_curve` | requirement | since v0.3.7 | Subscriber: what this endpoint is made to ABSORB, an arrival curve in token-bucket form (network calculus: rate ρ, burst σ) `{ rate_hz, burst }`. Not a QoS policy, and not the rate it needs (`min_rate_hz`): a consumer bounds the device's read path and the router's pacing by it. Both keys required, so an unstated burst never reads as unbounded. Refused under `pub:`/`cli:`. |
-| `min_interarrival` | requirement | since v0.1.68 | Subscriber: the least time between two arrivals. Its callback is then a sporadic task (T_min). An event input with no rate bound, no `min_interarrival` and no `budget` is unanalysable: a consumer that supervises a deadline refuses it. Refused under `pub:`/`cli:`, and above `1 / min_rate_hz`. |
-| `budget` | requirement | since v0.1.68 | Subscriber: the execution time its callback may use per `budget_period`. Its callback is then served (a server of budget Q per period P, analysed as a periodic task). Requires `budget_period`, and may not exceed it. Refused under `pub:`/`cli:`. |
-| `budget_period` | requirement | since v0.1.68 | Subscriber: the server period P of `budget`. Only beside `budget`. |
-| `call` | fact | since v0.1.69 | Client: how the code waits for the response. `blocking`: the callback that sends the request waits for it, so under a preemptive executor the server must run at a more urgent level (a less urgent one is a priority inversion, its own level a deadlock). `async`: the request is sent and a later callback takes the response. Absent means not stated: a consumer checks a stated call and reports an unstated one. Refused under `pub:`/`sub:`. |
-| `timeout` | fact | since v0.2.5 | Client: how long the code waits for the response before it gives up (a duration, `$(param …)`-capable): `spin_until_future_complete` with a timeout, a pending-request prune, a tick-counting poll. A fact about the code, not a requirement. Absent means the client may wait forever (rclcpp's default), so a reaction route through the call is unbounded unless the degradation level is supervised (`call-unbounded`). Refused under `pub:`/`sub:`. |
-| `on_timeout` | fact | since v0.2.5 | Client: what the code does when `timeout` passes, `{ enters: <mode> }`, `{ reaction: <event chain> }` or `{ retry: { attempts, backoff }, then: { enters | reaction } }`. A route through the call is charged the worse of the success branch and `timeout x attempts + backoff x (attempts - 1)` + this reaction's route. Refused under `pub:`/`sub:`. |
-| `on_rejected` | fact | since v0.2.5 | Client: what the code does when the server answers and refuses (`success: false`), `{ enters: <mode> }` or `{ reaction: <event chain> }`. Needed when the route continues at the client after a blocking call (`call-rejected-unhandled`). Refused under `pub:`/`sub:`. |
-| `buffer` | fact |  | Buffering discriminator for a state subscriber: latest | queue. |
-| `on_demand` |  | **removed** | Renamed `aperiodic:` in v0.3.7 (phase 98): an activation with no period and no minimum separation is an aperiodic task. `play_launch migrate <contract> --write` rewrites it. |
-| `aperiodic` | fact | since v0.3.7 | Publisher: aperiodic -- publishes only when asked (a service call, an operator) and promises no rate. Unlike an omitted `min_rate_hz`, which says nothing, this is acted on: no rate is derived for the topic, no runtime rate monitor is generated for the endpoint, and a subscriber's `min_rate_hz` or a topic `rate_hz` against it is a `rate-hierarchy` error. Refused beside `min_rate_hz`, and under `sub:`/`cli:`. |
-| `jitter` |  | **removed** | Removed in phase 68 — jitter is a property of a route, not one publisher. Use `max_jitter` on a path. |
-| `jitter_ms` |  | **removed** | Removed in phase 68 — see `jitter`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `min_rate_hz` |  | core | **removed** | Renamed `min_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`min_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
+| `min_rate` | fact (pub) / requirement (sub) | core | since v0.3.21 | Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (`on_violation.mechanism`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21. |
+| `max_rate_hz` |  | core | **removed** | Renamed `max_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`max_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
+| `max_rate` | fact (pub) / requirement (sub) | core | since v0.3.21 | Upper bound on this endpoint's rate. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
+| `max_age` | requirement | core |  | Subscriber: maximum data age at receive (now - header.stamp). |
+| `max_age_ms` |  | core | **removed** | Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| `state` | fact | core |  | Subscriber: read-latest rather than causal. The node caches the message and a timer path reads it, so a reaction arriving here waits for that timer: the walk charges one period (the timer's `jitter` too, when stated) as a sampling hop, shown as `(+Nms sampling)` in a route. |
+| `required` | fact | core |  | Subscriber: this endpoint must be connected. |
+| `qos` | fact | core |  | QoS overrides for this endpoint. |
+| `max_transport` |  | core | **removed** | Refused on an endpoint since v0.3.27 (a subscriber's since v0.3.17, a client's deprecated in v0.3.24; phase 104 S3): a transport is the hop of one endpoint, stated once with its source on a link the endpoint names (`link: <l>`, `links.<l>.max_transport`). The link's value is the endpoint's: charged in path and chain latencies, in a hazard's reaction route on the guard edge, and on a call's request leg. `play_launch migrate <contract> --write` writes the link. |
+| `link` | fact | core | since v0.3.4 | The link this endpoint's hop crosses, a name under `links:`: a subscriber's (play_launch phase 97), the edge that ends at it, or since v0.3.24 a client's, its request leg (charged on a reaction route's success branch through the call; the response leg is not modelled). The link's `max_transport` is the endpoint's, charged wherever a written one is; writing both is refused. A `max_transport` written on the subscriber instead is refused since v0.3.17. |
+| `max_transport_ms` |  | core | **removed** | Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| `on_violation` | requirement | safety |  | The reaction this subscriber owes when its assumption is violated. |
+| `ingress` |  | core | **removed** | Renamed `arrival_curve:` in v0.3.7 (phase 98): a token bucket bounding what arrives is network calculus's arrival curve. `play_launch migrate <contract> --write` rewrites it. |
+| `arrival_curve` | requirement | core | since v0.3.7 | Subscriber: what this endpoint is made to ABSORB, an arrival curve in token-bucket form (network calculus: rate ρ, burst σ) `{ rate_hz, burst }`. Not a QoS policy, and not the rate it needs (`min_rate_hz`): a consumer bounds the device's read path and the router's pacing by it. Both keys required, so an unstated burst never reads as unbounded. Refused under `pub:`/`cli:`. |
+| `min_interarrival` | requirement | core | since v0.1.68 | Subscriber: the least time between two arrivals. Its callback is then a sporadic task (T_min). An event input with no rate bound, no `min_interarrival` and no `budget` is unanalysable: a consumer that supervises a deadline refuses it. Refused under `pub:`/`cli:`, and above `1 / min_rate_hz`. |
+| `budget` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 (play_launch phase 107 A1): a server of budget Q per period P is a reservation, which is how a realizer runs the callback, not what the code does or must achieve. A reservation is the platform file's (`overrides.<node>.budget`, beside `reservations:`), one per target. Read this release (the model still carries it), and refused later; `play_launch migrate` reports it and writes nothing, because the contract cannot say which target's platform file. |
+| `budget_period` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1): the server period P of a reservation is the platform file's. |
+| `call` | fact | core | since v0.1.69 | Client: how the code waits for the response. `blocking`: the callback that sends the request waits for it, so under a preemptive executor the server must run at a more urgent level (a less urgent one is a priority inversion, its own level a deadlock). `async`: the request is sent and a later callback takes the response. Absent means not stated: a consumer checks a stated call and reports an unstated one. Refused under `pub:`/`sub:`. |
+| `timeout` | fact | core | since v0.2.5 | Client: how long the code waits for the response before it gives up (a duration, `$(param …)`-capable): `spin_until_future_complete` with a timeout, a pending-request prune, a tick-counting poll. A fact about the code, not a requirement. Absent means the client may wait forever (rclcpp's default), so a reaction route through the call is unbounded unless the degradation level is supervised (`call-unbounded`). Refused under `pub:`/`sub:`. |
+| `on_timeout` | fact | core | since v0.2.5 | Client: what the code does when `timeout` passes, `{ enters: <mode> }`, `{ reaction: <event chain> }` or `{ retry: { attempts, backoff }, then: { enters | reaction } }`. A route through the call is charged the worse of the success branch and `timeout x attempts + backoff x (attempts - 1)` + this reaction's route. Refused under `pub:`/`sub:`. |
+| `on_rejected` | fact | core | since v0.2.5 | Client: what the code does when the server answers and refuses (`success: false`), `{ enters: <mode> }` or `{ reaction: <event chain> }`. Needed when the route continues at the client after a blocking call (`call-rejected-unhandled`). Refused under `pub:`/`sub:`. |
+| `buffer` | fact | core |  | Buffering discriminator for a state subscriber: latest | queue. |
+| `on_demand` |  | core | **removed** | Renamed `aperiodic:` in v0.3.7 (phase 98): an activation with no period and no minimum separation is an aperiodic task. `play_launch migrate <contract> --write` rewrites it. |
+| `aperiodic` | fact | core | since v0.3.7 | Publisher: aperiodic -- publishes only when asked (a service call, an operator) and promises no rate. Unlike an omitted `min_rate_hz`, which says nothing, this is acted on: no rate is derived for the topic, no runtime rate monitor is generated for the endpoint, and a subscriber's `min_rate_hz` or a topic `rate_hz` against it is a `rate-hierarchy` error. Refused beside `min_rate_hz`, and under `sub:`/`cli:`. |
+| `jitter` |  | core | **removed** | Removed in phase 68 — jitter is a property of a route, not one publisher. Use `max_jitter` on a path. |
+| `jitter_ms` |  | core | **removed** | Removed in phase 68 — see `jitter`. |
 
 ## `srv.<endpoint>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `max_response` | requirement |  | Deadline for answering a request on this service. |
-| `min_interarrival` | requirement | since v0.1.68 | The least time between two requests. The server's callback is then a sporadic task (T_min). See `min_interarrival` on a subscriber. |
-| `budget` | requirement | since v0.1.68 | The execution time the server's callback may use per `budget_period` (a served callback). Requires `budget_period`, and may not exceed it. |
-| `budget_period` | requirement | since v0.1.68 | The server period P of `budget`. Only beside `budget`. |
-| `idempotent` | fact | since v0.2.5 | A repeated request has the effect of one. Licenses a client's `on_timeout.retry` (`call-retry-not-idempotent`): a retry after a lost response runs the operation twice. |
-| `stale_after` | fact | since v0.2.5 | The server refuses a request older than this, by the request's source timestamp. Without it a request the client timed out on may still act after the client's fallback (`call-late-effect`). |
-| `max_response_ms` |  | **removed** | Removed in phase 70 — write `max_response: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `max_response` | requirement | core |  | Deadline for answering a request on this service. |
+| `min_interarrival` | requirement | core | since v0.1.68 | The least time between two requests. The server's callback is then a sporadic task (T_min). See `min_interarrival` on a subscriber. |
+| `budget` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 (play_launch phase 107 A1): a served callback's reservation is the platform file's. See `budget` on a subscriber. |
+| `budget_period` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1). |
+| `idempotent` | fact | core | since v0.2.5 | A repeated request has the effect of one. Licenses a client's `on_timeout.retry` (`call-retry-not-idempotent`): a retry after a lost response runs the operation twice. |
+| `stale_after` | fact | core | since v0.2.5 | The server refuses a request older than this, by the request's source timestamp. Without it a request the client timed out on may still act after the client's fallback (`call-late-effect`). |
+| `max_response_ms` |  | core | **removed** | Removed in phase 70 — write `max_response: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 
 ## `topics.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `if` | meta |  | Declare this topic only when the condition holds. |
-| `unless` | meta |  | Declare this topic unless the condition holds. |
-| `type` | fact |  | ROS message type. Required. |
-| `pub` | meta |  | Publishing endpoints, as `node/endpoint`. |
-| `sub` | meta |  | Subscribing endpoints, as `node/endpoint`. |
-| `qos` | fact |  | Topic-level QoS, overridable per endpoint. |
-| `rate_hz` |  | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `rate` | **consequence** | since v0.3.21 | Publication rate. Derivable from the timers that drive it — see `derivable-rate`. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `rate_hz` (a number of Hz) before v0.3.21. |
-| `max_transport` |  | **removed** | Removed in v0.3.15 (deprecated since v0.1.60, phase 90 G3): a transport is the hop into ONE subscriber, stated on that subscriber through a link (`nodes.<n>.sub.<ep>.link` naming a `links:` entry). `play_launch migrate <contract> --write` writes the value as one link and names it on each of the topic's subscribers declared in the same file. |
-| `max_transport_ms` |  | **removed** | Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `drop` | requirement |  | Permitted message loss on this topic. |
-| `external` | meta |  | Mark one side of this topic as provided by an external system: `pub | sub | both`, or the map `{ side, on_silence }`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `if` | meta | core |  | Declare this topic only when the condition holds. |
+| `unless` | meta | core |  | Declare this topic unless the condition holds. |
+| `type` | fact | core |  | ROS message type. Required. |
+| `pub` | meta | core |  | Publishing endpoints, as `node/endpoint`. |
+| `sub` | meta | core |  | Subscribing endpoints, as `node/endpoint`. |
+| `qos` | fact | core |  | Topic-level QoS, overridable per endpoint. |
+| `rate_hz` |  | core | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
+| `rate` | **consequence** | core | since v0.3.21 | Publication rate. Derivable from the timers that drive it — see `derivable-rate`. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `rate_hz` (a number of Hz) before v0.3.21. |
+| `max_transport` |  | core | **removed** | Removed in v0.3.15 (deprecated since v0.1.60, phase 90 G3): a transport is the hop into ONE subscriber, stated on that subscriber through a link (`nodes.<n>.sub.<ep>.link` naming a `links:` entry). `play_launch migrate <contract> --write` writes the value as one link and names it on each of the topic's subscribers declared in the same file. |
+| `max_transport_ms` |  | core | **removed** | Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| `drop` | requirement | core |  | Permitted message loss on this topic. |
+| `external` | meta | core |  | Mark one side of this topic as provided by an external system: `pub | sub | both`, or the map `{ side, on_silence }`. |
 
 ## `services.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `if` | meta |  | Declare this service only when the condition holds. |
-| `unless` | meta |  | Declare this service unless the condition holds. |
-| `type` | fact |  | ROS service type. |
-| `server` | meta |  | Server endpoints, as `node/endpoint`. |
-| `client` | meta |  | Client endpoints, as `node/endpoint`. |
-| `external` | meta |  | Mark one side of this service as provided by an external system: server | client | both. |
-| `max_transport` |  | **removed** | Deprecated in v0.3.24 and refused since v0.3.27 (phase 104 S3): a transport is the hop of one endpoint, stated on a link the client names (`cli.<e>.link: <l>`, `links.<l>.max_transport`). `play_launch migrate <contract> --write` rewrites it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `if` | meta | core |  | Declare this service only when the condition holds. |
+| `unless` | meta | core |  | Declare this service unless the condition holds. |
+| `type` | fact | core |  | ROS service type. |
+| `server` | meta | core |  | Server endpoints, as `node/endpoint`. |
+| `client` | meta | core |  | Client endpoints, as `node/endpoint`. |
+| `external` | meta | core |  | Mark one side of this service as provided by an external system: server | client | both. |
+| `max_transport` |  | core | **removed** | Deprecated in v0.3.24 and refused since v0.3.27 (phase 104 S3): a transport is the hop of one endpoint, stated on a link the client names (`cli.<e>.link: <l>`, `links.<l>.max_transport`). `play_launch migrate <contract> --write` rewrites it. |
 
 ## `actions.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `if` | meta |  | Declare this action only when the condition holds. |
-| `unless` | meta |  | Declare this action unless the condition holds. |
-| `type` | fact |  | ROS action type. |
-| `server` | meta |  | Server endpoints, as `node/endpoint`. |
-| `client` | meta |  | Client endpoints, as `node/endpoint`. |
-| `external` | meta |  | Mark one side of this action as provided by an external system: server | client | both. |
-| `call` | fact | since v0.1.69 | How every client in `client` waits for its result: `blocking` (the callback that sends the goal waits for the result) or `async` (a later callback takes it). Absent means not stated. See `call` on a `cli:` endpoint. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `if` | meta | core |  | Declare this action only when the condition holds. |
+| `unless` | meta | core |  | Declare this action unless the condition holds. |
+| `type` | fact | core |  | ROS action type. |
+| `server` | meta | core |  | Server endpoints, as `node/endpoint`. |
+| `client` | meta | core |  | Client endpoints, as `node/endpoint`. |
+| `external` | meta | core |  | Mark one side of this action as provided by an external system: server | client | both. |
+| `call` | fact | core | since v0.1.69 | How every client in `client` waits for its result: `blocking` (the callback that sends the goal waits for the result) or `async` (a later callback takes it). Absent means not stated. See `call` on a `cli:` endpoint. |
 
 ## `includes.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `manifest` |  | **removed** | Removed in v0.1.59 (phase 90 G7) -- nothing ever loaded the named file, so the include declared nothing. Write the child contract inline as `includes.<name>: { nodes: ..., ... }` (its `if`/`unless` at that inline manifest's root), or delete the entry; a launch include's own contract is found next to its launch file. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `manifest` |  | core | **removed** | Removed in v0.1.59 (phase 90 G7) -- nothing ever loaded the named file, so the include declared nothing. Write the child contract inline as `includes.<name>: { nodes: ..., ... }` (its `if`/`unless` at that inline manifest's root), or delete the entry; a launch include's own contract is found next to its launch file. |
 
 ## `args.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `type` | meta |  | Argument type: bool, or omitted for a free string. |
-| `choices` | meta |  | Permitted values. Consulted only when `type` is absent. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `type` | meta | core |  | Argument type: bool, or omitted for a free string. |
+| `choices` | meta | core |  | Permitted values. Consulted only when `type` is absent. |
 
 ## `paths.<name> / event_chains.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `if` | meta |  | Declare this path only when the condition holds. |
-| `unless` | meta |  | Declare this path unless the condition holds. |
-| `input` |  | **removed** | Removed in v0.3.15 (deprecated since v0.1.59, phase 90 G3): write `trigger: { input: [...] }`, which `play_launch migrate <contract> --write` does. A path with no `trigger:` is unclassified; a timer is `trigger: { timer: ... }`. |
-| `output` | fact |  | Endpoints (node path) or topics (event chain) this path produces. |
-| `max_latency` | requirement |  | Latency budget for this path. On a NODE path: take -> publish of one callback, and the cost a reaction route charges for the hop; an embedded realizer may ALSO turn it into a derived node deadline and a runtime latency monitor in the image, so a cost that must not be a deadline (a queueing wait, a link) belongs in its own key (`max_transport`, a timer's `jitter`), not here. On a EVENT CHAIN: the NOMINAL end-to-end traversal of the subtree, checked by `chain-latency`; a hazard's fault route is derived separately by walking the reactions, and does not read it. |
-| `max_latency_ms` |  | **removed** | Removed in phase 70 — write `max_latency: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `correlation` |  | **removed** | Removed in phase 70 — nothing ever read it. State fan-in policy with `sync:`. |
-| `tolerance` |  | **removed** | Removed in v0.3.16 — the stamp spread a fan-in path accepts is `sync.max_interval`, one quantity under one key. With a `sync:` block, write it there; without one no synchroniser waits, so the key bounded nothing: add `sync: { policy: approximate, max_interval: <d> }` if the path does synchronise (its derived output rate becomes the MIN of its inputs, not their sum), else delete it. `migrate` folds it into an existing `sync:`. |
-| `tolerance_ms` |  | **removed** | Removed in phase 70; its successor `tolerance` was removed in v0.3.16 — write `sync: { max_interval: <n>ms }`. |
-| `drop` | requirement |  | Event chain only: the end-to-end loss budget, `max_count: N / W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it. |
-| `trigger` | fact |  | What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `state: true` subscriber, a latched service request) is where a reaction waits for a tick. |
-| `sync` | fact |  | Fan-in synchronization policy for an input trigger with two or more endpoints. |
-| `max_jitter` | requirement |  | Permitted variation in this path's latency. |
-| `min_latency` | fact |  | Best-case latency. Exists so that `max_jitter` is falsifiable. |
-| `safe_state` | fact |  | What this path produces when it is a reaction: the endpoint it commands, and the plant's settle time. |
-| `miss` | requirement |  | What a missed deadline costs and what to do about it. |
-| `segments` |  | **removed** | Removed in phase 68 with `chains:` — a written route is a second copy of the graph. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `if` | meta | core |  | Declare this path only when the condition holds. |
+| `unless` | meta | core |  | Declare this path unless the condition holds. |
+| `input` |  | core | **removed** | Removed in v0.3.15 (deprecated since v0.1.59, phase 90 G3): write `trigger: { input: [...] }`, which `play_launch migrate <contract> --write` does. A path with no `trigger:` is unclassified; a timer is `trigger: { timer: ... }`. |
+| `output` | fact | core |  | Endpoints (node path) or topics (event chain) this path produces. |
+| `max_latency` | requirement | core |  | Latency budget for this path. On a NODE path: take -> publish of one callback, and the cost a reaction route charges for the hop; an embedded realizer may ALSO turn it into a derived node deadline and a runtime latency monitor in the image, so a cost that must not be a deadline (a queueing wait, a link) belongs in its own key (`max_transport`, a timer's `jitter`), not here. On a EVENT CHAIN: the NOMINAL end-to-end traversal of the subtree, checked by `chain-latency`; a hazard's fault route is derived separately by walking the reactions, and does not read it. |
+| `max_latency_ms` |  | core | **removed** | Removed in phase 70 — write `max_latency: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| `correlation` |  | core | **removed** | Removed in phase 70 — nothing ever read it. State fan-in policy with `sync:`. |
+| `tolerance` |  | core | **removed** | Removed in v0.3.16 — the stamp spread a fan-in path accepts is `sync.max_interval`, one quantity under one key. With a `sync:` block, write it there; without one no synchroniser waits, so the key bounded nothing: add `sync: { policy: approximate, max_interval: <d> }` if the path does synchronise (its derived output rate becomes the MIN of its inputs, not their sum), else delete it. `migrate` folds it into an existing `sync:`. |
+| `tolerance_ms` |  | core | **removed** | Removed in phase 70; its successor `tolerance` was removed in v0.3.16 — write `sync: { max_interval: <n>ms }`. |
+| `drop` | requirement | core |  | Event chain only: the end-to-end loss budget, `max_count: N / W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it. |
+| `trigger` | fact | core |  | What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `state: true` subscriber, a latched service request) is where a reaction waits for a tick. |
+| `sync` | fact | core |  | Fan-in synchronization policy for an input trigger with two or more endpoints. |
+| `max_jitter` | requirement | core |  | Permitted variation in this path's latency. |
+| `min_latency` | fact | core |  | Best-case latency. Exists so that `max_jitter` is falsifiable. |
+| `safe_state` | fact | safety |  | What this path produces when it is a reaction: the endpoint it commands, and the plant's settle time. |
+| `miss` | requirement | core |  | What a missed deadline costs and what to do about it. |
+| `segments` |  | core | **removed** | Removed in phase 68 with `chains:` — a written route is a second copy of the graph. |
 
 ## `trigger`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `timer` | fact |  | Periodic self-clocked callback. |
-| `input` | fact |  | Output caused by these input endpoints or topics. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `timer` | fact | core |  | Periodic self-clocked callback. |
+| `input` | fact | core |  | Output caused by these input endpoints or topics. |
 
 ## `trigger.timer`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `rate_hz` |  | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`trigger: { timer: { rate: 100Hz } }`). `play_launch migrate <contract> --write` rewrites it. |
-| `rate` | fact | since v0.3.21 | Timer rate. Required, and must be greater than zero. A frequency with its unit (`10Hz`; a bare number is refused), or the map form `{ value, source }` (since v0.1.61) to say where the rate comes from: `source: allocated` lets the consumer refuse a period outside the range it derives. A reference the checker cannot evaluate (`$(param rate) Hz` with no launch tree) still makes the path timer-triggered; only the period is unknown, and a rule that needs it says the comparison was not made. `rate_hz` (a number of Hz) before v0.3.21. |
-| `jitter` | fact | since v0.1.49 | Release jitter: how late a tick may be released after its nominal instant, measured (a duration, less than one period). A reaction that waits for this timer is charged `period + jitter` (the reaction walk's sampling hop and `dwell-expiry`'s notice) instead of a bare period. Absent: ticks are on time. A budget: the map form `{ duration, source }` applies. |
-| `param` | fact | since v0.1.58 | The parameter of this path's node that holds the timer's RATE, Hz (`update_rate`). Its resolved launch value must equal `rate_hz` (`timer-param`). At most one of `param` and `period_param`. |
-| `period_param` | fact | since v0.1.58 | The parameter of this path's node that holds the timer's PERIOD, seconds. Its resolved launch value must equal `1 / rate_hz` (`timer-param`). |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `rate_hz` |  | core | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`trigger: { timer: { rate: 100Hz } }`). `play_launch migrate <contract> --write` rewrites it. |
+| `rate` | fact | core | since v0.3.21 | Timer rate. Required unless `period` is written (one of the two, since v0.3.31), and must be greater than zero. A frequency with its unit (`10Hz`; a bare number is refused), or the map form `{ value, source }` (since v0.1.61) to say where the rate comes from: `source: allocated` lets the consumer refuse a period outside the range it derives. A reference the checker cannot evaluate (`$(param rate) Hz` with no launch tree) still makes the path timer-triggered; only the period is unknown, and a rule that needs it says the comparison was not made. `rate_hz` (a number of Hz) before v0.3.21. |
+| `jitter` | fact | core | since v0.1.49 | Release jitter: how late a tick may be released after its nominal instant, measured (a duration, less than one period). A reaction that waits for this timer is charged `period + jitter` (the reaction walk's sampling hop and `dwell-expiry`'s notice) instead of a bare period. Absent: ticks are on time. A budget: the map form `{ duration, source }` applies. |
+| `period` | fact | core | since v0.3.31 | Timer period, instead of `rate` (one of the two): a duration with its unit (`100ms`), or read from the launch tree (`period: $(param period_s) s`). The trigger is the same timer at `1 / period`. |
+| `param` |  | core | deprecated — use `rate: $(param <name>) Hz` | Deprecated in v0.3.31 (play_launch phase 107 A4): the parameter that holds the timer's rate, Hz. The value grammar reads a parameter directly, so the rate is written once: `rate: $(param update_rate) Hz`, which `play_launch migrate` writes. |
+| `period_param` |  | core | deprecated — use `period: $(param <name>) s` | Deprecated in v0.3.31 (play_launch phase 107 A4): the parameter that holds the timer's period, seconds. Write `period: $(param period_s) s`, which `play_launch migrate` writes. |
 
 ## `sync`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `policy` | fact |  | Fan-in policy. Required. |
-| `max_interval` | fact |  | Widest permitted spread between matched inputs. |
-| `max_interval_ms` |  | **removed** | Removed in phase 70 — write `max_interval: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `timeout` | fact |  | How long to wait for the remaining inputs. |
-| `timeout_ms` |  | **removed** | Removed in phase 70 — write `timeout: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `policy` | fact | core |  | Fan-in policy. Required. |
+| `max_interval` | fact | core |  | Widest permitted spread between matched inputs. |
+| `max_interval_ms` |  | core | **removed** | Removed in phase 70 — write `max_interval: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| `timeout` | fact | core |  | How long to wait for the remaining inputs. |
+| `timeout_ms` |  | core | **removed** | Removed in phase 70 — write `timeout: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 
 ## `drop`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `max_count` | requirement |  | Permitted losses over a window, as `N / W`. |
-| `max_consecutive` | requirement |  | Permitted consecutive losses. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `max_count` | requirement | core |  | Permitted losses over a window, as `N / W`. |
+| `max_consecutive` | requirement | core |  | Permitted consecutive losses. |
 
 ## `qos`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `reliability` | fact |  | reliable | best_effort | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `durability` | fact |  | volatile | transient_local | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `depth` | fact |  | History depth. |
-| `history` | fact |  | keep_last | keep_all | system_default, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `lifespan` | fact |  | How long a message stays valid after publication. |
-| `lifespan_ms` |  | **removed** | Removed in phase 70 — write `lifespan: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `liveliness` | fact |  | automatic | manual_by_topic | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `deadline` | fact |  | QoS deadline between consecutive messages. |
-| `lease_duration` | fact |  | Liveliness lease: how often a publisher must assert it is alive. Checked pub against sub by `qos-match`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `reliability` | fact | core |  | reliable | best_effort | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `durability` | fact | core |  | volatile | transient_local | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `depth` | fact | core |  | History depth. |
+| `history` | fact | core |  | keep_last | keep_all | system_default, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `lifespan` | fact | core |  | How long a message stays valid after publication. |
+| `lifespan_ms` |  | core | **removed** | Removed in phase 70 — write `lifespan: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| `liveliness` | fact | core |  | automatic | manual_by_topic | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `deadline` | fact | core |  | QoS deadline between consecutive messages. |
+| `lease_duration` | fact | core |  | Liveliness lease: how often a publisher must assert it is alive. Checked pub against sub by `qos-match`. |
 
 ## `miss`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `tolerate` | requirement |  | Permitted misses over a window, as `N / W`. |
-| `consecutive` | requirement |  | Permitted consecutive misses. |
-| `action` | requirement |  | What to do on a miss: continue | skip_next | abort. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `tolerate` | requirement | core |  | Permitted misses over a window, as `N / W`. |
+| `consecutive` | requirement | core |  | Permitted consecutive misses. |
+| `action` | requirement | core |  | What to do on a miss: continue | skip_next | abort. |
 
 ## `concurrency`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `exclusive` | fact |  | Groups of path names that may not run at the same time. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `exclusive` | fact | core |  | Groups of path names that may not run at the same time. |
 
 ## `params.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `type` | fact |  | ROS 2 parameter type: bool | integer | double | string | byte_array | bool_array | integer_array | double_array | string_array. Required; an unknown type is an error. |
-| `default` | fact | since v0.2.4 | The value a `$(param <name>)` reads when no launch source sets the parameter (the code's compiled-in default, stated). Without it, reading an unset parameter is `param-unset`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `type` | fact | core |  | ROS 2 parameter type: bool | integer | double | string | byte_array | bool_array | integer_array | double_array | string_array. Required; an unknown type is an error. |
+| `default` | fact | core | since v0.2.4 | The value a `$(param <name>)` reads when no launch source sets the parameter (the code's compiled-in default, stated). Without it, reading an unset parameter is `param-unset`. |
 
 ## `hazards.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `integrity` | requirement | since v0.3.3 | Integrity level from the HARA (`ASIL_D`, `SIL_3`, `DAL_A`, …): the level the analysis assigns, not ISO 26262's S0-S3 severity class, which is one of its inputs. Consumed, never computed. |
-| `severity` |  | **removed** | Renamed `integrity:` in v0.3.3 (phase 98): an ASIL, SIL or DAL is an integrity level, and ISO 26262's severity is the S0-S3 class it is derived from. `play_launch migrate <contract> --write` rewrites it. |
-| `description` | meta |  | What the hazardous event is. |
-| `guards` |  | **removed** | Renamed `monitors:` in v0.3.7 (phase 98): the topics watched for a fault are its monitored signals (in formal methods a guard is a transition's condition). `play_launch migrate <contract> --write` rewrites it. |
-| `monitors` | meta | since v0.3.7 | The monitored signals: topics watched for the fault. A bare name is one guard (a topic, or a capability by name: a redundant set is `capabilities.<f>: { all_of: [...] }`, guarded as `f`); a list is a group lost when any member is. |
-| `on` | fact |  | Fault classes the monitors report, one or a list: omission | late | loss | reported | repetition | resequencing | insertion. `repetition` is a stamp equal to the publisher's previous one, `resequencing` an earlier one, `insertion` a publisher the contract does not name on the topic. Omitted means omission, late, loss, reported and overrun (since v0.3.15, `FaultKind::DEFAULT`): the classes before v0.3.13, so a class added since counts only where it is named and never changes what an `on:`-less hazard means. `[]` is an error. |
-| `ftti` | requirement |  | Fault-tolerant time interval: fault to hazardous event, absent reaction. Checked by `fault-reaction-time`. |
-| `enters` |  | **removed** | Renamed `leaves:` in v0.3.19 and refused since v0.3.27 (phase 104 S3): it names the mode the fault takes away, while `supervise.enters` names the level a miss enters. `play_launch migrate <contract> --write` rewrites it. |
-| `leaves` | meta | since v0.3.19 | The mode this hazard takes away (`enters:` before v0.3.19). The system leaves it by its `fallback:` sequence: each level in order, by its own `reaction:`, each checked in its own right (`degradation-level-time`) and the minimal risk condition (the last level) against `ftti`. The named mode's own `reaction:`, if it has one, is not what this hazard runs. (`supervise.enters` is the opposite direction: it names the level a miss enters, whose own `reaction:` runs.) Exactly one of `leaves` and `reaction`; a name that is not a mode of this scope is `leaves-unknown-mode`. The hazard must take the mode away: the capabilities its fault removes, a redundant group's `m` counted, must include at least one the mode `requires`, or the entry is `leaves-not-removed` (warning). |
-| `reaction` | meta |  | The event chain whose route reaches the safe state: a one-level reaction. Exactly one of `leaves` and `reaction`. A mode named here is refused since v0.3.15 (it was the pre-0.1.59 spelling of `leaves`): write `leaves: <mode>`, which `play_launch migrate` does. |
-| `when` | fact |  | The value that is the fault, `{ field: <name>, <op>: <constant> }` (the constant may be read from the launch tree, since v0.3.18), on a hazard whose guard is a detector's output. Requires `reported` among the `on:` classes (`when-requires-reported`). |
-| `detection` | fact |  | Fault to detection when that is physics, not a detector's timeout (an occlusion building pressure), a duration or `{ duration, source }`. Charged before the detection the consumer derives from the detectors, so stating it never buys slack. Usually derived by an extension (`source: { derived: ... }`). |
-| `deadline_by` | requirement |  | `<extension>/<check>`: the check that is this hazard's requirement when it is not a time (a safety distance). A hazard states `ftti`, `deadline_by`, or both. |
-| `requirement` | meta | since v0.3.13 | The hazard analysis's requirement this hazard implements, `{ id, source }`. The id is named in every diagnostic about the hazard. |
-| `reaction_total` |  | **removed** | Read-only: the consumer computes it (detection + route + settle) and hands it to extension checks. A contract never writes it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `integrity` | requirement | safety | since v0.3.3 | Integrity level from the HARA (`ASIL_D`, `SIL_3`, `DAL_A`, …): the level the analysis assigns, not ISO 26262's S0-S3 severity class, which is one of its inputs. Consumed, never computed. |
+| `severity` |  | safety | **removed** | Renamed `integrity:` in v0.3.3 (phase 98): an ASIL, SIL or DAL is an integrity level, and ISO 26262's severity is the S0-S3 class it is derived from. `play_launch migrate <contract> --write` rewrites it. |
+| `description` | meta | safety |  | What the hazardous event is. |
+| `guards` |  | safety | **removed** | Renamed `monitors:` in v0.3.7 (phase 98): the topics watched for a fault are its monitored signals (in formal methods a guard is a transition's condition). `play_launch migrate <contract> --write` rewrites it. |
+| `monitors` | meta | safety | since v0.3.7 | The monitored signals: topics watched for the fault. A bare name is one guard (a topic, or a capability by name: a redundant set is `capabilities.<f>: { all_of: [...] }`, guarded as `f`); a list is a group lost when any member is. |
+| `on` | fact | safety |  | Fault classes the monitors report, one or a list: omission | late | loss | reported | repetition | resequencing | insertion. `repetition` is a stamp equal to the publisher's previous one, `resequencing` an earlier one, `insertion` a publisher the contract does not name on the topic. Omitted means omission, late, loss, reported and overrun (since v0.3.15, `FaultKind::DEFAULT`): the classes before v0.3.13, so a class added since counts only where it is named and never changes what an `on:`-less hazard means. `[]` is an error. |
+| `ftti` | requirement | safety |  | Fault-tolerant time interval: fault to hazardous event, absent reaction. Checked by `fault-reaction-time`. |
+| `enters` |  | safety | **removed** | Renamed `leaves:` in v0.3.19 and refused since v0.3.27 (phase 104 S3): it names the mode the fault takes away, while `supervise.enters` names the level a miss enters. `play_launch migrate <contract> --write` rewrites it. |
+| `leaves` | meta | safety | since v0.3.19 | The mode this hazard takes away (`enters:` before v0.3.19). The system leaves it by its `fallback:` sequence: each level in order, by its own `reaction:`, each checked in its own right (`degradation-level-time`) and the minimal risk condition (the last level) against `ftti`. The named mode's own `reaction:`, if it has one, is not what this hazard runs. (`supervise.enters` is the opposite direction: it names the level a miss enters, whose own `reaction:` runs.) Exactly one of `leaves` and `reaction`; a name that is not a mode of this scope is `leaves-unknown-mode`. The hazard must take the mode away: the capabilities its fault removes, a redundant group's `m` counted, must include at least one the mode `requires`, or the entry is `leaves-not-removed` (warning). |
+| `reaction` | meta | safety |  | The event chain whose route reaches the safe state: a one-level reaction. Exactly one of `leaves` and `reaction`. A mode named here is refused since v0.3.15 (it was the pre-0.1.59 spelling of `leaves`): write `leaves: <mode>`, which `play_launch migrate` does. |
+| `when` | fact | safety |  | The value that is the fault, `{ field: <name>, <op>: <constant> }` (the constant may be read from the launch tree, since v0.3.18), on a hazard whose guard is a detector's output. Requires `reported` among the `on:` classes (`when-requires-reported`). |
+| `detection` | fact | safety |  | Fault to detection when that is physics, not a detector's timeout (an occlusion building pressure), a duration or `{ duration, source }`. Charged before the detection the consumer derives from the detectors, so stating it never buys slack. Usually derived by an extension (`source: { derived: ... }`). |
+| `deadline_by` | requirement | safety |  | `<extension>/<check>`: the check that is this hazard's requirement when it is not a time (a safety distance). A hazard states `ftti`, `deadline_by`, or both. |
+| `requirement` | meta | safety | since v0.3.13 | The hazard analysis's requirement this hazard implements, `{ id, source }`. The id is named in every diagnostic about the hazard. |
+| `reaction_total` |  | safety | **removed** | Read-only: the consumer computes it (detection + route + settle) and hands it to extension checks. A contract never writes it. |
 
 ## `modes.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `description` | meta |  | What this mode is. |
-| `requires` | fact |  | Capabilities (or bare topics) this mode needs; it is available while every one holds. |
-| `fallback` | requirement |  | Modes to fall to, in order, when this one is lost: the fallback sequence of degradation levels. The last is the minimal risk condition (MRC) and must require nothing losable. |
-| `reaction` | meta |  | The event chain that reaches this mode's safe state. |
-| `overrides` | requirement |  | Requirement values that apply IN THIS MODE, pinned over the scalar declared elsewhere. |
-| `min_dwell` | requirement | since v0.3.3 | A transitional degradation level's dwell time (`window:` before v0.3.3): while the level stays available the system stays AT LEAST this long (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level. The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock), so a guard edge's `max_transport` is not charged there. When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. A duration, or `{ duration, param }` binding it to the parameter that enforces it. Since v0.3.18 the duration may be a range, `{ duration: { min: 8s, max: 15s }, param }`: `min` is the least time promised, `max` the longest the level lasts while available, and every level below is charged `max` (a single duration is both); the parameter's value must lie in the range (`dwell-param`). Never on the minimal risk condition (`dwell-at-mrc`); unbound is `dwell-unbound`. |
-| `window` |  | **removed** | Renamed `min_dwell:` in v0.3.3 (phase 98): a least time in a mode before the next is the switched-systems dwell time. `play_launch migrate <contract> --write` rewrites it. |
-| `exit` | requirement |  | `{ holds: <capability>, to: <mode> }`: while this level is active, the capability holding ends the fallback sequence in `to`. Only on a level with a `min_dwell`. `to` is outside every `fallback:` list, or (since v0.3.18) a level ABOVE this one in a fallback sequence that lists both, which the exit re-enters: its dwell restarts, and a fault from then on is walked as any other (`mode-exit-target`). |
-| `commands` | requirement | since v0.3.13 | What this level commands: `{ <topic>: [<predicate>, ...] }`, each predicate in the `when:` shape (`{ field, <op>: <constant> }`; since v0.3.18 the value may read the launch tree, as in `when:`). While the level is active, every message on the topic satisfies every predicate (`safe-state-violated`). A topic named here is a final element: it has one publisher, its arbiter (`arbiter-bypass`); the level's reaction reaches it (`commands-unreached`); silence on it is judged by its consumer (`final-element-silent`). |
-| `requires_lost` | fact | since v0.3.18 | Capabilities (or bare topics) of which at least one must be LOST for this level to be available, beside every `requires` holding: a level that exists only after a loss (holding the lane while the main computer is gone). A hazard whose fault removes none of them skips the level: the walk neither checks nor charges it, as it skips a level whose `requires` the fault removes. A name may not be in both lists (a parse error). Never on the minimal risk condition, which must always be available (`requires-lost-at-mrc`). |
-| `advance` | requirement | since v0.3.18 | `{ holds: <capability> }`: while this level is active, the capability holding takes the next level of the fallback sequence at once, before the dwell's least time: the way DOWN out of a dwell early (a deadline shortened by the situation). Only on a level with a `min_dwell` (a parse error otherwise). It only shortens the level, so what the levels below are charged is unchanged. Some node implementing the level must take the capability's topic on a path trigger (`mode-advance-unwired`). |
-| `within` | requirement | since v0.3.18 | This level's own deadline: the longest from the fault to the level being entered, a duration or `{ duration, source }`. For every hazard whose walk reaches the level, the level's row (detection + every dwelling level waited out above it, its route and its charged dwell + the level's route + its settle) must fit it (`level-within`). Judged beside the hazard's `ftti`, not instead of it: a level without a dwell is judged against both, a dwelling level against its `within` only. A level a hazard skips is not judged for that hazard. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `description` | meta | safety |  | What this mode is. |
+| `requires` | fact | safety |  | Capabilities (or bare topics) this mode needs; it is available while every one holds. |
+| `fallback` | requirement | safety |  | Modes to fall to, in order, when this one is lost: the fallback sequence of degradation levels. The last is the minimal risk condition (MRC) and must require nothing losable. |
+| `reaction` | meta | safety |  | The event chain that reaches this mode's safe state. |
+| `overrides` | requirement | safety |  | Requirement values that apply IN THIS MODE, pinned over the scalar declared elsewhere. |
+| `min_dwell` | requirement | safety | since v0.3.3 | A transitional degradation level's dwell time (`window:` before v0.3.3): while the level stays available the system stays AT LEAST this long (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level. The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock), so a guard edge's `max_transport` is not charged there. When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. A duration, or `{ duration, param }` binding it to the parameter that enforces it. Since v0.3.18 the duration may be a range, `{ duration: { min: 8s, max: 15s }, param }`: `min` is the least time promised, `max` the longest the level lasts while available, and every level below is charged `max` (a single duration is both); the parameter's value must lie in the range (`dwell-param`). Never on the minimal risk condition (`dwell-at-mrc`); unbound is `dwell-unbound`. |
+| `window` |  | safety | **removed** | Renamed `min_dwell:` in v0.3.3 (phase 98): a least time in a mode before the next is the switched-systems dwell time. `play_launch migrate <contract> --write` rewrites it. |
+| `exit` | requirement | safety |  | `{ holds: <capability>, to: <mode> }`: while this level is active, the capability holding ends the fallback sequence in `to`. Only on a level with a `min_dwell`. `to` is outside every `fallback:` list, or (since v0.3.18) a level ABOVE this one in a fallback sequence that lists both, which the exit re-enters: its dwell restarts, and a fault from then on is walked as any other (`mode-exit-target`). |
+| `commands` | requirement | safety | since v0.3.13 | What this level commands: `{ <topic>: [<predicate>, ...] }`, each predicate in the `when:` shape (`{ field, <op>: <constant> }`; since v0.3.18 the value may read the launch tree, as in `when:`). While the level is active, every message on the topic satisfies every predicate (`safe-state-violated`). A topic named here is a final element: it has one publisher, its arbiter (`arbiter-bypass`); the level's reaction reaches it (`commands-unreached`); silence on it is judged by its consumer (`final-element-silent`). |
+| `requires_lost` | fact | safety | since v0.3.18 | Capabilities (or bare topics) of which at least one must be LOST for this level to be available, beside every `requires` holding: a level that exists only after a loss (holding the lane while the main computer is gone). A hazard whose fault removes none of them skips the level: the walk neither checks nor charges it, as it skips a level whose `requires` the fault removes. A name may not be in both lists (a parse error). Never on the minimal risk condition, which must always be available (`requires-lost-at-mrc`). |
+| `advance` | requirement | safety | since v0.3.18 | `{ holds: <capability> }`: while this level is active, the capability holding takes the next level of the fallback sequence at once, before the dwell's least time: the way DOWN out of a dwell early (a deadline shortened by the situation). Only on a level with a `min_dwell` (a parse error otherwise). It only shortens the level, so what the levels below are charged is unchanged. Some node implementing the level must take the capability's topic on a path trigger (`mode-advance-unwired`). |
+| `within` | requirement | safety | since v0.3.18 | This level's own deadline: the longest from the fault to the level being entered, a duration or `{ duration, source }`. For every hazard whose walk reaches the level, the level's row (detection + every dwelling level waited out above it, its route and its charged dwell + the level's route + its settle) must fit it (`level-within`). Judged beside the hazard's `ftti`, not instead of it: a level without a dwell is judged against both, a dwelling level against its `within` only. A level a hazard skips is not judged for that hazard. |
 
 ## `hazards.<name>.monitors[]`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `all_of` |  | **removed** | Removed in v0.1.59 (phase 90 G7) -- an inline redundant group is the same group `capabilities.<f>: { all_of: [...] }` states by name. Declare the capability and monitor it by name: `monitors: [<f>]`; `play_launch migrate` does it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `all_of` |  | safety | **removed** | Removed in v0.1.59 (phase 90 G7) -- an inline redundant group is the same group `capabilities.<f>: { all_of: [...] }` states by name. Declare the capability and monitor it by name: `monitors: [<f>]`; `play_launch migrate` does it. |
 
 ## `on_violation`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `on` | fact |  | Fault classes that trigger the reaction: omission | late | loss | reported | repetition | resequencing | insertion. |
-| `reaction` | meta |  | A path on this node whose trigger includes the subscription. |
-| `within` | requirement |  | This hop's share of the fault reaction time. |
-| `mechanism` | fact |  | Where the runtime observer reads the violation: qos (default) | diagnostics | application. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `on` | fact | safety |  | Fault classes that trigger the reaction: omission | late | loss | reported | repetition | resequencing | insertion. |
+| `reaction` | meta | safety |  | A path on this node whose trigger includes the subscription. |
+| `within` | requirement | safety |  | This hop's share of the fault reaction time. |
+| `mechanism` | fact | safety |  | Where the runtime observer reads the violation: qos (default) | diagnostics | application. |
 
 ## `arrival_curve`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `rate_hz` |  | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `rate` | requirement | since v0.3.21 | Sustained messages per second the subscriber absorbs. Finite and > 0, and not below the endpoint's own `min_rate`. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `rate_hz` (a number of Hz) before v0.3.21. |
-| `burst` | requirement | since v0.1.64 | Messages that may arrive back to back before pacing applies. An integer >= 1. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `rate_hz` |  | core | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
+| `rate` | requirement | core | since v0.3.21 | Sustained messages per second the subscriber absorbs. Finite and > 0, and not below the endpoint's own `min_rate`. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `rate_hz` (a number of Hz) before v0.3.21. |
+| `burst` | requirement | core | since v0.1.64 | Messages that may arrive back to back before pacing applies. An integer >= 1. |
 
 ## `safe_state`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `emits` | fact |  | The endpoint this reaction commands the safe state on. |
-| `settle` | fact |  | How long the plant takes to reach the safe state once commanded. `settle: <d>` is shorthand for `settle: { duration: <d> }`; the map is `{ duration ; response ; source }` plus the keys of a used extension that derives `settle.duration` (v0.2.0: the braking profile `decel`, `jerk` with the hazard's `entry_speed` is the bundled `vehicle.braking`'s; `settle-derived` prints its trace). `response` is added to either (omitted: 0). Both a duration and a derivation: the derivation is charged and the two compared (`settle-conflict`). |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `emits` | fact | safety |  | The endpoint this reaction commands the safe state on. |
+| `settle` | fact | safety |  | How long the plant takes to reach the safe state once commanded. `settle: <d>` is shorthand for `settle: { duration: <d> }`; the map is `{ duration ; response ; source }` plus the keys of a used extension that derives `settle.duration` (v0.2.0: the braking profile `decel`, `jerk` with the hazard's `entry_speed` is the bundled `vehicle.braking`'s; `settle-derived` prints its trace). `response` is added to either (omitted: 0). Both a duration and a derivation: the derivation is charged and the two compared (`settle-conflict`). |
 
 ## `capabilities.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `all_of` | meta |  | Members of a redundant group, lost only when every member is. At least two. |
-| `of` | meta |  | The topics a value capability reads. Requires `when:`; without one, write the bare list. |
-| `when` | fact |  | The predicate that LOSES the capability by value. A value capability is lost by the value or by silence. |
-| `m` | fact | since v0.3.13 | A redundant group's count, IEC 61508's MooN: held while at least `m` of the `all_of` members hold. Only beside `all_of`; an integer from 1 to the member count. Omitted: 1 (held while any member holds). A hazard that loses k members removes the group only when fewer than `m` remain (`n - k < m`), which is what `enters-not-removed` counts. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `all_of` | meta | safety |  | Members of a redundant group, lost only when every member is. At least two. |
+| `of` | meta | safety |  | The topics a value capability reads. Requires `when:`; without one, write the bare list. |
+| `when` | fact | safety |  | The predicate that LOSES the capability by value. A value capability is lost by the value or by silence. |
+| `m` | fact | safety | since v0.3.13 | A redundant group's count, IEC 61508's MooN: held while at least `m` of the `all_of` members hold. Only beside `all_of`; an integer from 1 to the member count. Omitted: 1 (held while any member holds). A hazard that loses k members removes the group only when fewer than `m` remain (`n - k < m`), which is what `enters-not-removed` counts. |
 
 ## `when`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `field` | fact |  | One scalar field of the message, a dotted path from its root. Checked against the `.msg` when the ament index resolves it (`when-field-unknown`). |
-| `equals` | fact |  | The field equals the constant: a bool, a number, a message constant name (upper snake case) or a string. Since v0.3.18 a number may be read: `$(let <name>)`, `$(param ...)` or `$(var ...)`, or an expression of them (see Values read from the launch tree), the same for every operator. It is evaluated per launch to a number in SI units (a `$(let)` of `60 km/h` is 16.67); a `$(param)` or `$(var)` may be written without a unit, as a plain number in the field's own unit. Unknown without a launch tree, and then not judged. |
-| `not_equals` | fact |  | The field differs from the constant. |
-| `lt` | fact |  | The field is below the constant, a number. |
-| `le` | fact |  | The field is at most the constant, a number. |
-| `gt` | fact |  | The field is above the constant, a number. |
-| `ge` | fact |  | The field is at least the constant, a number. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `field` | fact | safety |  | One scalar field of the message, a dotted path from its root. Checked against the `.msg` when the ament index resolves it (`when-field-unknown`). |
+| `equals` | fact | safety |  | The field equals the constant: a bool, a number, a message constant name (upper snake case) or a string. Since v0.3.18 a number may be read: `$(let <name>)`, `$(param ...)` or `$(var ...)`, or an expression of them (see Values read from the launch tree), the same for every operator. It is evaluated per launch to a number in SI units (a `$(let)` of `60 km/h` is 16.67); a `$(param)` or `$(var)` may be written without a unit, as a plain number in the field's own unit. Unknown without a launch tree, and then not judged. |
+| `not_equals` | fact | safety |  | The field differs from the constant. |
+| `lt` | fact | safety |  | The field is below the constant, a number. |
+| `le` | fact | safety |  | The field is at most the constant, a number. |
+| `gt` | fact | safety |  | The field is above the constant, a number. |
+| `ge` | fact | safety |  | The field is at least the constant, a number. |
 
 ## `modes.<name>.exit`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `holds` | fact | since v0.1.59 | The capability whose holding ends the fallback sequence. Some node implementing the level must take its topic on a path trigger (`mode-exit-unwired`). |
-| `on` |  | **removed** | Removed in v0.3.15 (renamed `holds:` in v0.1.59, phase 90 G4), so that `on` names fault classes only. Write `holds: <capability>`; `play_launch migrate <contract> --write` rewrites it. |
-| `to` | meta |  | The mode the exit ends in: one outside every `fallback:` list, or (since v0.3.18) a level above this one in a fallback sequence that lists both, re-entered with its dwell restarted (`mode-exit-target`). |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `holds` | fact | safety | since v0.1.59 | The capability whose holding ends the fallback sequence. Some node implementing the level must take its topic on a path trigger (`mode-exit-unwired`). |
+| `on` |  | safety | **removed** | Removed in v0.3.15 (renamed `holds:` in v0.1.59, phase 90 G4), so that `on` names fault classes only. Write `holds: <capability>`; `play_launch migrate <contract> --write` rewrites it. |
+| `to` | meta | safety |  | The mode the exit ends in: one outside every `fallback:` list, or (since v0.3.18) a level above this one in a fallback sequence that lists both, re-entered with its dwell restarted (`mode-exit-target`). |
 
 ## `modes.<name>.advance`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `holds` | fact | since v0.3.18 | The capability whose holding leaves the dwelling level early, to the next level of the fallback sequence. Some node implementing the level must take its topic on a path trigger (`mode-advance-unwired`). |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `holds` | fact | safety | since v0.3.18 | The capability whose holding leaves the dwelling level early, to the next level of the fallback sequence. Some node implementing the level must take its topic on a path trigger (`mode-advance-unwired`). |
 
 ## `modes.<name>.min_dwell.duration (range form)`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `min` | requirement | since v0.3.18 | The least time the level lasts while available (positive): the promise to whoever it waits for. The level below starts no sooner, unless `advance` holds. |
-| `max` | requirement | since v0.3.18 | The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `min` | requirement | safety | since v0.3.18 | The least time the level lasts while available (positive): the promise to whoever it waits for. The level below starts no sooner, unless `advance` holds. |
+| `max` | requirement | safety | since v0.3.18 | The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it. |
 
 ## `safe_state.settle`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `duration` | fact |  | The written settle (a measured duration): `settle: { duration: 2s }` is `settle: 2s`. Beside an extension's keys, the fallback when a hazard does not write a key the derivation needs (`settle-entry-missing`), and compared against the derivation (`settle-conflict`). Required when no extension derives the settle. |
-| `response` | fact | since v0.1.58 | The actuation delay: from the safe state's command to the plant's first response, the final element's part of the safety function response time (IEC 62061, ISO 13849); for a vehicle, from the braking command to the deceleration it then holds (a duration). Added to the settle, a written duration or a derived one alike (an extension that reads `settle.response`, as `vehicle.braking` does, adds it in its own formula; `settle-derived` and `--explain` print both parts). Omitted: 0, so a written duration that already includes the response omits it. The map form `{ duration, source }` applies. |
-| `source` | meta | since v0.1.60 | Where the written `duration` comes from, as a budget's `source:` (phase 10). Requires `duration`: a profile's settle is derived from its parameters. |
-| `supervise` | requirement | since v0.1.61 | The runtime supervision of the WHOLE settle (since v0.1.62): from the safe state's command to standstill, the written `duration` or the derived profile plus the `response`. `{ reaction: <path> | enters: <mode>, mechanism: executor | timer, observes: <node>/<subscriber> }`: the platform arms due = command + settle + how late it sees standstill (`observes`: that input's period + its `max_transport`), and a vehicle not at standstill by then starts the reaction. The consumer's overrun case charges the level up to the settle's end, that observation, the detection and the reaction's route and settle. v0.1.61 took it on a written `duration` only. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `duration` | fact | safety |  | The written settle (a measured duration): `settle: { duration: 2s }` is `settle: 2s`. Beside an extension's keys, the fallback when a hazard does not write a key the derivation needs (`settle-entry-missing`), and compared against the derivation (`settle-conflict`). Required when no extension derives the settle. |
+| `response` | fact | safety | since v0.1.58 | The actuation delay: from the safe state's command to the plant's first response, the final element's part of the safety function response time (IEC 62061, ISO 13849); for a vehicle, from the braking command to the deceleration it then holds (a duration). Added to the settle, a written duration or a derived one alike (an extension that reads `settle.response`, as `vehicle.braking` does, adds it in its own formula; `settle-derived` and `--explain` print both parts). Omitted: 0, so a written duration that already includes the response omits it. The map form `{ duration, source }` applies. |
+| `source` | meta | safety | since v0.1.60 | Where the written `duration` comes from, as a budget's `source:` (phase 10). Requires `duration`: a profile's settle is derived from its parameters. |
+| `supervise` | requirement | safety | since v0.1.61 | The runtime supervision of the WHOLE settle (since v0.1.62): from the safe state's command to standstill, the written `duration` or the derived profile plus the `response`. `{ reaction: <path> | enters: <mode>, mechanism: executor | timer, observes: <node>/<subscriber> }`: the platform arms due = command + settle + how late it sees standstill (`observes`: that input's period + its `max_transport`), and a vehicle not at standstill by then starts the reaction. The consumer's overrun case charges the level up to the settle's end, that observation, the detection and the reaction's route and settle. v0.1.61 took it on a written `duration` only. |
 
 ## `<budget> (map form)`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `duration` | requirement | since v0.1.58 | The budget itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same budget as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response` and a mode's `min_dwell` (where it is the least time the level lasts while it stays available: the level below starts no sooner; positive; since v0.3.18 also the range `{ min, max }`). See Bounds below. |
-| `param` | fact | since v0.1.58 | The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_age`: a parameter of this subscriber's node (`max-age-param`). On a mode's `min_dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one. |
-| `source` | meta | since v0.1.58 | Where the budget comes from: `requirement` (chosen: a hazard analysis, a decision, a configured value), `measured` (an observed maximum plus a margin: NOT a bound), `derived` (computed from other numbers of the contract or the image's parameters) or `analysed` (an upper bound from an analysis). `{ measured: { max, n, margin } }` states the observations, and the consumer checks that `max x (1 + margin)`, rounded up to the next ms, reproduces `duration` (`budget-rule`). `allocated` (since v0.1.61): chosen inside a range the consumer derives. |
-| `supervise` | requirement | since v0.1.61 | The runtime checks the budget while the system runs and a miss starts a fallback: `{ reaction: <path> | enters: <mode>, mechanism: executor | timer }`. The consumer derives the detection delay and checks that the overrun case (the budget + the detection + the fallback's route and settle) fits the hazard's FTTI. A budget's level is derived from this and `source`: analysed -> bound; supervised; measured alone -> unsupervised. Not on a `min_dwell` (a least time). |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `duration` | requirement | core | since v0.1.58 | The budget itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same budget as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response` and a mode's `min_dwell` (where it is the least time the level lasts while it stays available: the level below starts no sooner; positive; since v0.3.18 also the range `{ min, max }`). See Bounds below. |
+| `param` | fact | core | since v0.1.58 | The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_age`: a parameter of this subscriber's node (`max-age-param`). On a mode's `min_dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one. |
+| `source` | meta | core | since v0.1.58 | Where the budget comes from: `requirement` (chosen: a hazard analysis, a decision, a configured value), `measured` (an observed maximum plus a margin: NOT a bound), `derived` (computed from other numbers of the contract or the image's parameters) or `analysed` (an upper bound from an analysis). `{ measured: { max, n, margin } }` states the observations, and the consumer checks that `max x (1 + margin)`, rounded up to the next ms, reproduces `duration` (`budget-rule`). `allocated` (since v0.1.61): chosen inside a range the consumer derives. |
+| `supervise` | requirement | safety | since v0.1.61 | The runtime checks the budget while the system runs and a miss starts a fallback: `{ reaction: <path> | enters: <mode>, mechanism: executor | timer }`. The consumer derives the detection delay and checks that the overrun case (the budget + the detection + the fallback's route and settle) fits the hazard's FTTI. A budget's level is derived from this and `source`: analysed -> bound; supervised; measured alone -> unsupervised. Not on a `min_dwell` (a least time). |
 
 ## `source.measured`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `max` | fact | since v0.1.58 | Single-term form: the largest value observed (a duration). For a timer tick with `period`, the largest lateness beyond the period. |
-| `n` | fact | since v0.1.58 | Single-term form: how many samples the maximum is over. |
-| `period` | fact | since v0.1.58 | Single-term form: a timer tick's period, charged without margin: the term is `period + max x (1 + margin)`. |
-| `margin` | requirement | since v0.1.58 | The margin over the observed maximum, a fraction (`0.2` = 20 %). Required with `max` or `terms`. |
-| `run` | meta | since v0.3.4 | Where the observations were made (since v0.3.4): a run directory, a date, a method, free text. `play_launch measure` writes the run it read. |
-| `terms` | fact | since v0.1.58 | Several terms summed, a map of name -> `{ max, n, period }`: each is rounded up to the next ms on its own, then they are added (`tick: { period: 100ms, max: 14.84ms }`, `work: { max: 25.04ms }` -> 118 + 31 = 149 ms). Refused beside `max`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `max` | fact | core | since v0.1.58 | Single-term form: the largest value observed (a duration). For a timer tick with `period`, the largest lateness beyond the period. |
+| `n` | fact | core | since v0.1.58 | Single-term form: how many samples the maximum is over. |
+| `period` | fact | core | since v0.1.58 | Single-term form: a timer tick's period, charged without margin: the term is `period + max x (1 + margin)`. |
+| `margin` | requirement | core | since v0.1.58 | The margin over the observed maximum, a fraction (`0.2` = 20 %). Required with `max` or `terms`. |
+| `run` | meta | core | since v0.3.4 | Where the observations were made (since v0.3.4): a run directory, a date, a method, free text. `play_launch measure` writes the run it read. |
+| `terms` | fact | core | since v0.1.58 | Several terms summed, a map of name -> `{ max, n, period }`: each is rounded up to the next ms on its own, then they are added (`tick: { period: 100ms, max: 14.84ms }`, `work: { max: 25.04ms }` -> 118 + 31 = 149 ms). Refused beside `max`. |
 
 ## `source.derived`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `by` | fact |  | The extension that derived the value, a dotted name (`vehicle.braking`). Required. |
-| `version` | fact |  | The extension's version, `MAJOR.MINOR.PATCH`. Required. |
-| `sha256` | fact |  | The sha256 of the extension's canonical ASCII form, 64 lowercase hex digits. |
-| `inputs` | fact |  | The inputs the derivation read, a map of name -> value as written (`entry_speed: 8.33 m/s`). |
-| `trace` | fact |  | The derivation's steps, a list of lines, printed by `--explain`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `by` | fact | core |  | The extension that derived the value, a dotted name (`vehicle.braking`). Required. |
+| `version` | fact | core |  | The extension's version, `MAJOR.MINOR.PATCH`. Required. |
+| `sha256` | fact | core |  | The sha256 of the extension's canonical ASCII form, 64 lowercase hex digits. |
+| `inputs` | fact | core |  | The inputs the derivation read, a map of name -> value as written (`entry_speed: 8.33 m/s`). |
+| `trace` | fact | core |  | The derivation's steps, a list of lines, printed by `--explain`. |
 
 ## `source.measured.terms.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `max` | fact | since v0.1.58 | The largest value observed for this term (a duration). Required. |
-| `n` | fact | since v0.1.58 | How many samples the maximum is over. |
-| `period` | fact | since v0.1.58 | A timer tick's period, charged without margin. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `max` | fact | core | since v0.1.58 | The largest value observed for this term (a duration). Required. |
+| `n` | fact | core | since v0.1.58 | How many samples the maximum is over. |
+| `period` | fact | core | since v0.1.58 | A timer tick's period, charged without margin. |
 
 ## `<budget>.supervise`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `reaction` | fact | since v0.1.61 | The path a miss starts: a path of the budget's own node (as `on_violation.reaction`), else an event chain of the manifest. Exactly one of `reaction` and `enters`. |
-| `enters` | fact | since v0.1.61 | The mode a miss enters; its `reaction:` event chain is what runs. Exactly one of `reaction` and `enters`. |
-| `mechanism` | fact | since v0.1.61 | What checks the budget. Required. `executor`: checked in the spin loop, so the detection waits for the longest callback on that executor, and a stuck callback is not caught (slowness, not a hang). `timer`: an independent timer and thread, which catches both and adds the platform's switch (`supervision.switch`). |
-| `observes` | fact | since v0.1.62 | A settle's supervision only: what the platform watches to see the safe state reached, `{ input, reached }`. `input` is the subscriber it is seen on; `reached` is the predicate on that input's message that holds once the safe state is reached (`{ field: twist.twist.linear.x, le: 0.01 }`), and names the field an `early` check measures. The consumer derives how late the safe state is seen: the input's period (the slowest of the topic's `rate` and the subscriber's `min_rate`) + the subscriber's transport, and adds it to the supervised deadline. A run time needs `reached` to judge the settle without knowing the domain. Since v0.3.25 the bare string form (`observes: <node>/<subscriber>`) is deprecated: it reads for one release as `{ input }`, and `migrate` writes the map. Refused on any other budget. |
-| `early` | requirement | since v0.3.1 | A settle's supervision only: the response check, `{ within, decrease }`. The platform arms a second, earlier due, command + `within` + the observation (`observes`), and judges the observed field (`observes.reached.field`) against the value it saw when it armed: met when it has decreased by at least `decrease`, or `reached` holds; a miss starts the same reaction as the settle's. The consumer charges its own overrun row (the level up to the command + `within` + the observation + the detection + the reaction's route and settle) and checks `decrease` against how much the nominal profile changes the field by `within` (`supervised-early`). Refused on any other budget. |
-| `resume` | fact | since v0.3.2 | The reaction hands its output back and resumes it, `{ after }`: once the reaction has run, the path that normally publishes the reaction's output takes it over again when it next runs; if that path then stays silent for `after`, the reaction resumes the output, once and for good. The consumer charges the gap (`after` + this supervision's detection delay) once on every overrun row whose fallback is this reaction (`supervised-fit`). Absent: the reaction keeps its output, and no gap is charged. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `reaction` | fact | safety | since v0.1.61 | The path a miss starts: a path of the budget's own node (as `on_violation.reaction`), else an event chain of the manifest. Exactly one of `reaction` and `enters`. |
+| `enters` | fact | safety | since v0.1.61 | The mode a miss enters; its `reaction:` event chain is what runs. Exactly one of `reaction` and `enters`. |
+| `mechanism` | fact | safety | since v0.1.61 | What checks the budget. Required. `executor`: checked in the spin loop, so the detection waits for the longest callback on that executor, and a stuck callback is not caught (slowness, not a hang). `timer`: an independent timer and thread, which catches both and adds the platform's switch (`supervision.switch`). |
+| `observes` | fact | safety | since v0.1.62 | A settle's supervision only: what the platform watches to see the safe state reached, `{ input, reached }`. `input` is the subscriber it is seen on; `reached` is the predicate on that input's message that holds once the safe state is reached (`{ field: twist.twist.linear.x, le: 0.01 }`), and names the field an `early` check measures. The consumer derives how late the safe state is seen: the input's period (the slowest of the topic's `rate` and the subscriber's `min_rate`) + the subscriber's transport, and adds it to the supervised deadline. A run time needs `reached` to judge the settle without knowing the domain. Since v0.3.25 the bare string form (`observes: <node>/<subscriber>`) is deprecated: it reads for one release as `{ input }`, and `migrate` writes the map. Refused on any other budget. |
+| `early` | requirement | safety | since v0.3.1 | A settle's supervision only: the response check, `{ within, decrease }`. The platform arms a second, earlier due, command + `within` + the observation (`observes`), and judges the observed field (`observes.reached.field`) against the value it saw when it armed: met when it has decreased by at least `decrease`, or `reached` holds; a miss starts the same reaction as the settle's. The consumer charges its own overrun row (the level up to the command + `within` + the observation + the detection + the reaction's route and settle) and checks `decrease` against how much the nominal profile changes the field by `within` (`supervised-early`). Refused on any other budget. |
+| `resume` | fact | safety | since v0.3.2 | The reaction hands its output back and resumes it, `{ after }`: once the reaction has run, the path that normally publishes the reaction's output takes it over again when it next runs; if that path then stays silent for `after`, the reaction resumes the output, once and for good. The consumer charges the gap (`after` + this supervision's detection delay) once on every overrun row whose fallback is this reaction (`supervised-fit`). Absent: the reaction keeps its output, and no gap is charged. |
 
 ## `links.<name>`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `max_transport` | requirement | since v0.3.4 | The bound on one message's transport across the link, from the publish to the subscriber's take. Required. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case: state it measured, with `source: { measured: { max, n, margin, run } }` (`link-unsourced` otherwise). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`. |
-| `clock` | fact | since v0.3.4 | `synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. |
-| `monitor` |  | **removed** | Removed in v0.3.15: it was parsed and read by nothing (play_launch phase 97 P5, a runtime link monitor, was not adopted). A link's bound is measured and sourced, and `check --against` holds it against runs; a fault on the link is detected by the receiver's own silence detector. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `max_transport` | requirement | core | since v0.3.4 | The bound on one message's transport across the link, from the publish to the subscriber's take. Required. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case: state it measured, with `source: { measured: { max, n, margin, run } }` (`link-unsourced` otherwise). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`. |
+| `clock` | fact | core | since v0.3.4 | `synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. |
+| `monitor` |  | core | **removed** | Removed in v0.3.15: it was parsed and read by nothing (play_launch phase 97 P5, a runtime link monitor, was not adopted). A link's bound is measured and sourced, and `check --against` holds it against runs; a fault on the link is detected by the receiver's own silence detector. |
 
 ## `<budget>.supervise.resume`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `after` | fact | since v0.3.2 | How long the handed-back output may stay silent before the reaction resumes it: `<n> periods` of the path that publishes the reaction's output in the normal case (the consumer reads its timer's period), or a duration. Positive. Required. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `after` | fact | safety | since v0.3.2 | How long the handed-back output may stay silent before the reaction resumes it: `<n> periods` of the path that publishes the reaction's output in the normal case (the consumer reads its timer's period), or a duration. Positive. Required. |
 
 ## `safe_state.settle.supervise.early`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `within` | requirement | since v0.3.1 | When the check runs, from the safe state's command (a duration, positive). Past the settle's `response` and before the settle's end; the observation is added, as on the settle's own due. Required. |
-| `decrease` | requirement | since v0.3.25 | The least the observed field must have decreased by `within`, against the value the platform saw when it armed: a quantity with its unit, in the field's dimension (`0.25 m/s` for a speed), positive. The consumer refuses a `decrease` above what the nominal profile changes the field by `within` (an extension's `derive settle.speed_lost`, as `vehicle.braking` 1.1 states, for a speed), which would call a nominal stop a fault. Required. |
-| `drop` |  | **removed** | Renamed `decrease:` in v0.3.25 and refused since v0.3.27 (phase 104 S3): the response check measures the observed field, which need not be a speed (`decrease: 0.15 m/s`). `play_launch migrate <contract> --write` rewrites it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `within` | requirement | safety | since v0.3.1 | When the check runs, from the safe state's command (a duration, positive). Past the settle's `response` and before the settle's end; the observation is added, as on the settle's own due. Required. |
+| `decrease` | requirement | safety | since v0.3.25 | The least the observed field must have decreased by `within`, against the value the platform saw when it armed: a quantity with its unit, in the field's dimension (`0.25 m/s` for a speed), positive. The consumer refuses a `decrease` above what the nominal profile changes the field by `within` (an extension's `derive settle.speed_lost`, as `vehicle.braking` 1.1 states, for a speed), which would call a nominal stop a fault. Required. |
+| `drop` |  | safety | **removed** | Renamed `decrease:` in v0.3.25 and refused since v0.3.27 (phase 104 S3): the response check measures the observed field, which need not be a speed (`decrease: 0.15 m/s`). `play_launch migrate <contract> --write` rewrites it. |
 
 ## `safe_state.settle.supervise.observes`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `input` | fact | since v0.3.25 | The subscriber the safe state is seen on, `<node>/<subscriber>` of this manifest. Required. |
-| `reached` | fact | since v0.3.25 | The predicate on the input's message that holds once the safe state is reached, in the grammar of `when:` (`{ field, <op>: <constant> }`). Its `field` is also the field an `early` check measures. Optional for the static checks; a run time judges the settle by it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `input` | fact | safety | since v0.3.25 | The subscriber the safe state is seen on, `<node>/<subscriber>` of this manifest. Required. |
+| `reached` | fact | safety | since v0.3.25 | The predicate on the input's message that holds once the safe state is reached, in the grammar of `when:` (`{ field, <op>: <constant> }`). Its `field` is also the field an `early` check measures. Optional for the static checks; a run time judges the settle by it. |
 
 ## `acknowledged[]`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `rule` | meta | since v0.2.3 | The rule id of the finding, as the diagnostic prints it (`reaction-unguarded`). Required, non-empty. |
-| `at` | meta | since v0.2.3 | The dotted path the diagnostic reports (`hazards.<h>.reaction`; `check --format json` prints it as `path`). Required, non-empty. Two entries naming the same rule and path are refused. |
-| `reason` | meta | since v0.2.3 | Why the finding is kept, printed beside it. Required, non-empty. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `rule` | meta | core | since v0.2.3 | The rule id of the finding, as the diagnostic prints it (`reaction-unguarded`). Required, non-empty. |
+| `at` | meta | core | since v0.2.3 | The dotted path the diagnostic reports (`hazards.<h>.reaction`; `check --format json` prints it as `path`). Required, non-empty. Two entries naming the same rule and path are refused. |
+| `reason` | meta | core | since v0.2.3 | Why the finding is kept, printed beside it. Required, non-empty. |
 
 ## `cli.<endpoint>.on_timeout`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `enters` | meta | since v0.3.19 | The mode the call falls to when the wait passes. Without `retry:`. Exactly one of `enters` and `reaction`. |
-| `reaction` | meta | since v0.2.5 | The event chain that runs when the wait passes. Without `retry:`. A mode named here is the pre-v0.3.19 spelling of `enters:` (`deprecated-spelling`; `play_launch migrate` rewrites it). |
-| `retry` | fact | since v0.2.5 | The code asks again: `{ attempts, backoff }`. Sound only when every server declares `idempotent: true` (`call-retry-not-idempotent`), and bounded only with `attempts` and `then:` (`call-retry-unbounded`). |
-| `then` | meta | since v0.2.5 | What the code does after the last attempt, `{ enters: <mode> }` or `{ reaction: <event chain> }`. Only beside `retry:`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `enters` | meta | core | since v0.3.19 | The mode the call falls to when the wait passes. Without `retry:`. Exactly one of `enters` and `reaction`. |
+| `reaction` | meta | core | since v0.2.5 | The event chain that runs when the wait passes. Without `retry:`. A mode named here is the pre-v0.3.19 spelling of `enters:` (`deprecated-spelling`; `play_launch migrate` rewrites it). |
+| `retry` | fact | core | since v0.2.5 | The code asks again: `{ attempts, backoff }`. Sound only when every server declares `idempotent: true` (`call-retry-not-idempotent`), and bounded only with `attempts` and `then:` (`call-retry-unbounded`). |
+| `then` | meta | core | since v0.2.5 | What the code does after the last attempt, `{ enters: <mode> }` or `{ reaction: <event chain> }`. Only beside `retry:`. |
 
 ## `cli.<endpoint>.on_timeout.retry`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `attempts` | fact | since v0.2.5 | The tries in all, the first included (>= 1). Absent: the code retries without a bound. |
-| `backoff` | fact | since v0.2.5 | The wait between two tries (a duration, `$(param …)`-capable). |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `attempts` | fact | core | since v0.2.5 | The tries in all, the first included (>= 1). Absent: the code retries without a bound. |
+| `backoff` | fact | core | since v0.2.5 | The wait between two tries (a duration, `$(param …)`-capable). |
 
 ## `on_rejected / on_timeout.then`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `enters` | meta | since v0.3.19 | The mode the call falls to. Exactly one of `enters` and `reaction` is required. |
-| `reaction` | meta | since v0.2.5 | The event chain that runs. A mode named here is the pre-v0.3.19 spelling of `enters:` (`deprecated-spelling`; `play_launch migrate` rewrites it). |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `enters` | meta | core | since v0.3.19 | The mode the call falls to. Exactly one of `enters` and `reaction` is required. |
+| `reaction` | meta | core | since v0.2.5 | The event chain that runs. A mode named here is the pre-v0.3.19 spelling of `enters:` (`deprecated-spelling`; `play_launch migrate` rewrites it). |
 
 ## `topics.<name>.external (map form)`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `side` | meta | since v0.3.13 | Which side is external: pub | sub | both. Required. |
-| `on_silence` | fact | since v0.3.13 | What the external consumer does when the topic goes quiet: `{ after: <d> }`, it reaches its safe state by itself after `after` of silence. Only with an external `sub` side. Without it, silence on a commanded topic is `final-element-silent`. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `side` | meta | safety | since v0.3.13 | Which side is external: pub | sub | both. Required. |
+| `on_silence` | fact | safety | since v0.3.13 | What the external consumer does when the topic goes quiet: `{ after: <d> }`, it reaches its safe state by itself after `after` of silence. Only with an external `sub` side. Without it, silence on a commanded topic is `final-element-silent`. |
 
 ## `topics.<name>.external.on_silence`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `after` | fact | since v0.3.13 | Silence after which the external consumer is in its safe state. A positive duration. Required. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `after` | fact | safety | since v0.3.13 | Silence after which the external consumer is in its safe state. A positive duration. Required. |
 
 ## `hazards.<name>.requirement`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `id` | meta | since v0.3.13 | The requirement's id in the hazard analysis (`R1`, `SG-04`). Required, non-empty. |
-| `source` | meta | since v0.3.13 | Where the requirement is written (`HARA rev 3, section 4.2`), or the evidence for it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `id` | meta | safety | since v0.3.13 | The requirement's id in the hazard analysis (`R1`, `SG-04`). Required, non-empty. |
+| `source` | meta | safety | since v0.3.13 | Where the requirement is written (`HARA rev 3, section 4.2`), or the evidence for it. |
 
 ## `independence[]`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `of` | meta | since v0.3.13 | The nodes or capabilities that must be independent, pairwise. At least two. |
-| `not_sharing` | requirement | since v0.3.13 | The deployment facts no two of them share: process | container | cpus. At least one. A host is not one: one resolved model runs on one host. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `of` | meta | safety | since v0.3.13 | The nodes or capabilities that must be independent, pairwise. At least two. |
+| `not_sharing` | requirement | safety | since v0.3.13 | The deployment facts no two of them share: process | container | cpus. At least one. A host is not one: one resolved model runs on one host. |
 
 ## `trigger.timer.rate (map form)`
 
-| key | kind | status | meaning |
-|---|---|---|---|
-| `value` | fact | since v0.1.61 | The rate, Hz. Required; greater than zero. |
-| `source` | meta | since v0.1.61 | Where the rate comes from, as a budget's `source:`. `allocated`: chosen inside the range the consumer derives, which refuses a period outside it. |
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `value` | fact | core | since v0.1.61 | The rate, Hz. Required; greater than zero. |
+| `source` | meta | core | since v0.1.61 | Where the rate comes from, as a budget's `source:`. `allocated`: chosen inside the range the consumer derives, which refuses a period outside it. |
 
 ## Bounds
 
@@ -562,15 +565,7 @@ The consumer that holds the launch tree evaluates every reference per scope inst
 
 ## Integrity level to criticality
 
-A node a hazard reaches (it feeds, detects for, reacts for, or commands for the hazard) takes a scheduling criticality from the hazard's `integrity`, the MAX over every hazard that reaches it. The first entry of the scale is "no safety requirement" and derives nothing; the other `n` entries split into three buckets by `ceil(3 rank / n)` (1 low, 2 medium, 3 high). A written `criticality` on such a node is an error; on a node no hazard reaches it stands. The default scale (no profile named by `use:`):
+A node a hazard reaches (it feeds, detects for, reacts for, or commands for the hazard) takes a scheduling criticality from the hazard's `integrity`, the MAX over every hazard that reaches it. A written `criticality` on such a node is an error; on a node no hazard reaches it stands.
 
-| integrity | criticality |
-|---|---|
-| `QM` | none |
-| `ASIL_A` | low |
-| `ASIL_B` | medium |
-| `ASIL_C` | high |
-| `ASIL_D` | high |
-
-A contract that uses a profile (phase 91 E6; `use: { iec61508: "^1" }`) draws integrity levels from the profile's `integrity_scale` and takes each level's criticality from the profile's `criticality` map, stated level by level, instead of the split above. Reference profiles ship with the checker: `iso26262`, `iec61508`, `iec61511`, `do178c`, `iec62304`, `iso13849`, `en50129` (`iso26262` is the default scale and map above).
+The scale and the map are a profile's (phase 91 E6), named in `use:` (`use: { iso26262: "^1" }`): the hazard's `integrity` is a level of the profile's `integrity_scale`, and the profile's `criticality` map states, level by level, the criticality each derives. The first entry of a scale is "no safety requirement" and derives nothing. No scale is part of the core grammar. Reference profiles ship with the checker: `iso26262`, `iec61508`, `iec61511`, `do178c`, `iec62304`, `iso13849`, `en50129`.
 

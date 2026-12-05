@@ -1969,6 +1969,7 @@ event_chains:
 |------|---------|
 | `{ timer: { rate: <f64> } }` | Periodic self-clocked callback. `rate` must be > 0. |
 | `{ timer: { rate: <f64>, jitter: <dur> } }` | The same, with the timer's measured release jitter (v0.1.49): a tick may be released up to `jitter` late, less than one period. |
+| `{ timer: { period: <dur> } }` | The same timer stated by its period (v0.3.31): one of `rate` and `period`. A timer whose node reads the period from a parameter writes `period: $(param period_s) s`; one that reads the rate, `rate: $(param update_rate) Hz`. The older `param:`/`period_param:` beside a written rate are deprecated (v0.3.31), and `migrate` rewrites them to these. |
 | `{ input: [ep, ...] }` | Message-driven; caused by these input endpoint/topic names. |
 | `once` | Published once (startup latch); scheduling-irrelevant. |
 | `aperiodic` (`spontaneous` before v0.3.7) | Caused outside the graph (operator, network, hardware); event-like. | <!-- terms: allow -->
@@ -2363,12 +2364,13 @@ A node takes the **max** over the hazards that reach it, ranked by
 position in the scale — never a sum. `sched_derive` reads the
 derivation before any label.
 
-The map from a severity to a criticality is grammar, stated in
-`types/src/severity.rs` and printed in the format reference ("Severity to
-criticality"): the scale's first entry derives nothing, and the other `n`
-entries split into thirds by `ceil(3 rank / n)` (1 `low`, 2 `medium`, 3
-`high`). On the default scale: QM none, ASIL_A `low`, ASIL_B `medium`,
-ASIL_C and ASIL_D `high`.
+The scale and the map from an integrity level to a criticality are a
+profile's, named in `use:` (format reference, "Integrity level to
+criticality"); no scale is part of the core grammar (v0.3.31). The scale's
+first entry derives nothing, and a profile states each other level's
+criticality. `iso26262` maps QM to none, ASIL_A to `low`, ASIL_B to
+`medium`, ASIL_C and ASIL_D to `high`: the split into thirds by
+`ceil(3 rank / n)` (`types/src/integrity.rs`).
 
 Where a hazard reaches the node, a written label is an **error** (v0.1.59;
 info and warning before): `derivable-criticality` when it agrees with the

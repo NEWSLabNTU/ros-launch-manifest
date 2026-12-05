@@ -2324,7 +2324,7 @@ mod tests {
     }
 }
 
-/// A key or value written under a spelling the S3 rename release replaced
+/// A key or value written under a spelling a rename or a move replaced
 /// (see [`Manifest::deprecated_spellings`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeprecatedSpelling {
@@ -2334,4 +2334,9 @@ pub struct DeprecatedSpelling {
     pub old: &'static str,
     /// What to write instead.
     pub new: &'static str,
+    /// Why, for a key that is not renamed but moves elsewhere or is written
+    /// another way (play_launch phase 107): one sentence the consumer
+    /// prints after the replacement. Empty for a plain rename, whose
+    /// message needs nothing more.
+    pub note: &'static str,
 }

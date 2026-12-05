@@ -270,6 +270,13 @@ pub fn parse_profile(text: &str) -> Result<Profile, String> {
     })
 }
 
+/// The reference profile named `name` (`iso26262`), parsed. Where ISO
+/// 26262's ASIL scale and map live since v0.3.31 (play_launch phase 107
+/// A2): a consumer that needs them reads this profile.
+pub fn reference_named(name: &str) -> Option<Profile> {
+    reference().into_iter().find(|p| p.name == name)
+}
+
 /// The reference profiles, parsed.
 pub fn reference() -> Vec<Profile> {
     REFERENCE
@@ -281,7 +288,7 @@ pub fn reference() -> Vec<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integrity::{DEFAULT_INTEGRITY_LEVELS, criticality_map};
+    use crate::integrity::criticality_map;
 
     #[test]
     fn every_reference_profile_parses_and_requires_this_release() {
@@ -306,20 +313,15 @@ mod tests {
         }
     }
 
-    /// The gate's premise: under `iso26262` every derived criticality is
-    /// what the default scale already derives.
+    /// The gate's premise: `iso26262` is ISO 26262's ASIL list, mapped by
+    /// the even split (what the core default was before v0.3.31).
     #[test]
-    fn iso26262_is_the_default_scale_and_map() {
-        let p = reference()
-            .into_iter()
-            .find(|p| p.name == "iso26262")
-            .unwrap();
-        assert_eq!(p.scale, DEFAULT_INTEGRITY_LEVELS.map(String::from));
-        let default: Vec<_> = criticality_map(&DEFAULT_INTEGRITY_LEVELS)
-            .into_iter()
-            .map(|(_, c)| c)
-            .collect();
-        assert_eq!(p.criticality, default);
+    fn iso26262_is_the_asil_scale_and_the_even_split() {
+        let p = reference_named("iso26262").unwrap();
+        let asil = ["QM", "ASIL_A", "ASIL_B", "ASIL_C", "ASIL_D"];
+        assert_eq!(p.scale, asil.map(String::from));
+        let split: Vec<_> = criticality_map(&asil).into_iter().map(|(_, c)| c).collect();
+        assert_eq!(p.criticality, split);
     }
 
     #[test]

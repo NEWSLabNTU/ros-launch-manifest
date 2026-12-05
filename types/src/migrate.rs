@@ -264,6 +264,24 @@ pub const REWRITES: &[Rewrite] = &[
         find: early_decrease,
     },
     Rewrite {
+        id: "timer-param-read",
+        unit: "107 A4",
+        since: "0.3.31",
+        from: "trigger: { timer: { rate: 10Hz, param: <p> } }; trigger: { timer: { rate: 2Hz, period_param: <p> } }",
+        to: "trigger: { timer: { rate: $(param <p>) Hz } }; trigger: { timer: { period: $(param <p>) s } }",
+        when: "the rate is written as a plain frequency (or already reads the same parameter); the map form `{ value, source }` is left for a hand edit. The written number is dropped: the rate is the launch tree's value from then on, so a node the launch tree does not start, or a parameter no launch source sets, is `param-node-unknown`/`param-unset` where the old form reported `timer-param` or nothing",
+        find: timer_param_read,
+    },
+    Rewrite {
+        id: "contract-reservation",
+        unit: "107 A1",
+        since: "0.3.31",
+        from: "nodes.<n>.sub.<e>.budget / budget_period; nodes.<n>.srv.<e>.budget / budget_period",
+        to: "the target's platform file: `overrides.<node>: { budget }` beside `reservations:` (by hand)",
+        when: "never written: reported only, since the contract does not say which target's platform file the reservation belongs in",
+        find: contract_reservation,
+    },
+    Rewrite {
         id: "rule-id-renamed",
         unit: "98",
         since: "0.3.3",
@@ -1756,6 +1774,132 @@ fn tolerance_sync(doc: &Doc) -> Vec<Edit> {
         }
     }
     out
+}
+
+/// play_launch phase 107 A4 (v0.3.31): a timer's `param: <p>` beside a
+/// written rate becomes `rate: $(param <p>) Hz`, and `period_param: <p>`
+/// becomes `period: $(param <p>) s` in place of the rate.
+fn timer_param_read(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "timer-param-read";
+    let mut out = Vec::new();
+    for (level, y) in manifest_levels(doc) {
+        let Some(nodes) = y["nodes"].as_hash() else {
+            continue;
+        };
+        for (nk, node) in nodes {
+            let Some(nname) = key_str(nk) else { continue };
+            let Some(paths) = node["paths"].as_hash() else {
+                continue;
+            };
+            for (pk, p) in paths {
+                let Some(pname) = key_str(pk) else { continue };
+                let timer = &p["trigger"]["timer"];
+                let (old_key, new_key, unit) = if !timer["param"].is_badvalue() {
+                    ("param", "rate", "Hz")
+                } else if !timer["period_param"].is_badvalue() {
+                    ("period_param", "period", "s")
+                } else {
+                    continue;
+                };
+                let tpath = with(
+                    &level,
+                    &["nodes", &nname, "paths", &pname, "trigger", "timer"],
+                );
+                let kpath = with(&tpath, &[old_key]);
+                let dotted = kpath.join(".");
+                let Some(param) = key_str(&timer[old_key]) else {
+                    doc.skip(
+                        ID,
+                        &dotted,
+                        "the parameter is not a plain name: rewrite by hand",
+                    );
+                    continue;
+                };
+                let read = format!("$(param {param}) {unit}");
+                let rpath = with(&tpath, &["rate"]);
+                let mut mine = Vec::new();
+                match &timer["rate"] {
+                    Yaml::String(t) if crate::values::is_reference(t) => {
+                        if new_key != "rate" || t.trim() != read {
+                            doc.skip(
+                                ID,
+                                &dotted,
+                                "the rate already reads the launch tree, and not this parameter: \
+                                 keep one and delete the other by hand",
+                            );
+                            continue;
+                        }
+                    }
+                    Yaml::String(_) => {
+                        let Some(r) = doc.key(&rpath) else {
+                            doc.skip(ID, &dotted, "key token not found");
+                            continue;
+                        };
+                        let vs = doc.value_start(&r);
+                        let in_flow = doc.flow.contains(&rpath)
+                            || doc.src[..r.start].trim_end().ends_with(['{', ',']);
+                        let ve = doc.inline_value_end(vs, in_flow);
+                        let end = vs + doc.src[vs..ve].trim_end().len();
+                        if end <= vs {
+                            doc.skip(
+                                ID,
+                                &dotted,
+                                "the rate is not written inline: rewrite by hand",
+                            );
+                            continue;
+                        }
+                        if new_key != "rate" {
+                            let refs: Vec<&str> = rpath.iter().map(String::as_str).collect();
+                            let Some(e) = doc.rename_key(ID, &refs, new_key) else {
+                                continue;
+                            };
+                            mine.push(e);
+                        }
+                        mine.push(doc.edit(ID, &dotted, vs..end, read.clone()));
+                    }
+                    _ => {
+                        doc.skip(
+                            ID,
+                            &dotted,
+                            "the rate is not a plain frequency (the `{ value, source }` form, or \
+                             absent): rewrite by hand",
+                        );
+                        continue;
+                    }
+                }
+                let Some(del) = doc.entry_range(&kpath) else {
+                    doc.skip(ID, &dotted, "cannot delete the key");
+                    continue;
+                };
+                mine.push(doc.edit(ID, &dotted, del, String::new()));
+                out.extend(mine);
+            }
+        }
+    }
+    out
+}
+
+/// play_launch phase 107 A1 (v0.3.31): a subscriber's or a server's
+/// `budget`/`budget_period` is a reservation, which belongs in the target's
+/// platform file. Reported, never written.
+fn contract_reservation(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "contract-reservation";
+    for side in ["sub", "srv"] {
+        for (path, ep) in endpoint_maps(doc, side) {
+            for key in ["budget", "budget_period"] {
+                if !ep[key].is_badvalue() {
+                    doc.skip(
+                        ID,
+                        &with(&path, &[key]).join("."),
+                        "a reservation is the target's platform file's: move it to \
+                         `overrides.<node>: { budget }` beside `reservations:` by hand, then \
+                         delete it here",
+                    );
+                }
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// A link name derived from `base`, not yet taken in `taken`.
@@ -3934,6 +4078,45 @@ nodes:
         assert_eq!(m.skipped.len(), 1, "{:?}", m.skipped);
         assert!(
             m.skipped[0].contains("includes.sub.hazards.g.guards"),
+            "{:?}",
+            m.skipped
+        );
+    }
+
+    /// play_launch phase 107 A4: a timer's `param` and `period_param` become
+    /// the read form, block and flow; a rate in the map form, or one
+    /// reading another parameter, is left. The output reads with no
+    /// deprecated spelling.
+    #[test]
+    fn a_timer_param_becomes_the_read_form() {
+        let src = "version: 1\nnodes:\n  n:\n    paths:\n      tick:\n        trigger: { timer: { rate: 10Hz, param: update_rate, jitter: 2ms } }\n        output: [b]\n      slow:\n        trigger:\n          timer:\n            rate: 2Hz\n            period_param: period_s   # seconds\n        output: [b]\n      last:\n        trigger: { timer: { rate: 5Hz, param: r } }\n        output: [b]\n      kept:\n        trigger: { timer: { rate: { value: 4Hz, source: allocated }, param: k } }\n        output: [b]\n    pub:\n      b: {}\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "version: 1\nnodes:\n  n:\n    paths:\n      tick:\n        trigger: { timer: { rate: $(param update_rate) Hz, jitter: 2ms } }\n        output: [b]\n      slow:\n        trigger:\n          timer:\n            period: $(param period_s) s\n        output: [b]\n      last:\n        trigger: { timer: { rate: $(param r) Hz } }\n        output: [b]\n      kept:\n        trigger: { timer: { rate: { value: 4Hz, source: allocated }, param: k } }\n        output: [b]\n    pub:\n      b: {}\n"
+        );
+        assert!(
+            m.edits.iter().all(|e| e.rewrite == "timer-param-read"),
+            "{:?}",
+            m.edits
+        );
+        assert_eq!(m.skipped.len(), 1, "{:?}", m.skipped);
+        assert!(m.skipped[0].contains("paths.kept"), "{:?}", m.skipped);
+        assert!(!run(&m.output).changed());
+    }
+
+    /// play_launch phase 107 A1: a contract's reservation is reported, and
+    /// nothing is written.
+    #[test]
+    fn a_contract_reservation_is_reported_not_moved() {
+        let src = "version: 1\nnodes:\n  n:\n    sub:\n      a: { budget: 2ms, budget_period: 100ms }\n    srv:\n      t: { max_response: 5ms, budget: 1ms, budget_period: 20ms }\n";
+        let m = run(src);
+        assert!(!m.changed(), "{:?}", m.edits);
+        assert_eq!(m.skipped.len(), 4, "{:?}", m.skipped);
+        assert!(
+            m.skipped
+                .iter()
+                .all(|s| s.starts_with("contract-reservation:")),
             "{:?}",
             m.skipped
         );

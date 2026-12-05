@@ -239,6 +239,69 @@ pub struct Field {
     pub canonical: &'static str,
     /// One line, used to generate the Format Reference.
     pub doc: &'static str,
+    /// Which layer of the grammar the key belongs to (play_launch phase 107
+    /// E): the core every contract may use, or the functional-safety layer
+    /// a contract without a hazard analysis never needs. See [`Layer`].
+    pub layer: Layer,
+}
+
+/// The layer of the grammar a key belongs to (play_launch phase 107 E).
+///
+/// The functional-safety vocabulary (hazards, capabilities, modes,
+/// independence, a subscriber's fault reaction, a path's safe state and its
+/// supervision) is shared across ISO 26262, IEC 61508 and ISO 3691-4, so it
+/// is not one application's and cannot be an extension: an extension may
+/// not add rules, and this vocabulary is mostly rules. It is one use case's,
+/// though, and this column says so: the format reference prints it, so a
+/// reader without a hazard analysis can skip the safety rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// Entities, wiring, path facts, bounds, QoS, links, provenance, values:
+    /// what any contract may state.
+    Core,
+    /// The functional-safety layer.
+    Safety,
+}
+
+impl Layer {
+    /// The name the format reference prints.
+    pub fn label(self) -> &'static str {
+        match self {
+            Layer::Core => "core",
+            Layer::Safety => "safety",
+        }
+    }
+}
+
+impl Context {
+    /// The layer of every key in this context, for a context that is wholly
+    /// one layer; a mixed context ([`Context::Manifest`],
+    /// [`Context::Endpoint`], [`Context::Path`], [`Context::Budget`]) is
+    /// core, and its safety keys are marked row by row ([`safety`]).
+    pub const fn layer(self) -> Layer {
+        match self {
+            Context::Mode
+            | Context::Hazard
+            | Context::HazardMonitor
+            | Context::OnViolation
+            | Context::SafeState
+            | Context::Function
+            | Context::Predicate
+            | Context::Exit
+            | Context::Advance
+            | Context::DwellRange
+            | Context::Settle
+            | Context::Supervise
+            | Context::SuperviseEarly
+            | Context::SuperviseResume
+            | Context::SuperviseObserves
+            | Context::External
+            | Context::OnSilence
+            | Context::Requirement
+            | Context::Independence => Layer::Safety,
+            _ => Layer::Core,
+        }
+    }
 }
 
 /// What a key STATES. The rule of `contract-primitives.md`: a contract
@@ -279,6 +342,7 @@ const fn live(key: &'static str, context: Context, kind: Kind, doc: &'static str
         kind,
         canonical: "",
         doc,
+        layer: context.layer(),
     }
 }
 
@@ -291,10 +355,10 @@ const fn alias(key: &'static str, context: Context, canonical: &'static str) -> 
         kind: Kind::Meta,
         canonical,
         doc: "Deprecated spelling.",
+        layer: context.layer(),
     }
 }
 
-#[allow(dead_code)] // the next deprecation's
 const fn deprecated(
     key: &'static str,
     context: Context,
@@ -308,6 +372,7 @@ const fn deprecated(
         kind: Kind::Meta,
         canonical: replacement,
         doc,
+        layer: context.layer(),
     }
 }
 
@@ -319,6 +384,18 @@ const fn removed(key: &'static str, context: Context, doc: &'static str) -> Fiel
         kind: Kind::Meta,
         canonical: "",
         doc,
+        layer: context.layer(),
+    }
+}
+
+/// A key of the safety layer in a context that is otherwise core
+/// ([`Context::layer`]): `hazards`, `capabilities`, `modes` and
+/// `independence` at a manifest level, a subscriber's `on_violation`, a
+/// path's `safe_state`, and a budget's `supervise`.
+const fn safety(f: Field) -> Field {
+    Field {
+        layer: Layer::Safety,
+        ..f
     }
 }
 
@@ -396,35 +473,35 @@ pub const FIELDS: &[Field] = &[
         Kind::Meta,
         "Event chains: end-to-end requirements naming two topics and a budget (AUTOSAR TIMEX's `TimingDescriptionEventChain`: a latency from stimulus to response). The route between the ends is derived from the nodes' paths, never written. `paths:` before v0.3.20, the word a node's internal paths keep.",
     ),
-    live(
+    safety(live(
         "hazards",
         Context::Manifest,
         Kind::Meta,
         "Hazards: what is watched, how long the system has, and which path reaches the safe state.",
-    ),
+    )),
     removed(
         "functions",
         Context::Manifest,
         "Renamed `capabilities:` in v0.3.19 and refused since v0.3.27 (phase 104 S3): it is a monitored capability, not IEC 61508's safety function. `play_launch migrate <contract> --write` rewrites it.",
     ),
-    live(
+    safety(live(
         "capabilities",
         Context::Manifest,
         Kind::Meta,
         "Named capabilities: what a set of topics together provides, available while its topics are and lost when a fault removes them (capability monitoring in the automated-driving literature; `functions:` before v0.3.19). A mode `requires` capabilities; a hazard may monitor one by name.",
-    ),
-    live(
+    )),
+    safety(live(
         "modes",
         Context::Manifest,
         Kind::Meta,
         "Operational modes: what each requires, and the fallback sequence (the ordered degradation levels) to fall to when it is lost.",
-    ),
-    live(
+    )),
+    safety(live(
         "independence",
         Context::Manifest,
         Kind::Requirement,
         "Independence requirements, a list of `{ of, not_sharing }`: the nodes or capabilities in `of` share none of the deployment facts in `not_sharing`, pairwise (`independence-violated`). Freedom from interference between nodes of different integrity in one process is derived, with no key (`interference-shared-process`).",
-    ),
+    )),
     removed(
         "severity_levels",
         Context::Manifest,
@@ -620,12 +697,12 @@ pub const FIELDS: &[Field] = &[
         Context::Endpoint,
         "Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
     ),
-    live(
+    safety(live(
         "on_violation",
         Context::Endpoint,
         Kind::Requirement,
         "The reaction this subscriber owes when its assumption is violated.",
-    ),
+    )),
     removed(
         "ingress",
         Context::Endpoint,
@@ -643,17 +720,17 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "Subscriber: the least time between two arrivals. Its callback is then a sporadic task (T_min). An event input with no rate bound, no `min_interarrival` and no `budget` is unanalysable: a consumer that supervises a deadline refuses it. Refused under `pub:`/`cli:`, and above `1 / min_rate_hz`.",
     ),
-    live(
+    deprecated(
         "budget",
         Context::Endpoint,
-        Kind::Requirement,
-        "Subscriber: the execution time its callback may use per `budget_period`. Its callback is then served (a server of budget Q per period P, analysed as a periodic task). Requires `budget_period`, and may not exceed it. Refused under `pub:`/`cli:`.",
+        "overrides.<node>.budget (platform file)",
+        "Deprecated in v0.3.31 (play_launch phase 107 A1): a server of budget Q per period P is a reservation, which is how a realizer runs the callback, not what the code does or must achieve. A reservation is the platform file's (`overrides.<node>.budget`, beside `reservations:`), one per target. Read this release (the model still carries it), and refused later; `play_launch migrate` reports it and writes nothing, because the contract cannot say which target's platform file.",
     ),
-    live(
+    deprecated(
         "budget_period",
         Context::Endpoint,
-        Kind::Requirement,
-        "Subscriber: the server period P of `budget`. Only beside `budget`.",
+        "overrides.<node>.budget (platform file)",
+        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1): the server period P of a reservation is the platform file's.",
     ),
     live(
         "call",
@@ -719,17 +796,17 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "The least time between two requests. The server's callback is then a sporadic task (T_min). See `min_interarrival` on a subscriber.",
     ),
-    live(
+    deprecated(
         "budget",
         Context::SrvEndpoint,
-        Kind::Requirement,
-        "The execution time the server's callback may use per `budget_period` (a served callback). Requires `budget_period`, and may not exceed it.",
+        "overrides.<node>.budget (platform file)",
+        "Deprecated in v0.3.31 (play_launch phase 107 A1): a served callback's reservation is the platform file's. See `budget` on a subscriber.",
     ),
-    live(
+    deprecated(
         "budget_period",
         Context::SrvEndpoint,
-        Kind::Requirement,
-        "The server period P of `budget`. Only beside `budget`.",
+        "overrides.<node>.budget (platform file)",
+        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1).",
     ),
     live(
         "idempotent",
@@ -992,12 +1069,12 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "Best-case latency. Exists so that `max_jitter` is falsifiable.",
     ),
-    live(
+    safety(live(
         "safe_state",
         Context::Path,
         Kind::Fact,
         "What this path produces when it is a reaction: the endpoint it commands, and the plant's settle time.",
-    ),
+    )),
     live(
         "miss",
         Context::Path,
@@ -1032,7 +1109,7 @@ pub const FIELDS: &[Field] = &[
         "rate",
         Context::TriggerTimer,
         Kind::Fact,
-        "Timer rate. Required, and must be greater than zero. A frequency with its unit (`10Hz`; a bare number is refused), or the map form `{ value, source }` (since v0.1.61) to say where the rate comes from: `source: allocated` lets the consumer refuse a period outside the range it derives. A reference the checker cannot evaluate (`$(param rate) Hz` with no launch tree) still makes the path timer-triggered; only the period is unknown, and a rule that needs it says the comparison was not made. `rate_hz` (a number of Hz) before v0.3.21.",
+        "Timer rate. Required unless `period` is written (one of the two, since v0.3.31), and must be greater than zero. A frequency with its unit (`10Hz`; a bare number is refused), or the map form `{ value, source }` (since v0.1.61) to say where the rate comes from: `source: allocated` lets the consumer refuse a period outside the range it derives. A reference the checker cannot evaluate (`$(param rate) Hz` with no launch tree) still makes the path timer-triggered; only the period is unknown, and a rule that needs it says the comparison was not made. `rate_hz` (a number of Hz) before v0.3.21.",
     ),
     live(
         "jitter",
@@ -1041,16 +1118,22 @@ pub const FIELDS: &[Field] = &[
         "Release jitter: how late a tick may be released after its nominal instant, measured (a duration, less than one period). A reaction that waits for this timer is charged `period + jitter` (the reaction walk's sampling hop and `dwell-expiry`'s notice) instead of a bare period. Absent: ticks are on time. A budget: the map form `{ duration, source }` applies.",
     ),
     live(
+        "period",
+        Context::TriggerTimer,
+        Kind::Fact,
+        "Timer period, instead of `rate` (one of the two): a duration with its unit (`100ms`), or read from the launch tree (`period: $(param period_s) s`). The trigger is the same timer at `1 / period`.",
+    ),
+    deprecated(
         "param",
         Context::TriggerTimer,
-        Kind::Fact,
-        "The parameter of this path's node that holds the timer's RATE, Hz (`update_rate`). Its resolved launch value must equal `rate_hz` (`timer-param`). At most one of `param` and `period_param`.",
+        "rate: $(param <name>) Hz",
+        "Deprecated in v0.3.31 (play_launch phase 107 A4): the parameter that holds the timer's rate, Hz. The value grammar reads a parameter directly, so the rate is written once: `rate: $(param update_rate) Hz`, which `play_launch migrate` writes.",
     ),
-    live(
+    deprecated(
         "period_param",
         Context::TriggerTimer,
-        Kind::Fact,
-        "The parameter of this path's node that holds the timer's PERIOD, seconds. Its resolved launch value must equal `1 / rate_hz` (`timer-param`).",
+        "period: $(param <name>) s",
+        "Deprecated in v0.3.31 (play_launch phase 107 A4): the parameter that holds the timer's period, seconds. Write `period: $(param period_s) s`, which `play_launch migrate` writes.",
     ),
     // ── sync ──
     live(
@@ -1553,12 +1636,12 @@ pub const FIELDS: &[Field] = &[
         Kind::Meta,
         "Where the budget comes from: `requirement` (chosen: a hazard analysis, a decision, a configured value), `measured` (an observed maximum plus a margin: NOT a bound), `derived` (computed from other numbers of the contract or the image's parameters) or `analysed` (an upper bound from an analysis). `{ measured: { max, n, margin } }` states the observations, and the consumer checks that `max x (1 + margin)`, rounded up to the next ms, reproduces `duration` (`budget-rule`). `allocated` (since v0.1.61): chosen inside a range the consumer derives.",
     ),
-    live(
+    safety(live(
         "supervise",
         Context::Budget,
         Kind::Requirement,
         "The runtime checks the budget while the system runs and a miss starts a fallback: `{ reaction: <path> | enters: <mode>, mechanism: executor | timer }`. The consumer derives the detection delay and checks that the overrun case (the budget + the detection + the fallback's route and settle) fits the hazard's FTTI. A budget's level is derived from this and `source`: analysed -> bound; supervised; measured alone -> unsupervised. Not on a `min_dwell` (a least time).",
-    ),
+    )),
     // -- source: { measured: ... } --
     live(
         "max",
@@ -1896,7 +1979,13 @@ pub fn render_markdown() -> String {
          *meta* is structure, and a **consequence** is computable from the facts — \
          a second copy the graph already knows, kept only where the graph has no \
          answer (an external source). `scripts/derivation_census.py` counts how \
-         often each consequence agrees.\n\n",
+         often each consequence agrees.\n\n\
+         The **layer** column (play_launch phase 107) separates the core grammar \
+         every contract may use from the **safety** layer: hazards, capabilities, \
+         modes, independence, a subscriber's `on_violation`, a path's \
+         `safe_state` and the supervision of a bound. A contract without a hazard \
+         analysis needs no safety row. The layer is not an extension: its keys \
+         carry rules, and an extension may not add rules.\n\n",
     );
 
     let mut contexts: Vec<Context> = FIELDS.iter().map(|f| f.context).collect();
@@ -1904,7 +1993,7 @@ pub fn render_markdown() -> String {
 
     for context in contexts {
         out.push_str(&format!("## `{}`\n\n", context.label()));
-        out.push_str("| key | kind | status | meaning |\n|---|---|---|---|\n");
+        out.push_str("| key | kind | layer | status | meaning |\n|---|---|---|---|---|\n");
         for f in allowed(context) {
             let status = match f.status {
                 Status::Live => "".to_string(),
@@ -1926,8 +2015,12 @@ pub fn render_markdown() -> String {
                 _ => status,
             };
             out.push_str(&format!(
-                "| `{}` | {} | {} | {} |\n",
-                f.key, kind, status, f.doc
+                "| `{}` | {} | {} | {} | {} |\n",
+                f.key,
+                kind,
+                f.layer.label(),
+                status,
+                f.doc
             ));
         }
         out.push('\n');
@@ -2027,14 +2120,24 @@ fn render_bounds() -> String {
 /// stays deprecated past its schedule (`rule_names::overdue`): the five
 /// aliases v0.3.15 removed had been "removed in the next grammar release"
 /// since v0.1.59 and v0.1.60.
-pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[];
+pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[
+    (Context::Endpoint, "budget", "0.3.31"),
+    (Context::Endpoint, "budget_period", "0.3.31"),
+    (Context::SrvEndpoint, "budget", "0.3.31"),
+    (Context::SrvEndpoint, "budget_period", "0.3.31"),
+    (Context::TriggerTimer, "param", "0.3.31"),
+    (Context::TriggerTimer, "period_param", "0.3.31"),
+];
 
 /// Deprecations no row can carry, because the key stays live in another use
 /// (play_launch phase 104 S1: value- and rule-level deprecations are where
 /// the retirement debt hid). `(what, release)`; the same test holds them to
 /// the schedule. A subscriber's `max_transport` is deprecated while a
 /// client's is not, and both are the `Endpoint` row.
-pub const DEPRECATED_USES: &[(&str, &str)] = &[];
+pub const DEPRECATED_USES: &[(&str, &str)] = &[(
+    "`vehicle.braking` resolved from the checker's bundle (`extension::BUNDLED`), not from a file",
+    "0.3.31",
+)];
 
 /// Keys added since v0.1.49, with the release that added each: what the
 /// format reference prints beside them. A column on
@@ -2055,6 +2158,7 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::TriggerTimer, "jitter", "0.1.49"),
     (Context::TriggerTimer, "param", "0.1.58"),
     (Context::TriggerTimer, "period_param", "0.1.58"),
+    (Context::TriggerTimer, "period", "0.3.31"),
     (Context::Settle, "response", "0.1.58"),
     (Context::Budget, "duration", "0.1.58"),
     (Context::Budget, "param", "0.1.58"),
@@ -2329,6 +2433,51 @@ mod tests {
             consequences,
             vec![(Context::Node, "criticality"), (Context::Topic, "rate")]
         );
+    }
+
+    /// play_launch phase 107 E: every row has a layer, a wholly-safety
+    /// context's rows are all safety, and the safety rows of a mixed
+    /// context are exactly the ones listed: a new safety key in a core
+    /// context must be marked, and this list told.
+    #[test]
+    fn every_row_has_its_layer() {
+        for f in FIELDS {
+            if f.context.layer() == Layer::Safety {
+                assert_eq!(
+                    f.layer,
+                    Layer::Safety,
+                    "{}.{} is in a safety context",
+                    f.context.label(),
+                    f.key
+                );
+            }
+        }
+        let mixed: Vec<(Context, &str)> = FIELDS
+            .iter()
+            .filter(|f| f.layer == Layer::Safety && f.context.layer() == Layer::Core)
+            .map(|f| (f.context, f.key))
+            .collect();
+        assert_eq!(
+            mixed,
+            vec![
+                (Context::Manifest, "hazards"),
+                (Context::Manifest, "capabilities"),
+                (Context::Manifest, "modes"),
+                (Context::Manifest, "independence"),
+                (Context::Endpoint, "on_violation"),
+                (Context::Path, "safe_state"),
+                (Context::Budget, "supervise"),
+            ]
+        );
+        let safety = FIELDS
+            .iter()
+            .filter(|f| f.status == Status::Live && f.layer == Layer::Safety)
+            .count();
+        let core = FIELDS
+            .iter()
+            .filter(|f| f.status == Status::Live && f.layer == Layer::Core)
+            .count();
+        assert!(safety > 50 && core > safety, "core {core}, safety {safety}");
     }
 
     /// A key may appear once per context and no more. A duplicate row is how

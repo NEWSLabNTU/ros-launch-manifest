@@ -30,14 +30,20 @@ thread_local! {
     static VALUE_PASS: std::cell::RefCell<ValuePass> = std::cell::RefCell::new(ValuePass::default());
 }
 
-/// An old spelling read for one release (the S3 rename, v0.3.19); the
-/// consumer warns.
+/// An old spelling read for one release; the consumer warns.
 #[allow(dead_code)] // the next rename's
 fn note_spelling(at: String, old: &'static str, new: &'static str) {
+    note_deprecated(at, old, new, "");
+}
+
+/// A deprecated key read for one release, with the sentence that says why
+/// (play_launch phase 107: a key that moves or is written another way, not
+/// a rename); the consumer warns.
+fn note_deprecated(at: String, old: &'static str, new: &'static str, note: &'static str) {
     VALUE_PASS.with(|p| {
         p.borrow_mut()
             .spellings
-            .push(DeprecatedSpelling { at, old, new })
+            .push(DeprecatedSpelling { at, old, new, note })
     });
 }
 
@@ -2580,6 +2586,15 @@ fn parse_arrival_curve(doc: &Yaml, ctx: &str) -> Result<Option<ArrivalCurveDecl>
 /// longer than its period (a server that may run more than all of the time).
 type InputRelease = (Option<Duration>, Option<Duration>, Option<Duration>);
 
+/// Where a contract's `budget` + `budget_period` belongs (play_launch phase
+/// 107 A1).
+const RESERVATION_HOME: &str = "overrides.<node>.budget";
+
+const RESERVATION_NOTE: &str = "a server of budget Q per period P is a reservation, which is \
+     how a realizer runs the callback, so it is the target's platform file's (`overrides.<node>: \
+     { budget }` beside `reservations:`); `migrate` cannot move it, since the contract does not \
+     say which target";
+
 fn parse_input_release(doc: &Yaml, ctx: &str) -> Result<InputRelease, ParseError> {
     if doc.is_null() || doc.is_badvalue() {
         return Ok((None, None, None));
@@ -2600,6 +2615,17 @@ fn parse_input_release(doc: &Yaml, ctx: &str) -> Result<InputRelease, ParseError
     let min_interarrival = positive("min_interarrival")?;
     let budget = positive("budget")?;
     let budget_period = positive("budget_period")?;
+    // play_launch phase 107 A1: a reservation is the platform file's.
+    for key in ["budget", "budget_period"] {
+        if !doc[key].is_badvalue() {
+            note_deprecated(
+                format_path(ctx, key),
+                key,
+                RESERVATION_HOME,
+                RESERVATION_NOTE,
+            );
+        }
+    }
     match (budget, budget_period) {
         (Some(_), None) => {
             return Err(field_err(
@@ -3803,7 +3829,11 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
     // timer-triggered (rlm#9).
     let timer_rate_unread = match (&trigger, &yaml["trigger"]["timer"]) {
         (None, t @ Yaml::Hash(_)) => {
-            let rk = "rate";
+            let rk = if t["period"].is_badvalue() {
+                "rate"
+            } else {
+                "period"
+            };
             ref_text(&t[rk])
                 .or_else(|| ref_text(&t[rk]["value"]))
                 .map(str::to_string)
@@ -3907,7 +3937,11 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
     match key.as_str() {
         "timer" => {
             reject_unknown_keys(v, &format_path(ctx, "trigger.timer"), Context::TriggerTimer)?;
-            let rk = "rate";
+            let rk = if v["period"].is_badvalue() {
+                "rate"
+            } else {
+                "period"
+            };
             let read = ref_text(&v[rk]).is_some() || ref_text(&v[rk]["value"]).is_some();
             let rate = timer_rate(v, ctx)?;
             if read && rate.is_none() {
@@ -3925,7 +3959,7 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
                 field_err(
                     ctx,
                     "trigger.timer",
-                    "requires `rate` (a frequency, `100Hz`)",
+                    "requires `rate` (a frequency, `100Hz`) or `period` (a duration, `10ms`)",
                 )
             })?;
             if rate_hz <= 0.0 {
@@ -3975,6 +4009,24 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
 /// `timer` is the map under `trigger: { timer }`.
 fn timer_rate(timer: &Yaml, ctx: &str) -> Result<Option<(f64, Option<BudgetSource>)>, ParseError> {
     let tctx = &format_path(ctx, "trigger.timer");
+    // `period:` (v0.3.31, play_launch phase 107 A4): the same timer at
+    // `1 / period`.
+    if !timer["period"].is_badvalue() {
+        if !timer["rate"].is_badvalue() {
+            return Err(field_err(
+                tctx,
+                "period",
+                "a timer states its `rate` or its `period`, not both",
+            ));
+        }
+        let Some(d) = yaml_duration_at(timer, "period", tctx, true)? else {
+            return Ok(None);
+        };
+        if d.as_nanos() <= 0 {
+            return Err(field_err(tctx, "period", "must be > 0"));
+        }
+        return Ok(Some((1e9 / d.as_nanos() as f64, None)));
+    }
     let v = &timer["rate"];
     let Yaml::Hash(_) = v else {
         return Ok(yaml_hz(timer, "rate", tctx)?.map(|hz| (hz, None)));
@@ -4000,29 +4052,60 @@ fn timer_rate(timer: &Yaml, ctx: &str) -> Result<Option<(f64, Option<BudgetSourc
     Ok(Some((hz, source)))
 }
 
-/// `trigger: { timer: { param | period_param } }` (phase 10 B1): the
-/// parameter of the path's node that sets the timer's period.
+/// The deprecated `trigger: { timer: { param | period_param } }` (phase 10
+/// B1; deprecated in v0.3.31, play_launch phase 107 A4): the parameter of
+/// the path's node a written rate must agree with. Read this release with a
+/// `deprecated-spelling` note; the current form reads the parameter as the
+/// value, `rate: $(param <name>) Hz` or `period: $(param <name>) s`.
 fn parse_timer_param(doc: &Yaml, ctx: &str) -> Result<Option<TimerParam>, ParseError> {
     let timer = &doc["trigger"]["timer"];
     if !timer.is_hash() {
         return Ok(None);
     }
     let tctx = &format_path(ctx, "trigger.timer");
-    match (
+    let written = match (
         yaml_string(timer, "param", tctx)?,
         yaml_string(timer, "period_param", tctx)?,
     ) {
-        (None, None) => Ok(None),
-        (Some(r), None) => Ok(Some(TimerParam::Rate(ParamBinding::Own(r)))),
-        (None, Some(p)) => Ok(Some(TimerParam::Period(ParamBinding::Own(p)))),
-        (Some(_), Some(_)) => Err(field_err(
-            tctx,
-            "period_param",
-            "a timer is bound to ONE parameter: its rate (`param`, Hz) or its period \
-             (`period_param`, seconds), not both",
-        )),
-    }
+        (None, None) => None,
+        (Some(r), None) => {
+            note_deprecated(
+                format_path(tctx, "param"),
+                "param",
+                "rate: $(param <name>) Hz",
+                TIMER_PARAM_NOTE,
+            );
+            Some(TimerParam::Rate(ParamBinding::Own(r)))
+        }
+        (None, Some(p)) => {
+            note_deprecated(
+                format_path(tctx, "period_param"),
+                "period_param",
+                "period: $(param <name>) s",
+                TIMER_PARAM_NOTE,
+            );
+            Some(TimerParam::Period(ParamBinding::Own(p)))
+        }
+        (Some(_), Some(_)) => {
+            return Err(field_err(
+                tctx,
+                "period_param",
+                "a timer is bound to ONE parameter: its rate (`param`, Hz) or its period \
+                 (`period_param`, seconds), not both",
+            ));
+        }
+    };
+    // The read form (`rate: $(param <name>) Hz`) binds nothing here: the
+    // rate IS the parameter's value, so the agreement `timer-param` checks
+    // holds by construction.
+    Ok(written)
 }
+
+/// Why a timer's `param`/`period_param` is deprecated (play_launch phase
+/// 107 A4).
+const TIMER_PARAM_NOTE: &str = "the value grammar reads a parameter directly, so the timer \
+     states its number once, read from the launch tree; `migrate` rewrites the key and the \
+     rate it was bound to";
 
 // ── Sync ──
 
@@ -7920,5 +8003,72 @@ nodes:
         // Choices from the set parse.
         let yaml = "version: 1\nargs:\n  d: { choices: [volatile, transient_local] }\ntopics:\n  /t:\n    type: T\n    qos: { durability: $(var d) }\n";
         assert!(parse_manifest_str(yaml).is_ok());
+    }
+
+    /// play_launch phase 107 A4: `period:` is the timer at `1 / period`;
+    /// both `rate` and `period` is refused; a `$(param)` period with no
+    /// value yet leaves the trigger unknown, never guessed.
+    #[test]
+    fn a_timer_states_its_rate_or_its_period() {
+        let m = parse_manifest_str(
+            "nodes:\n  n:\n    paths:\n      p: { trigger: { timer: { period: 10ms } }, output: [b] }\n    pub:\n      b: {}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            m.nodes["n"].paths["p"].trigger,
+            Some(Trigger::Timer {
+                rate_hz: 100.0,
+                jitter: None
+            })
+        );
+        assert!(m.deprecated_spellings.is_empty());
+        let err = parse_manifest_str(
+            "nodes:\n  n:\n    paths:\n      p: { trigger: { timer: { rate: 10Hz, period: 100ms } } }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("not both"), "{err}");
+        let m = parse_manifest_str(
+            "nodes:\n  n:\n    paths:\n      p: { trigger: { timer: { period: $(param period_s) s } } }\n",
+        )
+        .unwrap();
+        let p = &m.nodes["n"].paths["p"];
+        assert_eq!(p.trigger, None);
+        assert_eq!(p.timer_rate_unread.as_deref(), Some("$(param period_s) s"));
+    }
+
+    /// play_launch phase 107 A1 and A4: the deprecated keys still read
+    /// this release, each noted with its replacement and the reason.
+    #[test]
+    fn the_phase_107_deprecations_read_with_a_note() {
+        let m = parse_manifest_str(
+            "nodes:\n  n:\n    sub:\n      a: { budget: 2ms, budget_period: 100ms }\n    srv:\n      t: { budget: 1ms, budget_period: 20ms }\n    paths:\n      p: { trigger: { timer: { rate: 10Hz, param: r } }, output: [b] }\n      q: { trigger: { timer: { rate: 2Hz, period_param: s } }, output: [b] }\n    pub:\n      b: {}\n",
+        )
+        .unwrap();
+        let got: Vec<(&str, &str)> = m
+            .deprecated_spellings
+            .iter()
+            .map(|d| (d.at.as_str(), d.old))
+            .collect();
+        for want in [
+            ("nodes.n.sub.a.budget", "budget"),
+            ("nodes.n.sub.a.budget_period", "budget_period"),
+            ("nodes.n.srv.t.budget", "budget"),
+            ("nodes.n.srv.t.budget_period", "budget_period"),
+            ("nodes.n.paths.p.trigger.timer.param", "param"),
+            ("nodes.n.paths.q.trigger.timer.period_param", "period_param"),
+        ] {
+            assert!(got.contains(&want), "{want:?} not in {got:?}");
+        }
+        assert!(m.deprecated_spellings.iter().all(|d| !d.note.is_empty()));
+        // Still read: the model sees what it saw.
+        assert_eq!(
+            m.nodes["n"].subscribers["a"].budget.map(|d| d.as_micros()),
+            Some(2000)
+        );
+        assert_eq!(
+            m.nodes["n"].paths["q"].timer_param,
+            Some(TimerParam::Period(ParamBinding::Own("s".into())))
+        );
     }
 }
