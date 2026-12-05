@@ -29,7 +29,7 @@ model says "manifest". They are one artifact, not two.
 - **[Worked Example](#worked-example)** — a complete multi-scope perception pipeline.
 - **[Format Reference](#format-reference)** — field-level syntax lookup for writing manifests.
 - **[Vocabulary v2](#vocabulary-v2)** — `trigger:`, `sync:`, `buffer:`, `event_chains:` and the derived route.
-- **[Fault detection and reaction](#fault-detection-and-reaction)** — `hazards:`, `on_violation:`, `safe_state:`, and the FTTI arithmetic.
+- **[Fault detection and reaction](#fault-detection-and-reaction)** — `hazards:`, `fault_reaction:`, `safe_state:`, and the FTTI arithmetic.
 - **[Operational modes](#operational-modes)** — `capabilities:`, `modes:`, the fallback sequence and per-mode `overrides:`.
 - **[Static Validation](#static-validation)** — checker rules and example diagnostics.
 
@@ -278,7 +278,7 @@ This separation means manifests work with any tool that produces a
 scope table — not just the ROS 2 launch system. A different build
 system, a test harness, or a manual scope table all work the same way.
 
-### Subscriber Modes: `state` and `required`
+### Subscriber Modes: `sampled` and `required`
 
 ROS 2 nodes subscribe to topics in two patterns:
 
@@ -286,7 +286,7 @@ ROS 2 nodes subscribe to topics in two patterns:
   callback. If no messages arrive, the node does nothing. This creates a
   causal dependency in the dataflow graph.
 
-- **Polled** (`state: true`) — the node reads the *latest* value when
+- **Polled** (`sampled: true`) — the node reads the *latest* value when
   it needs it (e.g., on a timer tick), ignoring intermediate messages.
   Common pattern: `InterProcessPollingSubscriber` in Autoware. Polled
   subscriptions do **not** create causal dependencies.
@@ -305,10 +305,10 @@ nodes:
       sensor_points:
         min_rate: 10Hz          # causal — triggers alignment
       map:
-        state: true              # polled — read latest, not every update
+        sampled: true              # polled — read latest, not every update
         required: true           # must receive at least one map
       initial_pose:
-        state: true              # polled — feedback from EKF
+        sampled: true              # polled — feedback from EKF
     pub:
       ndt_pose:
         min_rate: 10Hz
@@ -316,19 +316,19 @@ nodes:
 
 **The four combinations:**
 
-| `state` | `required` | Behavior | Example |
+| `sampled` | `required` | Behavior | Example |
 |---------|-----------|----------|---------|
 | false | false | Causal, optional — callback on each message | Debug subscriber |
 | false | true | Causal, must have data — node waits for first message | Sensor input |
 | true | false | Polled, can be absent — reads latest or nothing | Velocity hint |
 | true | true | Polled, needs initial value — reads latest, but must get one first | Map data |
 
-**If omitted:** `state` defaults to `false` (causal). `required` defaults
+**If omitted:** `sampled` defaults to `false` (causal). `required` defaults
 to `false` (optional). An endpoint with no properties is causal and
 optional — the most common case.
 
-**Effect on the graph:** `state: true` breaks feedback cycles. If EKF
-publishes a pose that NDT subscribes to as `state: true`, the checker
+**Effect on the graph:** `sampled: true` breaks feedback cycles. If EKF
+publishes a pose that NDT subscribes to as `sampled: true`, the checker
 does not flag it as a causal cycle — the data flows but doesn't create
 a dependency loop.
 
@@ -491,7 +491,7 @@ operator's command -- and promises none. That is not what an omitted
 consumer derives no rate for the topic and generates no runtime rate
 monitor for the endpoint; `rate-hierarchy` refuses a topic `rate`
 beside it and, when every publisher of the topic is on demand, a
-non-`state` subscriber's `min_rate`. The key is refused beside
+non-`sampled` subscriber's `min_rate`. The key is refused beside
 `min_rate` and under `sub:`/`cli:`. The Autoware Safety Island's
 comfortable-stop operator is the case: `max_velocity_candidates` is
 published from the `operate` service callback, and the 10 Hz floor its
@@ -571,7 +571,7 @@ nodes:
         min_rate: 10Hz
         max_age: 200ms          # data must be fresher than 200ms
       map:
-        state: true
+        sampled: true
         required: true           # no age constraint — map data can be old
 ```
 
@@ -756,7 +756,7 @@ nothing read it there. A node that skips messages states the loss on the
 topic it outputs; `play_launch migrate` moves it when the path has one
 output.)
 
-**`max_count: N / W`** — at most N of every W messages may be lost. A
+**`max: N, in: W`** — at most N of every W messages may be lost. A
 count over a window, not a fraction: the drop *rate* is the checker's
 `n / w`, so `2 / 100` is the 2% an earlier vocabulary spelled
 `max_drop_rate: 0.02`. The window is what makes the claim falsifiable at
@@ -767,7 +767,7 @@ must hold.
 drops cause visible glitches (e.g., a planner that misses 3 consecutive
 obstacle updates).
 
-A bare scalar is shorthand for `max_count` alone: `drop: 2 / 100`.
+A bare scalar is shorthand for `max` and `in` alone: `drop: 2 / 100`.
 
 ```yaml
 topics:
@@ -775,7 +775,8 @@ topics:
     type: sensor_msgs/msg/PointCloud2
     rate: 10Hz
     drop:
-      max_count: 5 / 100       # 5% transport loss
+      max: 5       # 5% transport loss
+      in: 100
       max_consecutive: 3       # never 3+ in a row
 
 event_chains:
@@ -784,12 +785,13 @@ event_chains:
     output: [/perception/objects]
     max_latency: 85ms
     drop:
-      max_count: 8 / 100       # 8% E2E (all transport hops combined)
+      max: 8       # 8% E2E (all transport hops combined)
+      in: 100
       max_consecutive: 5
 ```
 
 **Rate-drop interaction:** a topic's effective delivery rate accounts
-for drops. With `rate: 10` and `drop: { max_count: 5 / 100 }`, the
+for drops. With `rate: 10` and `drop: { max: 5, in: 100 }`, the
 subscriber effectively receives at least `10 * (1 - 0.05) = 9.5 Hz`. The
 checker verifies: `rate * (1 - n/w) >= sub.min_rate`.
 
@@ -996,14 +998,14 @@ sensor reading.
 (a `trigger: { timer: ... }` path) generates its own timestamps — the output
 `stamp` is the current time, not propagated from an input. For example,
 the EKF localizer runs on a 10 Hz timer, polls buffered pose/twist
-measurements (`state: true`), and publishes with `stamp = now`.
+measurements (`sampled: true`), and publishes with `stamp = now`.
 Subscribers downstream see age relative to the EKF's timer, not the
 original sensor.
 
-**State subscribers don't contribute timestamps.** A `state: true`
+**State subscribers don't contribute timestamps.** A `sampled: true`
 subscriber reads the latest value regardless of its timestamp. The
 state data's `stamp` is *not* propagated to the output — only causal
-inputs contribute. EKF reads map data (`state: true`, stamp from minutes
+inputs contribute. EKF reads map data (`sampled: true`, stamp from minutes
 ago) and sensor data (causal, `stamp=T`). The output pose has `stamp=T`,
 not the map's ancient timestamp.
 
@@ -1036,15 +1038,15 @@ nodes:
 
 **Pattern 2: Primary input with polled secondaries** (map-based prediction,
 BEVFusion, distortion corrector). The node triggers on one causal input and
-reads the latest value of `state: true` subscriptions; no `sync:` at all.
+reads the latest value of `sampled: true` subscriptions; no `sync:` at all.
 
 ```yaml
 nodes:
   map_based_prediction:
     sub:
       tracked: { min_rate: 10Hz }
-      vector_map: { state: true, required: true }
-      traffic_signals: { state: true }
+      vector_map: { sampled: true, required: true }
+      traffic_signals: { sampled: true }
     pub:
       predicted: { min_rate: 10Hz }
     paths:
@@ -1125,7 +1127,7 @@ nodes:
       tracked:
         min_rate: 10Hz
         max_age: 150ms            # tracked objects must be fresher than 150ms
-      vector_map: { state: true, required: true }
+      vector_map: { sampled: true, required: true }
     pub:
       predicted: { min_rate: 10Hz }
     paths:
@@ -1196,7 +1198,7 @@ nodes:
       trajectory:
         min_rate: 10Hz          # causal — triggers control loop
       operation_mode:
-        state: true              # polled — read latest, not every update
+        sampled: true              # polled — read latest, not every update
         required: true           # must know mode before operating
     pub:
       control_cmd:
@@ -1246,7 +1248,7 @@ Key features demonstrated:
   across all valid configurations
 - **`if:`** — validator only exists when `launch_validator` is `"true"`;
   its topic refs are automatically dropped when it's filtered out
-- **`state: true`** — operation_mode is polled, doesn't create a causal
+- **`sampled: true`** — operation_mode is polled, doesn't create a causal
   dependency in the dataflow graph
 - **`required: true`** — controller needs at least one operation_mode
   message before it can operate
@@ -1300,7 +1302,7 @@ complete top-level vocabulary, and nothing else, is:
 | `external_topics` | [External Topics](#external-topics) |
 | `hazards` | [Fault detection and reaction](#fault-detection-and-reaction) |
 | `capabilities`, `modes` | [Operational modes](#operational-modes) |
-| `acknowledged` | [Acknowledged findings](#acknowledged-findings) |
+| `deviations` | [Deviations](#deviations) |
 
 > `exclude_patterns` was accepted here until phase 70. It had three
 > mentions in the entire codebase — the grammar row, the struct field and
@@ -1401,7 +1403,7 @@ nodes:
       trajectory:
         min_rate: 10Hz
       map:
-        state: true
+        sampled: true
         required: true
     srv:
       trigger:
@@ -1448,12 +1450,12 @@ by `use:`).
 | `min_rate`      | Minimum expected receive rate                 | Not checked |
 | `max_rate`      | Maximum expected receive rate                 | Not checked |
 | `max_age`       | Max data age at receive (`now - header.stamp`) | Not checked |
-| `state`            | Polled (read-latest), not causal              | `false` — causal |
+| `sampled`          | Polled (read-latest), not causal              | `false` — causal |
 | `required`         | Must receive at least once before operational | `false` — optional |
 | `qos`              | Per-endpoint QoS override (see [QoS](#quality-of-service)) | Inherits topic-level `qos:` |
 | `max_transport` | Transport latency into this subscriber (a duration) — the edge weight from publisher to this subscriber in critical-path computation | 0, or the deprecated topic-level `max_transport` |
-| `buffer`           | Buffering discipline for a `state: true` subscriber: `latest` \| `queue` | `latest`; a parse error without `state: true` |
-| `on_violation`     | The reaction this subscriber owes when its assumption is violated (see [Fault detection and reaction](#fault-detection-and-reaction)) | This subscriber detects nothing |
+| `buffer`           | Buffering discipline for a `sampled: true` subscriber: `latest` \| `queue` | `latest`; a parse error without `sampled: true` |
+| `fault_reaction`     | The reaction this subscriber owes when its assumption is violated (see [Fault detection and reaction](#fault-detection-and-reaction)) | This subscriber detects nothing |
 
 **Publisher properties:**
 
@@ -1590,7 +1592,8 @@ topics:
     sub: [validator/input]
     rate: 30Hz
     drop:
-      max_count: 1 / 100          # 1% transport loss
+      max: 1          # 1% transport loss
+      in: 100
       max_consecutive: 3
     qos:
       reliability: reliable
@@ -1609,7 +1612,7 @@ topics:
 | `pub`              | no       | Publisher endpoint refs (`node/endpoint`) | Empty list |
 | `sub`              | no       | Subscriber endpoint refs | Empty list |
 | `rate`          | no       | Negotiated channel rate. A **consequence** — derivable from the timers that drive it (see [Derived Rates](#derived-rates)) | Rate hierarchy not checked against a declared rate; `derived-rate-hierarchy` still checks the derived one |
-| `drop`             | no       | Permitted transport loss: `{ max_count: N / W, max_consecutive: K }`, or the bare `N / W` shorthand | Drop not checked |
+| `drop`             | no       | Permitted transport loss: `{ max: N, in: W, max_consecutive: K }`, or the bare `N / W` shorthand | Drop not checked |
 | `max_transport`    | no       | Deprecated (v0.1.60, phase 90 G3): state it on each `sub:` endpoint. Still read for one release as the default of every subscriber of this topic that states none; `play_launch migrate` copies it onto them | 0 — absorbed into scope residual |
 | `qos`              | no       | QoS profile | QoS not validated |
 | `external`         | no       | Mark one side as provided outside the tree: `pub` \| `sub` \| `both` | Both sides expected internally |
@@ -1624,7 +1627,7 @@ rule validates that all declarations of the same resolved topic agree.
 ```
 pub.min_rate  >=  rate  >=  rate * (1 - n/w)  >=  sub.min_rate
      30                30          30 * (1 - 0.01) = 29.7      29
-                                   drop: { max_count: 1 / 100 }
+                                   drop: { max: 1, in: 100 }
 ```
 
 The publisher must produce at least as fast as the channel rate. The
@@ -1758,7 +1761,8 @@ event_chains:
     output: [/perception/object_recognition/prediction/objects]
     max_latency: 85ms
     drop:
-      max_count: 8 / 100
+      max: 8
+      in: 100
       max_consecutive: 5
 ```
 
@@ -1778,8 +1782,8 @@ topic names on a scope. The fields below are the common ones:
 | `max_jitter`   | Permitted variation in this path's latency | Not checked |
 | `sync`         | Fan-in policy: `exact`, `approximate` or `timeout_any` with its window | Inputs unsynchronised; each fires the callback |
 | `tolerance`    | Removed in v0.3.16: the same quantity as `sync.max_interval`, which is where it is written; `play_launch migrate` folds it into an existing `sync:` | See `sync` |
-| `drop`         | Event chain only: the E2E loss budget, `{ max_count: N / W, max_consecutive: K }`; refused on a node path since v0.1.60 (state it on the output topic) | Drop not checked |
-| `miss`         | What a missed deadline costs: `{ tolerate: N / W, consecutive: K, action: continue \| skip_next \| abort }` | Not checked |
+| `drop`         | Event chain only: the E2E loss budget, `{ max: N, in: W, max_consecutive: K }`; refused on a node path since v0.1.60 (state it on the output topic) | Drop not checked |
+| `miss`         | What a missed deadline costs: `{ max: N, in: W, max_consecutive: K, action: continue \| skip_next \| abort }` | Not checked |
 | `safe_state`   | What this path emits when it is a hazard reaction, and the plant's settle time | Path is not a reaction |
 
 **An empty `input:` is not a timer.** With no `trigger:` and no
@@ -1869,14 +1873,15 @@ required — the loader resolves every scope's contract across the whole
 launch tree (via the overlay/provider channels), so a single external
 declaration in any ancestor suffices.
 
-### Acknowledged findings
+### Deviations
 
 A warning the author has read and decided to keep (a reaction that nothing
 guards, say, because the guard is out of scope) is named once, with why,
-in a root `acknowledged:` list (since v0.2.3):
+in a root `deviations:` list (MISRA Compliance:2020's deviation record;
+since v0.2.3, spelled `acknowledged:` before v0.3.32):
 
 ```yaml
-acknowledged:
+deviations:
   - rule: reaction-unguarded
     at: hazards.lost_pose.reaction
     reason: the MRM operator is supervised by the vehicle's own watchdog
@@ -1889,10 +1894,10 @@ in an inline include.
 
 The grammar carries the list; the consumer matches it. In play_launch's
 `check`, a warning or info whose rule and path match an entry is printed
-as acknowledged with the reason and counted apart from the warnings; an
-entry matching an error is itself an error, since errors cannot be
-acknowledged; and an entry that matches nothing is a warning, so an
-acknowledgement cannot outlive its finding.
+as a deviation with the reason and counted apart from the warnings; an
+entry matching an error is itself an error, since there is no deviating
+from an error; and an entry that matches nothing is a warning, so a
+deviation cannot outlive its finding.
 
 ### Values read from the launch tree
 
@@ -2030,14 +2035,14 @@ satisfies this); otherwise a parse error. `exact`/`approximate` require
 
 ### Buffer discriminator (`buffer:`)
 
-`buffer:` on a `state: true` subscriber selects the buffering discipline:
+`buffer:` on a `sampled: true` subscriber selects the buffering discipline:
 
 ```yaml
 nodes:
   vehicle_cmd_gate:
     sub:
-      control_cmd: { state: true }                 # buffer: latest is the default
-      twist:       { state: true, buffer: queue }  # drained batch-wise per tick
+      control_cmd: { sampled: true }                 # buffer: latest is the default
+      twist:       { sampled: true, buffer: queue }  # drained batch-wise per tick
 ```
 
 - `latest` (default) — read-latest; staleness is the failure mode.
@@ -2045,7 +2050,7 @@ nodes:
   callback; backlog is the failure mode.
 
 **Parse-time validation:** `buffer:` is only meaningful alongside
-`state: true` — a parse error otherwise.
+`sampled: true` — a parse error otherwise.
 
 ### Cross-scope event chains
 
@@ -2085,7 +2090,7 @@ The arithmetic, one rule per topology:
   (see [Dataflow Topologies](#dataflow-topologies)).
 - **Transport** — each edge carries a weight, the per-sink
   `sub.max_transport ?? topic.max_transport ?? 0`, added on arrival.
-- **State edges** — a `state: true` subscription does not propagate
+- **State edges** — a `sampled: true` subscription does not propagate
   latency, so it is not on any route.
 - **Timer hops** — a `timer`-triggered hop costs `1000 / rate` of
   **sampling cost** *plus* its own `max_latency`: a message arriving just
@@ -2195,7 +2200,7 @@ nodes:
     sub:
       obstacles:
         max_age: 60ms
-        on_violation:                     # the WdgM "expired → reaction" edge
+        fault_reaction:                     # the WdgM "expired → reaction" edge
           on: [late, omission]
           reaction: emergency_stop        # a path on THIS node
           within: 20ms                    # this hop's share of the reaction time
@@ -2226,7 +2231,7 @@ fastest detector wins:
 
 | `on:` class | Mechanism read |
 |-------------|----------------|
-| `omission` | the effective QoS `lease_duration`; the subscriber's `max_age` only under `on_violation.mechanism: diagnostics` or `application` |
+| `omission` | the effective QoS `lease_duration`; the subscriber's `max_age` only under `fault_reaction.mechanism: diagnostics` or `application` |
 | `late` | the effective QoS `deadline`, and the subscriber's `max_age` |
 | `loss` | `drop.max_consecutive × period` on the guard topic |
 
@@ -2247,7 +2252,7 @@ slack.
 > of its newest sample on its own clock, and that notices silence too.
 
 Only subscribers that **react** count — a subscriber with no
-`on_violation` is a bystander, and a guard none of whose subscribers
+`fault_reaction` is a bystander, and a guard none of whose subscribers
 declares one is `hazard-unguarded` (error): nothing would ever notice.
 (A guard naming a topic no manifest in the tree declares is the same
 error.)
@@ -2279,9 +2284,9 @@ publisher is the thing that failed, so a nominal route would charge a
 clock boundary that will never tick again and callbacks that will never
 fire. The walk is:
 
-1. At the guard topic, only a subscriber with an `on_violation` moves,
-   and it moves along the path that `on_violation.reaction` names.
-2. From there onward it follows an `on_violation` where one is declared
+1. At the guard topic, only a subscriber with a `fault_reaction` moves,
+   and it moves along the path that `fault_reaction.reaction` names.
+2. From there onward it follows a `fault_reaction` where one is declared
    and otherwise the ordinary **input-triggered** paths — a reaction is a
    real message, and downstream nodes forward it the way they forward
    anything.
@@ -2301,13 +2306,13 @@ reported rather than assumed:
 | Rule | Severity | When |
 |------|----------|------|
 | `fault-reaction-time` | Error / Info | `FDTI + FRTI > ftti` (error, naming every term); otherwise an info stating the slack |
-| `reaction-unreachable` | Error | An `on_violation.reaction` naming no path on its own node, or one whose trigger does not include the subscription (the violation would never start it); a hazard `reaction:` naming no event chain in its scope; or no chain of `on_violation` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
+| `reaction-unreachable` | Error | An `fault_reaction.reaction` naming no path on its own node, or one whose trigger does not include the subscription (the violation would never start it); a hazard `reaction:` naming no event chain in its scope; or no chain of `fault_reaction` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
 | `reaction-unbudgeted` | Warning | No route **and** no declared `max_latency`, or a route that reaches the sink with no `safe_state` settle — the check runs on INCOMPLETE EVIDENCE |
-| `reaction-unguarded` | Warning | No subscriber of the reaction's output declares an `on_violation` — a stalled reaction would go unnoticed |
-| `reaction-within` | Error | An `on_violation.within` smaller than the reaction path's own `max_latency` |
+| `reaction-unguarded` | Warning | No subscriber of the reaction's output declares a `fault_reaction` — a stalled reaction would go unnoticed |
+| `reaction-within` | Error | An `fault_reaction.within` smaller than the reaction path's own `max_latency` |
 | `hazard-unguarded` | Error | A guard no reacting subscriber detects |
 
-`on_violation.within` is one hop's declared share of the reaction time; it
+`fault_reaction.within` is one hop's declared share of the reaction time; it
 does not enter the FRTI sum, which is derived from the route.
 
 Design of record: `docs/design/fault-reaction-primitives.md` (in the
@@ -2350,7 +2355,7 @@ A hazard reaches a node four ways:
   causal edge, transitively, **state edges included**: a stale map
   produces a hazardous plan as surely as a stale scan does.
 - **detects** — a subscriber of a guard topic that declares an
-  `on_violation`.
+  `fault_reaction`.
 - **reacts** — every node on the reaction walk to the safe state.
 - **commands** — every node that carries a degradation level's reaction
   output on to a topic the level `commands`, and that topic's arbiter (its
@@ -2394,7 +2399,7 @@ then the mode's fallback sequence *is* the reaction: `leaves: <mode>`. Phase
 level case, byte-identical. A hazard writes exactly one of the two. So
 `reaction` names a path wherever it appears: an event chain on a hazard, on
 a mode and on a client's `on_timeout`/`on_rejected`, a path of the
-subscriber's own node on `on_violation`; and a mode is named by `leaves:`
+subscriber's own node on `fault_reaction`; and a mode is named by `leaves:`
 (the mode a fault takes away) or `enters:` (the mode or level a miss or a
 failed call falls to, `supervise.enters` and a client's `enters:`).
 
@@ -2483,7 +2488,7 @@ no `reaction:` path of its own, is `reaction-unreachable`.
 
 **A mode that cannot fall is not a mode.** `mode-requires-unguarded`
 (error) fires when a mode requires a capability no subscriber of which
-declares an `on_violation`: nothing would notice it was lost, so the mode
+declares a `fault_reaction`: nothing would notice it was lost, so the mode
 can never be declared unavailable and the fallback sequence below it can never be
 taken.
 
@@ -2704,7 +2709,7 @@ above this one in a sequence that lists both, re-entered (see "Which levels
 a hazard runs" above). Before v0.1.59 the
 capability was written `on:`; that spelling still parses for one release, with
 a `deprecated-spelling` warning (`on` names fault classes everywhere else:
-`hazards.<h>.on`, `on_violation.on`), and `play_launch migrate` rewrites it.
+`hazards.<h>.on`, `fault_reaction.on`), and `play_launch migrate` rewrites it.
 
 **`entry_speed`** (a velocity, `30 km/h`) on a hazard, and **`settle: { decel,
 jerk }`** naming two parameters of the path's node, derive the settle per
@@ -2773,19 +2778,19 @@ second table.
 | 4 | `qos-match`         | Publisher and subscriber QoS incompatible per DDS offered ≥ requested, on `reliability`, `durability`, `liveliness` and `lease_duration` | Error |
 | 5 | `rate-hierarchy`    | Lower bounds `pub.min_rate >= rate >= sub.min_rate`, and (phase 70) upper bounds `pub.max_rate >= rate <= sub.max_rate` | Error |
 | 6 | `chain-latency`      | Conservative flat sum: scope budget < Σ node latencies + each topic hop's declared transport (its largest edge, by the one precedence; v0.3.4) (the consumer runs the topology-aware version) | Warning |
-| 7 | `causal-dag`        | Cycles in the dataflow graph (`state:` breaks cycles)          | Error         |
+| 7 | `causal-dag`        | Cycles in the dataflow graph (`sampled:` breaks cycles)          | Error         |
 | 8 | `drop-sanity`       | Effective delivery rate < sub.min_rate; drop values out of range (`n > w`, `max_consecutive: 0`) — on topics and event chains | Error |
 | 9 | `service-wiring`    | Service client with no matching server across tree             | Warning       |
 | 10 | `service-type`     | Service with no type; server/client not on node                | Error/Warning |
 | 11 | `dangling-entity`  | Topic with 0 publishers or 0 subscribers (warning); service/action with 0 servers (error) — **unless** the missing side is declared `external:`, which for a service is the normal case, a client and its server often being two images | Error/Warning |
 | 12 | `satisfiability`   | Arg combination produces dangling entities; unreachable nodes. Built without the `smt` feature it becomes a stub emitting one Info saying the analysis was not run | Error/Warning |
-| 13 | `state-consistency` | Node has ≥2 sibling subs tagged `state: true` and *exactly one* other sub is neither tagged `state:` nor referenced as a path `input` — likely a missed `state:` tag | Warning |
+| 13 | `state-consistency` | Node has ≥2 sibling subs tagged `sampled: true` and *exactly one* other sub is neither tagged `sampled:` nor referenced as a path `input` — likely a missed `sampled:` tag | Warning |
 | 14 | `explicit-trigger` (44.1/44.2) | Path has no explicit `trigger:` — authoring-hygiene nudge toward the four-way taxonomy, fires regardless of legacy `input:` derivation. A timer whose `rate` is a reference not evaluated here (`$(param rate) Hz` without a launch tree) is explicit: only its period is unknown | Info |
 | 16 | `once-durability` (44.1/44.2) | A `once`-triggered path's output topic is not `durability: transient_local` — late joiners lose the startup-latch message | Warning |
 | 17 | `sync-feasibility` (44.1/44.2) | `sync:` `max_interval`/`timeout` too narrow for the slowest declared input's inter-arrival period | Warning |
 | 18 | `queue-drain-rate` (44.1/44.2) | Sum of `buffer: queue` producer `rate` exceeds the consuming `timer` path's rate — backlog accumulates every period (warning); the timer's rate is a reference not evaluated here, so the comparison was not made (info) | Warning/Info |
 | 19 | `jitter-range` (70 W2) | `min_latency` above `max_latency`; both bounds declared and `max_latency - min_latency > max_jitter` (errors); `max_jitter` with no `min_latency`, so the bound is unverifiable (info — an absent floor is unknown, not zero) | Error/Info |
-| 20 | `drop-tightness` (90 G3) | A topic on an event chain's route (in the same manifest) permits a larger drop rate (`max_count`) than the event chain's end-to-end budget: a part looser than its whole. The consumer checks the route across scopes | Warning |
+| 20 | `drop-tightness` (90 G3) | A topic on an event chain's route (in the same manifest) permits a larger drop rate (`max` in `in`) than the event chain's end-to-end budget: a part looser than its whole. The consumer checks the route across scopes | Warning |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer
@@ -2834,7 +2839,7 @@ that event chain is retracted from the tally.
   (`rate × (1 - n/w) >= sub.min_rate`). No composition along a
   route — drop rates depend on runtime conditions.
 - **Runtime monitoring**: checks the observed delivery ratio against
-  `drop.max_count`. Burstiness detection (autocorrelation, dispersion
+  `drop.max`. Burstiness detection (autocorrelation, dispersion
   index) and `max_consecutive` checking are designed extensions — see
   [Burstiness](contract-theory.md#burstiness) for the metrics and
   implementation status.

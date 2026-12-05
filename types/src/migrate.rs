@@ -282,6 +282,69 @@ pub const REWRITES: &[Rewrite] = &[
         find: contract_reservation,
     },
     Rewrite {
+        id: "min-interarrival-arrival-curve",
+        unit: "107 B",
+        since: "0.3.32",
+        from: "sub.<e>.min_interarrival: <d>; srv.<e>.min_interarrival: <d>",
+        to: "arrival_curve: { min_interarrival: <d> } (added to an existing `arrival_curve:` map)",
+        when: "the value is written on the key's line; an `arrival_curve:` that already states `min_interarrival`, or is not a mapping, is left for a hand edit",
+        find: min_interarrival_arrival_curve,
+    },
+    Rewrite {
+        id: "weakly-hard-shape",
+        unit: "107 N1",
+        since: "0.3.32",
+        from: "drop: { max_count: \"N / W\" }; miss: { tolerate: \"N / W\", consecutive: n }",
+        to: "drop: { max: N, in: W }; miss: { max: N, in: W, max_consecutive: n }",
+        when: "always; the shorthand `drop: \"N / W\"` is unchanged",
+        find: weakly_hard_shape,
+    },
+    Rewrite {
+        id: "detection-fdti",
+        unit: "107 N2",
+        since: "0.3.32",
+        from: "hazards.<h>.detection",
+        to: "hazards.<h>.fdti",
+        when: "always",
+        find: detection_fdti,
+    },
+    Rewrite {
+        id: "acknowledged-deviations",
+        unit: "107 N3",
+        since: "0.3.32",
+        from: "acknowledged:",
+        to: "deviations: (the `ack-*` rule ids in it become `deviation-*`, by `rule-id-renamed`)",
+        when: "always, at the root",
+        find: acknowledged_deviations,
+    },
+    Rewrite {
+        id: "not-sharing-coupling-factors",
+        unit: "107 N4",
+        since: "0.3.32",
+        from: "independence: [{ of, not_sharing }]",
+        to: "independence: [{ of, coupling_factors }]",
+        when: "always",
+        find: not_sharing_coupling_factors,
+    },
+    Rewrite {
+        id: "on-violation-fault-reaction",
+        unit: "107 N5",
+        since: "0.3.32",
+        from: "sub.<e>.on_violation:",
+        to: "sub.<e>.fault_reaction:",
+        when: "always",
+        find: on_violation_fault_reaction,
+    },
+    Rewrite {
+        id: "state-sampled",
+        unit: "107 N6",
+        since: "0.3.32",
+        from: "sub.<e>.state: true",
+        to: "sub.<e>.sampled: true",
+        when: "always",
+        find: state_sampled,
+    },
+    Rewrite {
         id: "rule-id-renamed",
         unit: "98",
         since: "0.3.3",
@@ -747,12 +810,17 @@ fn severity_integrity(doc: &Doc) -> Vec<Edit> {
 /// acknowledgement is a root key.
 fn rule_id_renamed(doc: &Doc) -> Vec<Edit> {
     const ID: &str = "rule-id-renamed";
-    let Some(list) = doc.yaml["acknowledged"].as_vec() else {
+    let list_key = if doc.yaml["deviations"].is_badvalue() {
+        "acknowledged"
+    } else {
+        "deviations"
+    };
+    let Some(list) = doc.yaml[list_key].as_vec() else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for (i, entry) in list.iter().enumerate() {
-        let item = vec!["acknowledged".to_string(), i.to_string()];
+        let item = vec![list_key.to_string(), i.to_string()];
         let renames = [
             entry["rule"].as_str().and_then(|r| {
                 crate::rule_names::renamed(r)
@@ -856,7 +924,7 @@ fn rate_units(doc: &Doc) -> Vec<Edit> {
             Yaml::Hash(h) => {
                 for (k, v) in h {
                     let Some(key) = key_str(k) else { continue };
-                    if path.is_empty() && key == "acknowledged" {
+                    if path.is_empty() && (key == "acknowledged" || key == "deviations") {
                         continue;
                     }
                     path.push(key.clone());
@@ -1877,6 +1945,268 @@ fn timer_param_read(doc: &Doc) -> Vec<Edit> {
         }
     }
     out
+}
+
+/// The containers whose keys are names an author chose, not schema keys: a
+/// key directly under one of them is never a `drop:` or a `miss:`.
+const NAMED_CONTAINERS: &[&str] = &[
+    "nodes",
+    "topics",
+    "services",
+    "actions",
+    "event_chains",
+    "paths",
+    "modes",
+    "hazards",
+    "capabilities",
+    "sub",
+    "pub",
+    "srv",
+    "cli",
+    "links",
+    "includes",
+    "args",
+    "let",
+    "terms",
+];
+
+/// Every mapping written under the schema key `name`, at any depth outside
+/// the root's deviation list, with the key's path.
+fn maps_named(doc: &Doc, name: &str) -> Vec<(Vec<String>, Yaml)> {
+    fn walk(path: &mut Vec<String>, y: &Yaml, name: &str, out: &mut Vec<(Vec<String>, Yaml)>) {
+        match y {
+            Yaml::Hash(h) => {
+                let named = path
+                    .last()
+                    .is_some_and(|p| NAMED_CONTAINERS.contains(&p.as_str()));
+                for (k, v) in h {
+                    let Some(key) = key_str(k) else { continue };
+                    if path.is_empty() && (key == "acknowledged" || key == "deviations") {
+                        continue;
+                    }
+                    path.push(key.clone());
+                    if !named && key == name && v.as_hash().is_some() {
+                        out.push((path.clone(), v.clone()));
+                    }
+                    walk(path, v, name, out);
+                    path.pop();
+                }
+            }
+            Yaml::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    path.push(i.to_string());
+                    walk(path, item, name, out);
+                    path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(&mut Vec::new(), &doc.yaml, name, &mut out);
+    out
+}
+
+/// play_launch phase 107 B (v0.3.32): an input's `min_interarrival` moves
+/// under its `arrival_curve:`, which it creates when there is none.
+fn min_interarrival_arrival_curve(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "min-interarrival-arrival-curve";
+    let mut out = Vec::new();
+    for side in ["sub", "srv"] {
+        for (path, ep) in endpoint_maps(doc, side) {
+            if ep["min_interarrival"].is_badvalue() {
+                continue;
+            }
+            let kpath = with(&path, &["min_interarrival"]);
+            let dotted = kpath.join(".");
+            let Some(value) = doc.inline_value(&kpath) else {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "the value is not written inline: move it by hand",
+                );
+                continue;
+            };
+            let value = value.trim().to_string();
+            let curve = &ep["arrival_curve"];
+            if curve.is_badvalue() {
+                let refs: Vec<&str> = kpath.iter().map(String::as_str).collect();
+                let Some(k) = doc.rename_key(ID, &refs, "arrival_curve") else {
+                    continue;
+                };
+                let Some(r) = doc.key(&kpath) else { continue };
+                let vs = doc.value_start(&r);
+                let in_flow = doc.flow.contains(&kpath);
+                let ve = doc.inline_value_end(vs, in_flow);
+                out.push(k);
+                out.push(doc.edit(
+                    ID,
+                    &dotted,
+                    vs..ve,
+                    format!("{{ min_interarrival: {value} }}"),
+                ));
+                continue;
+            }
+            if curve.as_hash().is_none() || !curve["min_interarrival"].is_badvalue() {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "`arrival_curve:` already states `min_interarrival` or is not a mapping: \
+                     reconcile by hand",
+                );
+                continue;
+            }
+            let cpath = with(&path, &["arrival_curve"]);
+            let Some((at, text)) = doc.add_entry(&cpath, &format!("min_interarrival: {value}"))
+            else {
+                doc.skip(ID, &dotted, "`arrival_curve:` is not a mapping to add to");
+                continue;
+            };
+            let Some(del) = doc.entry_range(&kpath) else {
+                doc.skip(ID, &dotted, "cannot delete the key");
+                continue;
+            };
+            out.push(doc.edit(ID, &dotted, at..at, text));
+            out.push(doc.edit(ID, &dotted, del, String::new()));
+        }
+    }
+    out
+}
+
+/// play_launch phase 107 N1 (v0.3.32): `max_count:`/`tolerate:` `"N / W"`
+/// becomes `max: N, in: W`, and a miss's `consecutive:` becomes
+/// `max_consecutive:`.
+fn weakly_hard_shape(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "weakly-hard-shape";
+    let mut out = Vec::new();
+    for (block, old) in [("drop", "max_count"), ("miss", "tolerate")] {
+        let maps = maps_named(doc, block);
+        for (mpath, m) in &maps {
+            if m[old].is_badvalue() {
+                continue;
+            }
+            // A node path's `drop:` is refused, and `node-path-drop-topic`
+            // moves it whole; the next pass rewrites it where it lands.
+            let n = mpath.len();
+            if n >= 5 && mpath[n - 3] == "paths" && mpath[n - 5] == "nodes" && block == "drop" {
+                continue;
+            }
+            let kpath = with(mpath, &[old]);
+            let dotted = kpath.join(".");
+            if !m["max"].is_badvalue() || !m["in"].is_badvalue() {
+                doc.skip(ID, &dotted, "both spellings written: delete one by hand");
+                continue;
+            }
+            let Some(count) = key_str(&m[old]).and_then(|t| t.parse::<crate::DropCount>().ok())
+            else {
+                doc.skip(ID, &dotted, "the value is not `N / W`: rewrite by hand");
+                continue;
+            };
+            let Some(r) = doc.key(&kpath) else {
+                doc.skip(ID, &dotted, "key token not found");
+                continue;
+            };
+            let in_flow = doc.flow.contains(&kpath);
+            let vs = doc.value_start(&r);
+            let ve = doc.inline_value_end(vs, in_flow);
+            if ve <= vs {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "the value is not written inline: rewrite by hand",
+                );
+                continue;
+            }
+            let text = if in_flow {
+                format!("max: {}, in: {}", count.n, count.w)
+            } else if doc.starts_line(&r) {
+                let col = r.start - doc.line_start(r.start);
+                format!("max: {}\n{}in: {}", count.n, " ".repeat(col), count.w)
+            } else {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "the key is not on a line of its own: rewrite by hand",
+                );
+                continue;
+            };
+            out.push(doc.edit(ID, &dotted, r.start..ve, text));
+        }
+        if block == "miss" {
+            out.extend(rename_in(doc, ID, maps, "consecutive", "max_consecutive"));
+        }
+    }
+    out
+}
+
+/// play_launch phase 107 N2 (v0.3.32): a hazard's `detection:` is `fdti:`.
+fn detection_fdti(doc: &Doc) -> Vec<Edit> {
+    rename_in(doc, "detection-fdti", hazard_maps(doc), "detection", "fdti")
+}
+
+/// play_launch phase 107 N3 (v0.3.32): `acknowledged:` is `deviations:`.
+fn acknowledged_deviations(doc: &Doc) -> Vec<Edit> {
+    rename_in(
+        doc,
+        "acknowledged-deviations",
+        vec![(Vec::new(), doc.yaml.clone())],
+        "acknowledged",
+        "deviations",
+    )
+}
+
+/// play_launch phase 107 N4 (v0.3.32): an independence requirement's
+/// `not_sharing:` is `coupling_factors:`.
+fn not_sharing_coupling_factors(doc: &Doc) -> Vec<Edit> {
+    let mut maps = Vec::new();
+    for (level, y) in manifest_levels(doc) {
+        if let Some(items) = y["independence"].as_vec() {
+            for (i, item) in items.iter().enumerate() {
+                maps.push((
+                    with(&level, &["independence", &i.to_string()]),
+                    item.clone(),
+                ));
+            }
+        }
+    }
+    rename_in(
+        doc,
+        "not-sharing-coupling-factors",
+        maps,
+        "not_sharing",
+        "coupling_factors",
+    )
+}
+
+/// Every endpoint mapping of every side.
+fn all_endpoint_maps(doc: &Doc) -> Vec<(Vec<String>, Yaml)> {
+    ["sub", "pub", "cli", "srv"]
+        .into_iter()
+        .flat_map(|side| endpoint_maps(doc, side))
+        .collect()
+}
+
+/// play_launch phase 107 N5 (v0.3.32): `on_violation:` is
+/// `fault_reaction:`.
+fn on_violation_fault_reaction(doc: &Doc) -> Vec<Edit> {
+    rename_in(
+        doc,
+        "on-violation-fault-reaction",
+        all_endpoint_maps(doc),
+        "on_violation",
+        "fault_reaction",
+    )
+}
+
+/// play_launch phase 107 N6 (v0.3.32): an input's `state:` is `sampled:`.
+fn state_sampled(doc: &Doc) -> Vec<Edit> {
+    rename_in(
+        doc,
+        "state-sampled",
+        all_endpoint_maps(doc),
+        "state",
+        "sampled",
+    )
 }
 
 /// play_launch phase 107 A1 (v0.3.31): a subscriber's or a server's
@@ -3107,6 +3437,7 @@ includes:
             vec![
                 ("paths-event-chains", "paths"),
                 ("paths-event-chains", "modes.m.overrides.paths"),
+                ("acknowledged-deviations", "acknowledged"),
                 ("rule-id-renamed", "acknowledged.0.at"),
                 ("paths-event-chains", "includes.sub.paths"),
             ]
@@ -3121,7 +3452,8 @@ includes:
             .replace(
                 "at: paths.e2e.max_latency",
                 "at: event_chains.e2e.max_latency",
-            );
+            )
+            .replace("\nacknowledged:\n", "\ndeviations:\n");
         assert_eq!(m.output, want);
         assert!(m.output.contains("    paths:\n      p:"));
         let parsed = crate::parse::parse_manifest_str(&m.output).unwrap();
@@ -3195,7 +3527,8 @@ acknowledged:
             .replace("rate_hz: 20   # a comment", "rate: 20Hz   # a comment")
             .replace("{ type: T, rate_hz: 10 }", "{ type: T, rate: 10Hz }")
             .replace("{ /a: { rate_hz: 5 } }", "{ /a: { rate: 5Hz } }")
-            .replace("at: topics./a.rate_hz", "at: topics./a.rate");
+            .replace("at: topics./a.rate_hz", "at: topics./a.rate")
+            .replace("\nacknowledged:\n", "\ndeviations:\n");
         assert_eq!(m.output, want);
         let parsed = crate::parse::parse_manifest_str(&m.output).unwrap();
         assert!(
@@ -4105,6 +4438,81 @@ nodes:
         assert!(!run(&m.output).changed());
     }
 
+    /// play_launch phase 107 B: an input's `min_interarrival` moves under
+    /// `arrival_curve:`, creating it, or adding to a flow or a block map.
+    #[test]
+    fn min_interarrival_moves_under_the_arrival_curve() {
+        let src = "version: 1\nnodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, min_interarrival: 50ms }\n      b: { arrival_curve: { rate: 20Hz, burst: 2 }, min_interarrival: 10ms }\n      c:\n        arrival_curve:\n          rate: 5Hz\n          burst: 1\n        min_interarrival: 100ms\n    srv:\n      s: { max_response: 5ms, min_interarrival: 20ms }\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "version: 1\nnodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, arrival_curve: { min_interarrival: 50ms } }\n      b: { arrival_curve: { rate: 20Hz, burst: 2, min_interarrival: 10ms } }\n      c:\n        arrival_curve:\n          rate: 5Hz\n          burst: 1\n          min_interarrival: 100ms\n    srv:\n      s: { max_response: 5ms, arrival_curve: { min_interarrival: 20ms } }\n"
+        );
+        assert!(m.skipped.is_empty(), "{:?}", m.skipped);
+        let back = crate::parse_manifest_str(&m.output).unwrap();
+        assert!(
+            back.deprecated_spellings.is_empty(),
+            "{:?}",
+            back.deprecated_spellings
+        );
+        let before = crate::parse_manifest_str(src).unwrap();
+        for ep in ["a", "b", "c"] {
+            assert_eq!(
+                before.nodes["n"].subscribers[ep].min_interarrival,
+                back.nodes["n"].subscribers[ep].min_interarrival,
+                "{ep}"
+            );
+            assert_eq!(
+                before.nodes["n"].subscribers[ep].arrival_curve,
+                back.nodes["n"].subscribers[ep].arrival_curve,
+                "{ep}"
+            );
+        }
+        assert_eq!(
+            before.nodes["n"].srv["s"].min_interarrival,
+            back.nodes["n"].srv["s"].min_interarrival
+        );
+        assert!(!run(&m.output).changed());
+    }
+
+    /// play_launch phase 107 N1: `max_count`/`tolerate` become `max` + `in`,
+    /// block and flow, and a miss's `consecutive` becomes `max_consecutive`;
+    /// the shorthand is left. The parsed bounds do not move.
+    #[test]
+    fn drop_and_miss_take_the_weakly_hard_shape() {
+        let src = "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max_count: \"1 / 10\"\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1, action: skip_next }\n    sub:\n      a: {}\n    pub:\n      o: {}\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max: 1\n      in: 10\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1, action: skip_next }\n    sub:\n      a: {}\n    pub:\n      o: {}\n"
+        );
+        let before = crate::parse_manifest_str(src).unwrap();
+        let back = crate::parse_manifest_str(&m.output).unwrap();
+        assert!(back.deprecated_spellings.is_empty());
+        assert_eq!(before.bounds(), back.bounds());
+        assert!(!run(&m.output).changed());
+    }
+
+    /// play_launch phase 107 N2-N6: the renamed keys follow, and so do the
+    /// list's rule ids and paths.
+    #[test]
+    fn the_standard_names_follow() {
+        let src = "version: 1\nacknowledged:\n  - { rule: ack-stale, at: hazards.h.detection, reason: r }\n  - rule: reaction-unguarded\n    at: nodes.n.sub.a.on_violation.within\n    reason: kept\nhazards:\n  h: { monitors: [/a], ftti: 1s, detection: 100ms, reaction: e }\nindependence:\n  - { of: [n, m], not_sharing: [process] }\nnodes:\n  n:\n    sub:\n      a:\n        state: true\n        on_violation: { on: [late], reaction: r }\n    paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n    pub:\n      o: {}\n  m: {}\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "version: 1\ndeviations:\n  - { rule: deviation-stale, at: hazards.h.fdti, reason: r }\n  - rule: reaction-unguarded\n    at: nodes.n.sub.a.fault_reaction.within\n    reason: kept\nhazards:\n  h: { monitors: [/a], ftti: 1s, fdti: 100ms, reaction: e }\nindependence:\n  - { of: [n, m], coupling_factors: [process] }\nnodes:\n  n:\n    sub:\n      a:\n        sampled: true\n        fault_reaction: { on: [late], reaction: r }\n    paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n    pub:\n      o: {}\n  m: {}\n"
+        );
+        assert!(m.skipped.is_empty(), "{:?}", m.skipped);
+        let back = crate::parse_manifest_str(&m.output).unwrap();
+        assert!(
+            back.deprecated_spellings.is_empty(),
+            "{:?}",
+            back.deprecated_spellings
+        );
+        assert!(!run(&m.output).changed());
+    }
+
     /// play_launch phase 107 A1: a contract's reservation is reported, and
     /// nothing is written.
     #[test]
@@ -4130,9 +4538,9 @@ nodes:
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nacknowledged:\n  - rule: integrity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"integrity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.min_dwell, reason: w }\n"
+            "version: 1\ndeviations:\n  - rule: integrity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"integrity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.min_dwell, reason: w }\n"
         );
-        assert_eq!(m.edits.len(), 3, "{:?} {:?}", m.edits, m.skipped);
+        assert_eq!(m.edits.len(), 4, "{:?} {:?}", m.edits, m.skipped);
         assert!(!run(&m.output).changed());
     }
 

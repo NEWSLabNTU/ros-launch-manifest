@@ -51,7 +51,8 @@ contract keys behind those facts are in
 
 **An input's release bound is carried, not ranked** (since v0.1.68). A
 subscriber or a service server may state what bounds its arrivals:
-`min_interarrival` (a sporadic task's T_min), or `budget` + `budget_period`
+`arrival_curve: { min_interarrival }` (a sporadic task's T_min; on the
+endpoint itself before v0.3.32), or `budget` + `budget_period`
 (a served callback, Q per P; deprecated in the contract since v0.3.31, since
 a reservation is the target's platform file's, `overrides.<node>.budget`,
 and read this release). The model carries them on `SubContract` and

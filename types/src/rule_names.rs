@@ -142,11 +142,35 @@ pub const RENAMED_RULES: &[RenamedRule] = &[
         since: "0.3.19",
         stage: Stage::Retired,
     },
+    // Play_launch phase 107 N3 (v0.3.32): `acknowledged:` is `deviations:`
+    // (MISRA Compliance:2020's deviation record), and the consumer's rules
+    // about the list are named for it.
+    RenamedRule {
+        old: "ack-error",
+        new: "deviation-error",
+        since: "0.3.32",
+        stage: Stage::Accepted,
+    },
+    RenamedRule {
+        old: "ack-stale",
+        new: "deviation-stale",
+        since: "0.3.32",
+        stage: Stage::Accepted,
+    },
+    RenamedRule {
+        old: "ack-renamed",
+        new: "deviation-renamed",
+        since: "0.3.32",
+        stage: Stage::Accepted,
+    },
 ];
 
 /// A renamed key as a diagnostic path spells it: the segment `old` under a
 /// map entry of `section` (`hazards.<h>.severity`), or at a manifest level
-/// when `section` is empty (`severity_levels`).
+/// when `section` is empty (`severity_levels`). Two more forms (play_launch
+/// phase 107): `@<key>`, directly under the key `<key>` at any depth
+/// (`...drop.max_count`), and `~<key>`, under a map entry of `<key>` at any
+/// depth (`nodes.n.sub.a.state`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenamedKey {
     /// The section the key sits in (`""`: a manifest level; `"*"`: any
@@ -230,6 +254,67 @@ pub const RENAMED_KEYS: &[RenamedKey] = &[
         new: "rate",
         stage: Stage::Retired,
     },
+    // Play_launch phase 107 B and N1-N6 (v0.3.32): the standard's words.
+    RenamedKey {
+        section: "",
+        old: "acknowledged",
+        new: "deviations",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "hazards",
+        old: "detection",
+        new: "fdti",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "*",
+        old: "on_violation",
+        new: "fault_reaction",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "*",
+        old: "not_sharing",
+        new: "coupling_factors",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "@drop",
+        old: "max_count",
+        new: "max",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "@miss",
+        old: "tolerate",
+        new: "max",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "@miss",
+        old: "consecutive",
+        new: "max_consecutive",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "~sub",
+        old: "state",
+        new: "sampled",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "~sub",
+        old: "min_interarrival",
+        new: "arrival_curve.min_interarrival",
+        stage: Stage::Accepted,
+    },
+    RenamedKey {
+        section: "~srv",
+        old: "min_interarrival",
+        new: "arrival_curve.min_interarrival",
+        stage: Stage::Accepted,
+    },
 ];
 
 /// `at` with every renamed key segment replaced by its new name. A
@@ -254,10 +339,24 @@ fn rewrite_path(at: &str, applies: impl Fn(Stage) -> bool) -> String {
             let at_level = i == 0 || (i >= 2 && segs[i - 2] == "includes");
             let in_section = !k.section.is_empty()
                 && k.section != "*"
+                && !k.section.starts_with(['@', '~'])
                 && i >= 2
                 && segs[i - 2] == k.section
                 && (i == 2 || segs[i - 3] == "includes" || i >= 4 && segs[i - 4] == "includes");
-            if k.section == "*" || (k.section.is_empty() && at_level) || in_section {
+            let under_key = k
+                .section
+                .strip_prefix('@')
+                .is_some_and(|p| i >= 1 && segs[i - 1] == p);
+            let under_entry = k
+                .section
+                .strip_prefix('~')
+                .is_some_and(|p| i >= 2 && segs[i - 2] == p);
+            if k.section == "*"
+                || (k.section.is_empty() && at_level)
+                || in_section
+                || under_key
+                || under_entry
+            {
                 out[i] = format!("{}{index}", k.new);
             }
         }
@@ -486,6 +585,53 @@ mod tests {
         assert_eq!(noticed_path("topics.guards"), "topics.guards");
         assert_eq!(noticed_path("modes.m.window"), "modes.m.window");
         assert_eq!(current_path("modes.m.window"), "modes.m.min_dwell");
+    }
+
+    /// play_launch phase 107: the `@<key>` and `~<key>` forms match where
+    /// the grammar puts the key, and nowhere else; the renames are
+    /// accepted, so an old path in a deviation still matches.
+    #[test]
+    fn phase_107_keys_in_a_path_follow_at_any_depth() {
+        for (old, new) in [
+            ("acknowledged", "deviations"),
+            ("hazards.h.detection", "hazards.h.fdti"),
+            (
+                "nodes.n.sub.a.on_violation.within",
+                "nodes.n.sub.a.fault_reaction.within",
+            ),
+            (
+                "independence[0].not_sharing",
+                "independence[0].coupling_factors",
+            ),
+            ("topics./a.drop.max_count", "topics./a.drop.max"),
+            (
+                "includes.x.event_chains.e.drop.max_count",
+                "includes.x.event_chains.e.drop.max",
+            ),
+            ("nodes.n.paths.p.miss.tolerate", "nodes.n.paths.p.miss.max"),
+            (
+                "nodes.n.paths.p.miss.consecutive",
+                "nodes.n.paths.p.miss.max_consecutive",
+            ),
+            ("nodes.n.sub.a.state", "nodes.n.sub.a.sampled"),
+            (
+                "nodes.n.sub.a.min_interarrival",
+                "nodes.n.sub.a.arrival_curve.min_interarrival",
+            ),
+            (
+                "nodes.n.srv.s.min_interarrival",
+                "nodes.n.srv.s.arrival_curve.min_interarrival",
+            ),
+        ] {
+            assert_eq!(current_path(old), new, "{old}");
+            assert_eq!(accepted_path(old), new, "{old}");
+        }
+        // Not where the grammar does not put the key.
+        assert_eq!(current_path("topics./a.max_count"), "topics./a.max_count");
+        assert_eq!(current_path("nodes.n.pub.o.state"), "nodes.n.pub.o.state");
+        assert_eq!(current_path("hazards.h.tolerate"), "hazards.h.tolerate");
+        assert_eq!(current("ack-stale"), "deviation-stale");
+        assert_eq!(accepted("ack-error"), "deviation-error");
     }
 
     #[test]

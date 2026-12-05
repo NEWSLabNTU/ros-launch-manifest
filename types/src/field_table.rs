@@ -174,7 +174,7 @@ impl Context {
             Context::Mode => "modes.<name>",
             Context::Hazard => "hazards.<name>",
             Context::HazardMonitor => "hazards.<name>.monitors[]",
-            Context::OnViolation => "on_violation",
+            Context::OnViolation => "fault_reaction",
             Context::SafeState => "safe_state",
             Context::ArrivalCurve => "arrival_curve",
             Context::Function => "capabilities.<name>",
@@ -193,7 +193,7 @@ impl Context {
             Context::SuperviseObserves => "safe_state.settle.supervise.observes",
             Context::Link => "links.<name>",
             Context::TimerRate => "trigger.timer.rate (map form)",
-            Context::Acknowledged => "acknowledged[]",
+            Context::Acknowledged => "deviations[]",
             Context::OnTimeout => "cli.<endpoint>.on_timeout",
             Context::Retry => "cli.<endpoint>.on_timeout.retry",
             Context::CallReaction => "on_rejected / on_timeout.then",
@@ -550,11 +550,12 @@ pub const FIELDS: &[Field] = &[
         Context::Manifest,
         "Moved to the per-target platform file in v0.3.22 and refused here since v0.3.27 (phase 104 S3): the tick and switch time are facts of the processor and its scheduler, so state them in `<stem>.system.<target>.yaml` as `supervision: { tick, switch }`.",
     ),
+    alias("acknowledged", Context::Manifest, "deviations"),
     live(
-        "acknowledged",
+        "deviations",
         Context::Manifest,
         Kind::Meta,
-        "Findings the author has read and keeps: a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as acknowledged, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be acknowledged), and one matching nothing is a warning, so an acknowledgement cannot outlive its finding.",
+        "Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; `acknowledged:` before v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding.",
     ),
     live(
         "let",
@@ -663,11 +664,12 @@ pub const FIELDS: &[Field] = &[
         Context::Endpoint,
         "Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
     ),
+    alias("state", Context::Endpoint, "sampled"),
     live(
-        "state",
+        "sampled",
         Context::Endpoint,
         Kind::Fact,
-        "Subscriber: read-latest rather than causal. The node caches the message and a timer path reads it, so a reaction arriving here waits for that timer: the walk charges one period (the timer's `jitter` too, when stated) as a sampling hop, shown as `(+Nms sampling)` in a route.",
+        "Subscriber: sampled rather than triggering (cause-effect chain analysis: register, last-is-best communication; `state:` before v0.3.32). The node caches the message and a timer path reads it, so a reaction arriving here waits for that timer: the walk charges one period (the timer's `jitter` too, when stated) as a sampling hop, shown as `(+Nms sampling)` in a route.",
     ),
     live(
         "required",
@@ -697,11 +699,12 @@ pub const FIELDS: &[Field] = &[
         Context::Endpoint,
         "Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
     ),
+    safety(alias("on_violation", Context::Endpoint, "fault_reaction")),
     safety(live(
-        "on_violation",
+        "fault_reaction",
         Context::Endpoint,
         Kind::Requirement,
-        "The reaction this subscriber owes when its assumption is violated.",
+        "The fault reaction this subscriber owes when its assumption is violated (ISO 26262-1: fault reaction, within the fault reaction time interval; `on_violation:` before v0.3.32).",
     )),
     removed(
         "ingress",
@@ -712,13 +715,13 @@ pub const FIELDS: &[Field] = &[
         "arrival_curve",
         Context::Endpoint,
         Kind::Requirement,
-        "Subscriber: what this endpoint is made to ABSORB, an arrival curve in token-bucket form (network calculus: rate ρ, burst σ) `{ rate_hz, burst }`. Not a QoS policy, and not the rate it needs (`min_rate_hz`): a consumer bounds the device's read path and the router's pacing by it. Both keys required, so an unstated burst never reads as unbounded. Refused under `pub:`/`cli:`.",
+        "Subscriber: what this endpoint is made to ABSORB, an arrival curve (network calculus, Cruz; Le Boudec and Thiran): the token bucket `{ rate, burst }` (rate ρ, burst σ), the sporadic bound `{ min_interarrival }`, or both. Not a QoS policy, and not the rate it needs (`min_rate`): a consumer bounds the device's read path and the router's pacing by it. `rate` and `burst` come together, so an unstated burst never reads as unbounded. Refused under `pub:`/`cli:`.",
     ),
-    live(
+    deprecated(
         "min_interarrival",
         Context::Endpoint,
-        Kind::Requirement,
-        "Subscriber: the least time between two arrivals. Its callback is then a sporadic task (T_min). An event input with no rate bound, no `min_interarrival` and no `budget` is unanalysable: a consumer that supervises a deadline refuses it. Refused under `pub:`/`cli:`, and above `1 / min_rate_hz`.",
+        "arrival_curve.min_interarrival",
+        "Deprecated in v0.3.32 (play_launch phase 107 B): a least time between arrivals is one form of the input's arrival curve, so it is written there, `arrival_curve: { min_interarrival: <duration> }`. Read this release with a warning; `play_launch migrate` moves it.",
     ),
     deprecated(
         "budget",
@@ -791,10 +794,16 @@ pub const FIELDS: &[Field] = &[
         "Deadline for answering a request on this service.",
     ),
     live(
-        "min_interarrival",
+        "arrival_curve",
         Context::SrvEndpoint,
         Kind::Requirement,
-        "The least time between two requests. The server's callback is then a sporadic task (T_min). See `min_interarrival` on a subscriber.",
+        "The arrival curve of the requests, `{ min_interarrival }` (since v0.3.32): the least time between two requests, so the server's callback is a sporadic task (T_min). A token bucket (`rate`, `burst`) is a subscriber's only.",
+    ),
+    deprecated(
+        "min_interarrival",
+        Context::SrvEndpoint,
+        "arrival_curve.min_interarrival",
+        "Deprecated in v0.3.32 (play_launch phase 107 B): written under `arrival_curve:`. Read this release with a warning; `play_launch migrate` moves it.",
     ),
     deprecated(
         "budget",
@@ -1166,16 +1175,28 @@ pub const FIELDS: &[Field] = &[
     ),
     // ── drop ──
     live(
-        "max_count",
+        "max",
         Context::Drop,
         Kind::Requirement,
-        "Permitted losses over a window, as `N / W`.",
+        "Permitted losses in any `in` consecutive messages, an integer >= 0 (a weakly-hard constraint, Bernat, Burns and Llamosí 2001: at most m misses in any K). Written with `in`. The shorthand `drop: \"N / W\"` is `{ max: N, in: W }`.",
+    ),
+    live(
+        "in",
+        Context::Drop,
+        Kind::Requirement,
+        "The window of `max`, in consecutive messages (K), an integer >= 1 and >= `max`.",
+    ),
+    deprecated(
+        "max_count",
+        Context::Drop,
+        "max + in",
+        "Deprecated in v0.3.32 (play_launch phase 107 N1): `max_count: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `miss:` shares. Read this release with a warning; `play_launch migrate` rewrites it.",
     ),
     live(
         "max_consecutive",
         Context::Drop,
         Kind::Requirement,
-        "Permitted consecutive losses.",
+        "Permitted consecutive losses (weakly-hard: at most n missed in a row).",
     ),
     // ── qos ──
     live(
@@ -1228,17 +1249,30 @@ pub const FIELDS: &[Field] = &[
     ),
     // ── miss ──
     live(
-        "tolerate",
+        "max",
         Context::Miss,
         Kind::Requirement,
-        "Permitted misses over a window, as `N / W`.",
+        "Permitted deadline misses in any `in` consecutive releases, an integer >= 0 (a weakly-hard constraint, Bernat, Burns and Llamosí 2001: at most m misses in any K). Written with `in`. The shorthand `miss: \"N / W\"` is `{ max: N, in: W }`.",
     ),
     live(
-        "consecutive",
+        "in",
         Context::Miss,
         Kind::Requirement,
-        "Permitted consecutive misses.",
+        "The window of `max`, in consecutive releases (K), an integer >= 1 and >= `max`.",
     ),
+    live(
+        "max_consecutive",
+        Context::Miss,
+        Kind::Requirement,
+        "Permitted consecutive misses (weakly-hard: at most n missed in a row; `consecutive:` before v0.3.32).",
+    ),
+    deprecated(
+        "tolerate",
+        Context::Miss,
+        "max + in",
+        "Deprecated in v0.3.32 (play_launch phase 107 N1): `tolerate: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `drop:` shares. Read this release with a warning; `play_launch migrate` rewrites it.",
+    ),
+    alias("consecutive", Context::Miss, "max_consecutive"),
     live(
         "action",
         Context::Miss,
@@ -1329,11 +1363,12 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "The value that is the fault, `{ field: <name>, <op>: <constant> }` (the constant may be read from the launch tree, since v0.3.18), on a hazard whose guard is a detector's output. Requires `reported` among the `on:` classes (`when-requires-reported`).",
     ),
+    alias("detection", Context::Hazard, "fdti"),
     live(
-        "detection",
+        "fdti",
         Context::Hazard,
         Kind::Fact,
-        "Fault to detection when that is physics, not a detector's timeout (an occlusion building pressure), a duration or `{ duration, source }`. Charged before the detection the consumer derives from the detectors, so stating it never buys slack. Usually derived by an extension (`source: { derived: ... }`).",
+        "The fault detection time interval (ISO 26262-1:2018, FDTI; `detection:` before v0.3.32), fault to detection when that is physics, not a detector's timeout (an occlusion building pressure), a duration or `{ duration, source }`. Charged before the detection the consumer derives from the detectors, so stating it never buys slack. Usually derived by an extension (`source: { derived: ... }`).",
     ),
     live(
         "deadline_by",
@@ -1472,6 +1507,12 @@ pub const FIELDS: &[Field] = &[
         Context::ArrivalCurve,
         Kind::Requirement,
         "Messages that may arrive back to back before pacing applies. An integer >= 1.",
+    ),
+    live(
+        "min_interarrival",
+        Context::ArrivalCurve,
+        Kind::Requirement,
+        "The least time between two arrivals, a positive duration (the sporadic task model's minimum interarrival time T_min; on the endpoint itself before v0.3.32). The callback is then a sporadic task. An event input with no rate bound, no `min_interarrival` and no budget is unanalysable: a consumer that supervises a deadline refuses it. Not above `1 / min_rate`.",
     ),
     // ── safe_state ──
     live(
@@ -1927,11 +1968,12 @@ pub const FIELDS: &[Field] = &[
         Kind::Meta,
         "The nodes or capabilities that must be independent, pairwise. At least two.",
     ),
+    alias("not_sharing", Context::Independence, "coupling_factors"),
     live(
-        "not_sharing",
+        "coupling_factors",
         Context::Independence,
         Kind::Requirement,
-        "The deployment facts no two of them share: process | container | cpus. At least one. A host is not one: one resolved model runs on one host.",
+        "The coupling factors no two of them may share (ISO 26262-9, dependent failure analysis: a shared resource through which one failure reaches both; `not_sharing:` before v0.3.32): process | container | cpus. At least one. A host is not one: one resolved model runs on one host.",
     ),
     // -- trigger.timer.rate_hz, map form (phase 93) --
     live(
@@ -2127,6 +2169,16 @@ pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[
     (Context::SrvEndpoint, "budget_period", "0.3.31"),
     (Context::TriggerTimer, "param", "0.3.31"),
     (Context::TriggerTimer, "period_param", "0.3.31"),
+    (Context::Manifest, "acknowledged", "0.3.32"),
+    (Context::Endpoint, "state", "0.3.32"),
+    (Context::Endpoint, "on_violation", "0.3.32"),
+    (Context::Endpoint, "min_interarrival", "0.3.32"),
+    (Context::SrvEndpoint, "min_interarrival", "0.3.32"),
+    (Context::Drop, "max_count", "0.3.32"),
+    (Context::Miss, "tolerate", "0.3.32"),
+    (Context::Miss, "consecutive", "0.3.32"),
+    (Context::Hazard, "detection", "0.3.32"),
+    (Context::Independence, "not_sharing", "0.3.32"),
 ];
 
 /// Deprecations no row can carry, because the key stays live in another use
@@ -2249,6 +2301,18 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Advance, "holds", "0.3.18"),
     (Context::DwellRange, "min", "0.3.18"),
     (Context::DwellRange, "max", "0.3.18"),
+    (Context::Manifest, "deviations", "0.3.32"),
+    (Context::Endpoint, "sampled", "0.3.32"),
+    (Context::Endpoint, "fault_reaction", "0.3.32"),
+    (Context::SrvEndpoint, "arrival_curve", "0.3.32"),
+    (Context::ArrivalCurve, "min_interarrival", "0.3.32"),
+    (Context::Drop, "max", "0.3.32"),
+    (Context::Drop, "in", "0.3.32"),
+    (Context::Miss, "max", "0.3.32"),
+    (Context::Miss, "in", "0.3.32"),
+    (Context::Miss, "max_consecutive", "0.3.32"),
+    (Context::Hazard, "fdti", "0.3.32"),
+    (Context::Independence, "coupling_factors", "0.3.32"),
 ];
 
 /// The release that added `key` in `context`, when it is dated in [`SINCE`].
@@ -2465,6 +2529,7 @@ mod tests {
                 (Context::Manifest, "modes"),
                 (Context::Manifest, "independence"),
                 (Context::Endpoint, "on_violation"),
+                (Context::Endpoint, "fault_reaction"),
                 (Context::Path, "safe_state"),
                 (Context::Budget, "supervise"),
             ]

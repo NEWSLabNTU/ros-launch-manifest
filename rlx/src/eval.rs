@@ -208,12 +208,19 @@ pub fn eval_derive(
         .items
         .iter()
         .find_map(|i| match i {
-            Item::Derive(d) if d.target.dotted() == target => Some(d),
+            // A renamed target answers to either name (play_launch phase
+            // 107 N2: `hazard.detection` is `hazard.fdti`).
+            Item::Derive(d)
+                if crate::typeck::current_derive_target(&d.target.dotted())
+                    == crate::typeck::current_derive_target(target) =>
+            {
+                Some(d)
+            }
             _ => None,
         })
         .ok_or_else(|| no_item("derive", target))?;
     let mut ev = Ev::new(checked, inputs);
-    ev.inputs_of(&ItemRef::Derive(target.to_string()))?;
+    ev.inputs_of(&ItemRef::Derive(d.target.dotted()))?;
     ev.domain(&d.body.domain)?;
     let mut scope = Scope::default();
     ev.bindings(&d.body.bindings, &mut scope)?;

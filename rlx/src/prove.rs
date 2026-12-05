@@ -311,7 +311,12 @@ pub fn prove(checked: &Checked, item: &ItemRef, opts: &Options) -> Vec<Claim> {
 
 fn body_of<'a>(checked: &'a Checked, item: &ItemRef) -> Option<&'a Body> {
     checked.file().items.iter().find_map(|i| match (i, item) {
-        (Item::Derive(d), ItemRef::Derive(t)) if &d.target.dotted() == t => Some(&d.body),
+        (Item::Derive(d), ItemRef::Derive(t))
+            if crate::typeck::current_derive_target(&d.target.dotted())
+                == crate::typeck::current_derive_target(t) =>
+        {
+            Some(&d.body)
+        }
         (Item::Check(c), ItemRef::Check(n)) if &c.name.name == n => Some(&c.body),
         _ => None,
     })

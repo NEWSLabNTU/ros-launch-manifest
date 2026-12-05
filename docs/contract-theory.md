@@ -42,7 +42,7 @@ Symbols used throughout this document:
 | $P$ | Timer period (ms) |
 | $J$ | Timer jitter — max deviation from the ideal period (ms) |
 | $S$ | Sampling cost of a route: one full period per timer boundary it crosses |
-| $d$ | Drop rate: fraction of messages lost, $n/w$ from `drop.max_count`, range 0-1 |
+| $d$ | Drop rate: fraction of messages lost, $n/w$ from `drop.max`, range 0-1 |
 | $\mathcal{R}$ | Delivery rate: $\mathcal{R} = 1 - d$ (fraction that survives) |
 | $K$ | Max consecutive drops (from `drop.max_consecutive`) |
 | $\ell_{\max}$ | Observed longest consecutive drop run (runtime) |
@@ -93,7 +93,7 @@ Summary:
 
 | Level | What it describes | Assumption | Guarantee |
 |-------|-------------------|------------|-----------|
-| **Topic** | A communication channel | Publisher produces at `rate` | Channel delivers at `rate` with drops ≤ `drop.max_count` |
+| **Topic** | A communication channel | Publisher produces at `rate` | Channel delivers at `rate` with drops ≤ `drop.max` |
 | **Node** | A single computation | Inputs arrive per `min_rate`, `state`, `required` | Output within `max_latency` |
 | **Scope** | An entire launch file | Topic declarations consistent across tree | E2E `max_latency`, `drop:` |
 
@@ -113,10 +113,10 @@ nodes:
       input_points:
         min_rate: 10Hz
       initial_pose:
-        state: true
+        sampled: true
         required: true
       map:
-        state: true
+        sampled: true
         required: true
     pub:
       ndt_pose:
@@ -271,7 +271,7 @@ exactly the factor that decides whether it fits. This is the rule
 $$A_{\max} = \max(A_{\max}(\text{branch } A),\; A_{\max}(\text{branch } B)) + L_{\text{node}}(C)$$
 
 - Without `sync:` — the output stamp is the **triggering input's** stamp;
-  `state: true` inputs are polled. Age follows only the triggering branch:
+  `sampled: true` inputs are polled. Age follows only the triggering branch:
 
 $$A_{\max} = A_{\max}(\text{primary branch}) + L_{\text{node}}(C)$$
 
@@ -344,7 +344,7 @@ $$f_{\text{topic}} \cdot (1 - d_{\text{topic}}) \geq f_{\min}(\text{sub})$$
 Cross-scope, two scopes declaring the same topic must agree on its drop
 budget — the `consistency` rule, which runs in the consumer's merge layer
 (`resolve/src/ros/manifest_loader.rs`), not in this crate's registry. The
-scope-vs-topic tightness check (a scope's `drop.max_count` must not be
+scope-vs-topic tightness check (a scope's `drop.max` must not be
 tighter than a topic's on its route — part > whole) is `drop-tightness`
 (phase 90 G3, a warning): this crate checks the topics of the scope
 path's own manifest, and a consumer that merges the launch tree checks
@@ -355,7 +355,7 @@ does not compose this way.
 **Runtime monitoring** handles composition — it depends on actual
 transport conditions (burstiness, congestion) that cannot be proven
 statically. The runtime rule engine checks the observed delivery ratio
-against `drop.max_count`; `max_consecutive` checking and burstiness
+against `drop.max`; `max_consecutive` checking and burstiness
 detection are designed but not yet implemented. See
 [Burstiness](#burstiness) for the detection metrics and Appendix A for
 the underlying theory.
@@ -513,7 +513,7 @@ at runtime for actual behavior. Composition is defined over **topics**
 (v0.1.60).
 
 ```
-scope S path: drop: { max_count: 10 / 100 }   → d = 0.10
+scope S path: drop: { max: 10, in: 100 }   → d = 0.10
   topic T1:   drop: { max_count:  3 / 100 }   → d = 0.03  (A → B transport)
   topic T2:   drop: { max_count:  3 / 100 }   → d = 0.03  (B → C transport)
   topic T3:   (no drop budget)                            (C → D transport)
@@ -580,7 +580,7 @@ implemented. Two other rules do read the declaration: `lifespan-age`
 since DDS has already discarded a sample that old and no runtime behaviour
 can satisfy both; and `max_age` is one of the mechanisms
 [FDTI](#fdti--detection) counts when a subscriber declares an
-`on_violation` for a `late` fault.
+`fault_reaction` for a `late` fault.
 
 **For multi-input nodes:** the age at a subscriber depends on whether
 the inputs are synchronised. With `sync:`, age reflects the oldest input
@@ -769,7 +769,7 @@ it
 - **feeds** it — publishes a guard topic, or lies in the upstream causal
   closure of one. State edges are included: a stale map produces a hazardous
   plan as surely as a stale scan does;
-- **detects** it — subscribes to a guard and declares an `on_violation`;
+- **detects** it — subscribes to a guard and declares a `fault_reaction`;
 - **reacts** to it — lies on the reaction walk to the safe state;
 - **commands** for it — carries a degradation level's reaction output on to
   a topic the level `commands`, or is that topic's arbiter. Only what is
@@ -806,7 +806,7 @@ fact, and derives the rest:
   detectors observe), **`ftti:`** (the requirement), and
   `reaction:` naming the event chain — or, since phase 75, the mode — that
   reaches the safe state.
-- **`sub.<e>.on_violation`** — `{ on, reaction, within, mechanism }` on the
+- **`sub.<e>.fault_reaction`** — `{ on, reaction, within, mechanism }` on the
   subscriber that detects. This is the `cmd_vel` timeout of every mobile
   base, written down.
 - **`event_chains.<c>.safe_state`** (and a node path's) — `{ emits, settle }`: what the reaction
@@ -824,7 +824,7 @@ the slack when it holds, and in both cases naming every term.
 
 Per guard group, the detection interval is the **fastest detector among the
 subscribers that REACT**: a subscriber that notices and does nothing has
-not detected anything the system can use, so one without an `on_violation`
+not detected anything the system can use, so one without a `fault_reaction`
 is not counted. Detection is **class-aware**: a mechanism counts only for
 the fault classes it can actually observe, and within one class a
 subscriber detects when any of its counting mechanisms fires, so its
@@ -833,7 +833,7 @@ interval for that class is the **min** over them
 
 | Fault class | Mechanism read |
 |-------------|----------------|
-| `omission` | the effective `qos.lease_duration` (subscriber over topic); and `sub.max_age`, but **only** under `on_violation.mechanism: diagnostics \| application` |
+| `omission` | the effective `qos.lease_duration` (subscriber over topic); and `sub.max_age`, but **only** under `fault_reaction.mechanism: diagnostics \| application` |
 | `late` | the effective `qos.deadline`, `sub.max_age` |
 | `loss` | `drop.max_consecutive` × the topic's period |
 | `reported` | the guard **is** a detector's output: its period + the publishing path's `max_latency` |
@@ -876,8 +876,8 @@ path through the normal graph charges a clock boundary that will never tick
 again and the nominal callbacks rather than the reactions.
 
 The walk starts at the guard, where only a subscriber with an
-`on_violation` moves — the nominal path there is waiting for a message that
-will not come. From the first reaction onward it follows `on_violation`
+`fault_reaction` moves — the nominal path there is waiting for a message that
+will not come. From the first reaction onward it follows `fault_reaction`
 where one is declared and otherwise the ordinary input-triggered paths,
 because a reaction is a real message and downstream nodes forward it the
 way they forward anything. A fork-join takes the **longest branch**. The
@@ -951,7 +951,7 @@ thresholds may be violated more often than the Bernoulli model predicts.
 
 *Implementation status:* the runtime rule engine (play_launch
 `--enforce-rules`, fed by the Phase 29 interception layer) checks
-`drop.max_count` as a delivery-rate ratio (`drop-rate-runtime`), plus
+`drop.max` as a delivery-rate ratio (`drop-rate-runtime`), plus
 `rate-hierarchy-runtime`, `max-age-runtime`, `max-latency-runtime`,
 `qos-match-runtime`, `consistency-runtime`, `graph-deviation-runtime` and
 the DDS `deadline-runtime` / `liveliness-runtime` events. Since phase 73
@@ -998,7 +998,7 @@ In log form (convenient for implementation):
 
 $$\ln \mathcal{R}_{\text{chain}} = \sum_i \ln(1 - d_i)$$
 
-The scope's own `drop.max_count` gives $d_s$. The check:
+The scope's own `drop.max` gives $d_s$. The check:
 
 $$d_s \geq 1 - \mathcal{R}_{\text{chain}}$$
 
@@ -1038,7 +1038,7 @@ Three topics in series, each `drop: 2 / 100` ($d = 0.02$).
 
 Chain: $\mathcal{R} = (1 - 0.02)^3 = 0.98^3 = 0.941$, $d = 0.059$.
 
-Scope declares `drop: { max_count: 6 / 100, max_consecutive: 3 }`.
+Scope declares `drop: { max: 6, in: 100, max_consecutive: 3 }`.
 
 **Rate check:** $0.06 \geq d = 0.059$. Passes.
 

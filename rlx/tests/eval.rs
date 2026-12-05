@@ -153,6 +153,28 @@ fn medical_occlusion() {
     let e = eval_derive(&c, "hazard.detection", &inp).unwrap();
     close(e.si / 60.0, 50.48, 0.005);
     assert_eq!(e.display, "50.48 min");
+    // play_launch phase 107 N2: the file derives `hazard.detection`, which
+    // is the hazard's FDTI; asked by its current name it is the same derive.
+    let f = eval_derive(&c, "hazard.fdti", &inp).unwrap();
+    assert_eq!(f.display, e.display);
+    let text = String::from_utf8(src.clone()).unwrap();
+    let f_src = text.replace("derive hazard.detection", "derive hazard.fdti");
+    assert_ne!(f_src, text, "the file derives hazard.detection");
+    let cf = check_source(f_src.as_bytes()).unwrap();
+    let inf = inputs(
+        &cf,
+        &[
+            ("min_rate", In::Text("1 mL/h")),
+            ("compliance", In::Text("0.003 mL/mmHg")),
+            ("baseline_pressure", In::Text("20 mmHg")),
+            ("alarm_threshold", In::Param(300.0)),
+            ("signal_delay", In::Text("5s")),
+        ],
+    );
+    assert_eq!(
+        eval_derive(&cf, "hazard.detection", &inf).unwrap().display,
+        e.display
+    );
     let r = eval_report(&c, "bolus_on_release", &inp).unwrap();
     close(r.si * 1e6, 0.84, 1e-9);
     assert_eq!(r.display, "0.84 mL");

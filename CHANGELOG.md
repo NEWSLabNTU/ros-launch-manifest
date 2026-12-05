@@ -6,6 +6,63 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.32 - 2026-12-05
+
+play_launch phase 107, stage B and renames N1-N6, at release R: one place
+for an input's arrival curve, one weakly-hard shape for a drop and a miss,
+and the words the standards define. Every old spelling reads this release
+with a `deprecated-spelling` note naming its replacement, and `migrate`
+rewrites it; nothing is refused. Contract keys only: the model and the
+Rust field names are unchanged (`EndpointProps::state`,
+`EndpointProps::on_violation`, `HazardDecl::detection`, `DropSpec::max_count`,
+`MissSpec::{tolerate, consecutive}`, `IndependenceDecl::not_sharing`,
+`Manifest::acknowledged`). GRAMMAR_VERSION 0.3.32; workspace version 0.16.0
+(API: `bound::OLD_BOUND_SPELLINGS`; `Manifest::bounds` names the new keys;
+`rlx::typeck::RENAMED_DERIVE_TARGETS` and `current_derive_target`).
+
+- **B. An input's arrival curve holds its `min_interarrival`.**
+  `arrival_curve:` is the token bucket `{ rate, burst }`, the sporadic bound
+  `{ min_interarrival }`, or both (network calculus; the sporadic task
+  model's T_min). A server takes `arrival_curve: { min_interarrival }`
+  only. `min_interarrival` on the endpoint itself is deprecated
+  (`migrate`: `min-interarrival-arrival-curve`, which creates the map or
+  adds to an existing one). The model is identical.
+- **N1. One weakly-hard shape.** `drop:` and `miss:` are both `{ max, in,
+  max_consecutive }`: at most `max` in any `in` consecutive, at most
+  `max_consecutive` in a row (Bernat, Burns and Llamosí 2001). `max_count:
+  "N / W"` and `tolerate: "N / W"` are deprecated for `max: N, in: W`, and a
+  miss's `consecutive:` for `max_consecutive:` (`weakly-hard-shape`). The
+  shorthand `drop: "N / W"` stays. The new form refuses `in: 0` and a `max`
+  above its `in`. Bound paths: `drop.max`, `miss.max`,
+  `miss.max_consecutive`.
+- **N2. `hazards.<h>.detection` is `fdti`** (ISO 26262-1:2018, the fault
+  detection time interval, beside `ftti`; `detection-fdti`). An extension
+  may derive `hazard.fdti`; `hazard.detection` is the same target and still
+  accepted (`RENAMED_DERIVE_TARGETS`), so no reference `.rlx` file changed
+  (their hashes are pinned). `eval_derive`, `Env::reads` and the prover
+  find a derive by either name.
+- **N3. `acknowledged:` is `deviations:`** (MISRA Compliance:2020, the
+  deviation record; `acknowledged-deviations`). The consumer's rule ids
+  about the list are renamed in `RENAMED_RULES` at `Accepted`:
+  `ack-error` -> `deviation-error`, `ack-stale` -> `deviation-stale`,
+  `ack-renamed` -> `deviation-renamed`; `rule-id-renamed` rewrites them in
+  either list.
+- **N4. `independence[].not_sharing` is `coupling_factors`** (ISO 26262-9,
+  dependent failure analysis; `not-sharing-coupling-factors`).
+- **N5. `on_violation:` is `fault_reaction:`** (ISO 26262-1, fault reaction;
+  `on-violation-fault-reaction`). `Context::OnViolation` prints as
+  `fault_reaction`; the bound path is `...fault_reaction.within`.
+- **N6. A subscriber's `state: true` is `sampled: true`** (cause-effect
+  chain analysis: register, last-is-best communication; `state-sampled`).
+- `RENAMED_KEYS` carries every key rename at `Accepted`, so an entry's
+  `at:` written with an old key still matches and `SpanIndex` finds the
+  line under the new path. Two new section forms: `@<key>` (directly under
+  `<key>`, any depth: `drop.max_count`) and `~<key>` (under an entry of
+  `<key>`, any depth: `sub.<e>.state`).
+- `bound::bound_key` (and so `spelled`) still finds a bound row by an old
+  spelling (`OLD_BOUND_SPELLINGS`), so a consumer that builds a contract in
+  code keeps compiling.
+
 ## v0.3.31 - 2026-12-05
 
 play_launch phase 107, stages A and E, at release R: what is not the

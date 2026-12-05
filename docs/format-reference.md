@@ -40,7 +40,8 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `policy` |  | core | **removed** | Deprecated in v0.3.24 and refused since v0.3.27 (phase 104 S3): a rule's severity is project policy for the tool, not a fact of the system. Pass `check --deny <rule>` instead (`--deny measured-unsupervised` for `unsupervised_measured: error`). |
 | `links` | fact | core | since v0.3.4 | Named links (play_launch phase 97): `<name>: { max_transport, clock }`, one transport stated once, with its source. A subscriber names the link its hop crosses (`sub.<ep>.link`). Visible to this manifest and its inline includes. |
 | `supervision` |  | core | **removed** | Moved to the per-target platform file in v0.3.22 and refused here since v0.3.27 (phase 104 S3): the tick and switch time are facts of the processor and its scheduler, so state them in `<stem>.system.<target>.yaml` as `supervision: { tick, switch }`. |
-| `acknowledged` | meta | core | since v0.2.3 | Findings the author has read and keeps: a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as acknowledged, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be acknowledged), and one matching nothing is a warning, so an acknowledgement cannot outlive its finding. |
+| `acknowledged` |  | core | deprecated — use `deviations` | Deprecated spelling. |
+| `deviations` | meta | core | since v0.3.32 | Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; `acknowledged:` before v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding. |
 | `let` | meta | core | since v0.2.4 | Names for values, stated once and read as `$(let <name>)`: a mapping of name to value, in order, at the contract's root. An entry may read earlier entries (and `$(param)`, `$(var)`); a forward reference or a cycle is an error. Separate from launch configurations: `$(var)` never reads it. |
 
 ## `nodes.<name>`
@@ -69,16 +70,18 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `max_rate` | fact (pub) / requirement (sub) | core | since v0.3.21 | Upper bound on this endpoint's rate. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
 | `max_age` | requirement | core |  | Subscriber: maximum data age at receive (now - header.stamp). |
 | `max_age_ms` |  | core | **removed** | Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `state` | fact | core |  | Subscriber: read-latest rather than causal. The node caches the message and a timer path reads it, so a reaction arriving here waits for that timer: the walk charges one period (the timer's `jitter` too, when stated) as a sampling hop, shown as `(+Nms sampling)` in a route. |
+| `state` |  | core | deprecated — use `sampled` | Deprecated spelling. |
+| `sampled` | fact | core | since v0.3.32 | Subscriber: sampled rather than triggering (cause-effect chain analysis: register, last-is-best communication; `state:` before v0.3.32). The node caches the message and a timer path reads it, so a reaction arriving here waits for that timer: the walk charges one period (the timer's `jitter` too, when stated) as a sampling hop, shown as `(+Nms sampling)` in a route. |
 | `required` | fact | core |  | Subscriber: this endpoint must be connected. |
 | `qos` | fact | core |  | QoS overrides for this endpoint. |
 | `max_transport` |  | core | **removed** | Refused on an endpoint since v0.3.27 (a subscriber's since v0.3.17, a client's deprecated in v0.3.24; phase 104 S3): a transport is the hop of one endpoint, stated once with its source on a link the endpoint names (`link: <l>`, `links.<l>.max_transport`). The link's value is the endpoint's: charged in path and chain latencies, in a hazard's reaction route on the guard edge, and on a call's request leg. `play_launch migrate <contract> --write` writes the link. |
 | `link` | fact | core | since v0.3.4 | The link this endpoint's hop crosses, a name under `links:`: a subscriber's (play_launch phase 97), the edge that ends at it, or since v0.3.24 a client's, its request leg (charged on a reaction route's success branch through the call; the response leg is not modelled). The link's `max_transport` is the endpoint's, charged wherever a written one is; writing both is refused. A `max_transport` written on the subscriber instead is refused since v0.3.17. |
 | `max_transport_ms` |  | core | **removed** | Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `on_violation` | requirement | safety |  | The reaction this subscriber owes when its assumption is violated. |
+| `on_violation` |  | safety | deprecated — use `fault_reaction` | Deprecated spelling. |
+| `fault_reaction` | requirement | safety | since v0.3.32 | The fault reaction this subscriber owes when its assumption is violated (ISO 26262-1: fault reaction, within the fault reaction time interval; `on_violation:` before v0.3.32). |
 | `ingress` |  | core | **removed** | Renamed `arrival_curve:` in v0.3.7 (phase 98): a token bucket bounding what arrives is network calculus's arrival curve. `play_launch migrate <contract> --write` rewrites it. |
-| `arrival_curve` | requirement | core | since v0.3.7 | Subscriber: what this endpoint is made to ABSORB, an arrival curve in token-bucket form (network calculus: rate ρ, burst σ) `{ rate_hz, burst }`. Not a QoS policy, and not the rate it needs (`min_rate_hz`): a consumer bounds the device's read path and the router's pacing by it. Both keys required, so an unstated burst never reads as unbounded. Refused under `pub:`/`cli:`. |
-| `min_interarrival` | requirement | core | since v0.1.68 | Subscriber: the least time between two arrivals. Its callback is then a sporadic task (T_min). An event input with no rate bound, no `min_interarrival` and no `budget` is unanalysable: a consumer that supervises a deadline refuses it. Refused under `pub:`/`cli:`, and above `1 / min_rate_hz`. |
+| `arrival_curve` | requirement | core | since v0.3.7 | Subscriber: what this endpoint is made to ABSORB, an arrival curve (network calculus, Cruz; Le Boudec and Thiran): the token bucket `{ rate, burst }` (rate ρ, burst σ), the sporadic bound `{ min_interarrival }`, or both. Not a QoS policy, and not the rate it needs (`min_rate`): a consumer bounds the device's read path and the router's pacing by it. `rate` and `burst` come together, so an unstated burst never reads as unbounded. Refused under `pub:`/`cli:`. |
+| `min_interarrival` |  | core | deprecated — use `arrival_curve.min_interarrival` | Deprecated in v0.3.32 (play_launch phase 107 B): a least time between arrivals is one form of the input's arrival curve, so it is written there, `arrival_curve: { min_interarrival: <duration> }`. Read this release with a warning; `play_launch migrate` moves it. |
 | `budget` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 (play_launch phase 107 A1): a server of budget Q per period P is a reservation, which is how a realizer runs the callback, not what the code does or must achieve. A reservation is the platform file's (`overrides.<node>.budget`, beside `reservations:`), one per target. Read this release (the model still carries it), and refused later; `play_launch migrate` reports it and writes nothing, because the contract cannot say which target's platform file. |
 | `budget_period` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1): the server period P of a reservation is the platform file's. |
 | `call` | fact | core | since v0.1.69 | Client: how the code waits for the response. `blocking`: the callback that sends the request waits for it, so under a preemptive executor the server must run at a more urgent level (a less urgent one is a priority inversion, its own level a deadlock). `async`: the request is sent and a later callback takes the response. Absent means not stated: a consumer checks a stated call and reports an unstated one. Refused under `pub:`/`sub:`. |
@@ -96,7 +99,8 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `max_response` | requirement | core |  | Deadline for answering a request on this service. |
-| `min_interarrival` | requirement | core | since v0.1.68 | The least time between two requests. The server's callback is then a sporadic task (T_min). See `min_interarrival` on a subscriber. |
+| `arrival_curve` | requirement | core | since v0.3.32 | The arrival curve of the requests, `{ min_interarrival }` (since v0.3.32): the least time between two requests, so the server's callback is a sporadic task (T_min). A token bucket (`rate`, `burst`) is a subscriber's only. |
+| `min_interarrival` |  | core | deprecated — use `arrival_curve.min_interarrival` | Deprecated in v0.3.32 (play_launch phase 107 B): written under `arrival_curve:`. Read this release with a warning; `play_launch migrate` moves it. |
 | `budget` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 (play_launch phase 107 A1): a served callback's reservation is the platform file's. See `budget` on a subscriber. |
 | `budget_period` |  | core | deprecated — use `overrides.<node>.budget (platform file)` | Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1). |
 | `idempotent` | fact | core | since v0.2.5 | A repeated request has the effect of one. Licenses a client's `on_timeout.retry` (`call-retry-not-idempotent`): a retry after a lost response runs the operation twice. |
@@ -211,8 +215,10 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `max_count` | requirement | core |  | Permitted losses over a window, as `N / W`. |
-| `max_consecutive` | requirement | core |  | Permitted consecutive losses. |
+| `max` | requirement | core | since v0.3.32 | Permitted losses in any `in` consecutive messages, an integer >= 0 (a weakly-hard constraint, Bernat, Burns and Llamosí 2001: at most m misses in any K). Written with `in`. The shorthand `drop: "N / W"` is `{ max: N, in: W }`. |
+| `in` | requirement | core | since v0.3.32 | The window of `max`, in consecutive messages (K), an integer >= 1 and >= `max`. |
+| `max_count` |  | core | deprecated — use `max + in` | Deprecated in v0.3.32 (play_launch phase 107 N1): `max_count: "N / W"` is `max: N, in: W`, the weakly-hard shape `miss:` shares. Read this release with a warning; `play_launch migrate` rewrites it. |
+| `max_consecutive` | requirement | core |  | Permitted consecutive losses (weakly-hard: at most n missed in a row). |
 
 ## `qos`
 
@@ -232,8 +238,11 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `tolerate` | requirement | core |  | Permitted misses over a window, as `N / W`. |
-| `consecutive` | requirement | core |  | Permitted consecutive misses. |
+| `max` | requirement | core | since v0.3.32 | Permitted deadline misses in any `in` consecutive releases, an integer >= 0 (a weakly-hard constraint, Bernat, Burns and Llamosí 2001: at most m misses in any K). Written with `in`. The shorthand `miss: "N / W"` is `{ max: N, in: W }`. |
+| `in` | requirement | core | since v0.3.32 | The window of `max`, in consecutive releases (K), an integer >= 1 and >= `max`. |
+| `max_consecutive` | requirement | core | since v0.3.32 | Permitted consecutive misses (weakly-hard: at most n missed in a row; `consecutive:` before v0.3.32). |
+| `tolerate` |  | core | deprecated — use `max + in` | Deprecated in v0.3.32 (play_launch phase 107 N1): `tolerate: "N / W"` is `max: N, in: W`, the weakly-hard shape `drop:` shares. Read this release with a warning; `play_launch migrate` rewrites it. |
+| `consecutive` |  | core | deprecated — use `max_consecutive` | Deprecated spelling. |
 | `action` | requirement | core |  | What to do on a miss: continue | skip_next | abort. |
 
 ## `concurrency`
@@ -264,7 +273,8 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `leaves` | meta | safety | since v0.3.19 | The mode this hazard takes away (`enters:` before v0.3.19). The system leaves it by its `fallback:` sequence: each level in order, by its own `reaction:`, each checked in its own right (`degradation-level-time`) and the minimal risk condition (the last level) against `ftti`. The named mode's own `reaction:`, if it has one, is not what this hazard runs. (`supervise.enters` is the opposite direction: it names the level a miss enters, whose own `reaction:` runs.) Exactly one of `leaves` and `reaction`; a name that is not a mode of this scope is `leaves-unknown-mode`. The hazard must take the mode away: the capabilities its fault removes, a redundant group's `m` counted, must include at least one the mode `requires`, or the entry is `leaves-not-removed` (warning). |
 | `reaction` | meta | safety |  | The event chain whose route reaches the safe state: a one-level reaction. Exactly one of `leaves` and `reaction`. A mode named here is refused since v0.3.15 (it was the pre-0.1.59 spelling of `leaves`): write `leaves: <mode>`, which `play_launch migrate` does. |
 | `when` | fact | safety |  | The value that is the fault, `{ field: <name>, <op>: <constant> }` (the constant may be read from the launch tree, since v0.3.18), on a hazard whose guard is a detector's output. Requires `reported` among the `on:` classes (`when-requires-reported`). |
-| `detection` | fact | safety |  | Fault to detection when that is physics, not a detector's timeout (an occlusion building pressure), a duration or `{ duration, source }`. Charged before the detection the consumer derives from the detectors, so stating it never buys slack. Usually derived by an extension (`source: { derived: ... }`). |
+| `detection` |  | safety | deprecated — use `fdti` | Deprecated spelling. |
+| `fdti` | fact | safety | since v0.3.32 | The fault detection time interval (ISO 26262-1:2018, FDTI; `detection:` before v0.3.32), fault to detection when that is physics, not a detector's timeout (an occlusion building pressure), a duration or `{ duration, source }`. Charged before the detection the consumer derives from the detectors, so stating it never buys slack. Usually derived by an extension (`source: { derived: ... }`). |
 | `deadline_by` | requirement | safety |  | `<extension>/<check>`: the check that is this hazard's requirement when it is not a time (a safety distance). A hazard states `ftti`, `deadline_by`, or both. |
 | `requirement` | meta | safety | since v0.3.13 | The hazard analysis's requirement this hazard implements, `{ id, source }`. The id is named in every diagnostic about the hazard. |
 | `reaction_total` |  | safety | **removed** | Read-only: the consumer computes it (detection + route + settle) and hands it to extension checks. A contract never writes it. |
@@ -292,7 +302,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 |---|---|---|---|---|
 | `all_of` |  | safety | **removed** | Removed in v0.1.59 (phase 90 G7) -- an inline redundant group is the same group `capabilities.<f>: { all_of: [...] }` states by name. Declare the capability and monitor it by name: `monitors: [<f>]`; `play_launch migrate` does it. |
 
-## `on_violation`
+## `fault_reaction`
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
@@ -308,6 +318,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `rate_hz` |  | core | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
 | `rate` | requirement | core | since v0.3.21 | Sustained messages per second the subscriber absorbs. Finite and > 0, and not below the endpoint's own `min_rate`. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `rate_hz` (a number of Hz) before v0.3.21. |
 | `burst` | requirement | core | since v0.1.64 | Messages that may arrive back to back before pacing applies. An integer >= 1. |
+| `min_interarrival` | requirement | core | since v0.3.32 | The least time between two arrivals, a positive duration (the sporadic task model's minimum interarrival time T_min; on the endpoint itself before v0.3.32). The callback is then a sporadic task. An event input with no rate bound, no `min_interarrival` and no budget is unanalysable: a consumer that supervises a deadline refuses it. Not above `1 / min_rate`. |
 
 ## `safe_state`
 
@@ -445,7 +456,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `input` | fact | safety | since v0.3.25 | The subscriber the safe state is seen on, `<node>/<subscriber>` of this manifest. Required. |
 | `reached` | fact | safety | since v0.3.25 | The predicate on the input's message that holds once the safe state is reached, in the grammar of `when:` (`{ field, <op>: <constant> }`). Its `field` is also the field an `early` check measures. Optional for the static checks; a run time judges the settle by it. |
 
-## `acknowledged[]`
+## `deviations[]`
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
@@ -501,7 +512,8 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `of` | meta | safety | since v0.3.13 | The nodes or capabilities that must be independent, pairwise. At least two. |
-| `not_sharing` | requirement | safety | since v0.3.13 | The deployment facts no two of them share: process | container | cpus. At least one. A host is not one: one resolved model runs on one host. |
+| `not_sharing` |  | safety | deprecated — use `coupling_factors` | Deprecated spelling. |
+| `coupling_factors` | requirement | safety | since v0.3.32 | The coupling factors no two of them may share (ISO 26262-9, dependent failure analysis: a shared resource through which one failure reaches both; `not_sharing:` before v0.3.32): process | container | cpus. At least one. A host is not one: one resolved model runs on one host. |
 
 ## `trigger.timer.rate (map form)`
 
@@ -527,18 +539,18 @@ Every key below is a spelling of one bound: a value with a unit, what it limits 
 | `max_transport` | `topics.<name>` | transport | at most | duration | `{ duration, source }` |
 | `max_transport` | `links.<name>` | transport | at most | duration | `{ duration, source }` |
 | `max_response` | `srv.<endpoint>` | response | at most | duration | `{ duration, source }` |
-| `within` | `on_violation` | deadline | at most | duration | `{ duration, source }` |
+| `within` | `fault_reaction` | deadline | at most | duration | `{ duration, source }` |
 | `ftti` | `hazards.<name>` | deadline | at most | duration | `{ duration, source }` |
-| `detection` | `hazards.<name>` | latency | at most | duration | `{ duration, source }` |
+| `fdti` | `hazards.<name>` | latency | at most | duration | `{ duration, source }` |
 | `min_dwell` | `modes.<name>` | least time | at least | duration | `{ duration, source, param }`; `param`: `<node>.<parameter>`, seconds (`dwell-param`) |
 | `within` | `modes.<name>` | deadline | at most | duration | `{ duration, source }` |
 | `settle` | `safe_state` | response | at most | duration | `{ duration ; response ; source }` plus a used extension's keys (`settle: <d>` is `{ duration: <d> }`) |
 | `duration` | `safe_state.settle` | response | at most | duration |  |
 | `response` | `safe_state.settle` | response | at most | duration | `{ duration, source }` |
-| `max_count` | `drop` | count | at most | count / window |  |
+| `max` | `drop` | count | at most | count / window |  |
 | `max_consecutive` | `drop` | count | at most | count |  |
-| `tolerate` | `miss` | count | at most | count / window |  |
-| `consecutive` | `miss` | count | at most | count |  |
+| `max` | `miss` | count | at most | count / window |  |
+| `max_consecutive` | `miss` | count | at most | count |  |
 
 ## Values read from the launch tree
 

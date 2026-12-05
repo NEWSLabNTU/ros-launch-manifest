@@ -710,35 +710,37 @@ fn parse_lets(doc: &Yaml, ctx: &str) -> Result<Vec<LetDecl>, ParseError> {
     Ok(out)
 }
 
-/// `acknowledged:` (play_launch phase 85 D8): a list of `{ rule, at, reason }`,
+/// `deviations:` (`acknowledged:` before v0.3.32, play_launch phase 85 D8 and
+/// phase 107 N3): a list of `{ rule, at, reason }`,
 /// each key required and a non-empty string. Only at a contract's root: the
 /// list is the file's, and an inline include is part of the same file. Two
 /// entries naming the same rule and path are refused, since the second could
 /// never match anything.
 fn parse_acknowledged(doc: &Yaml, ctx: &str) -> Result<Vec<AckDecl>, ParseError> {
-    let section = &doc["acknowledged"];
+    let key = spelled_key(doc, ctx, "acknowledged", "deviations")?;
+    let section = &doc[key];
     if section.is_badvalue() {
         return Ok(Vec::new());
     }
     if !ctx.is_empty() {
         return Err(field_err(
             ctx,
-            "acknowledged",
-            "an acknowledgement list belongs at the contract's root, not in an inline \
+            key,
+            "a deviation list belongs at the contract's root, not in an inline \
              include -- write the entry there, with the path the diagnostic reports",
         ));
     }
     let Yaml::Array(items) = section else {
         return Err(type_err(
             ctx,
-            "acknowledged",
+            key,
             "a list of `{ rule, at, reason }`",
             section,
         ));
     };
     let mut out: Vec<AckDecl> = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
-        let actx = &format!("acknowledged[{i}]");
+        let actx = &format!("deviations[{i}]");
         if !item.is_hash() {
             return Err(ParseError::Field {
                 path: actx.clone(),
@@ -766,14 +768,14 @@ fn parse_acknowledged(doc: &Yaml, ctx: &str) -> Result<Vec<AckDecl>, ParseError>
         )?;
         let reason = field(
             "reason",
-            "why the finding is kept; an acknowledgement without one hides it",
+            "why the finding is kept; a deviation without one hides it",
         )?;
         if let Some(j) = out.iter().position(|a| a.rule == rule && a.at == at) {
             return Err(field_err(
                 actx,
                 "at",
                 &format!(
-                    "acknowledged[{j}] already names rule `{rule}` at `{at}`; a second entry \
+                    "deviations[{j}] already names rule `{rule}` at `{at}`; a second entry \
                      could never match anything"
                 ),
             ));
@@ -1835,7 +1837,7 @@ fn parse_independence(doc: &Yaml, ctx: &str) -> Result<Vec<IndependenceDecl>, Pa
             return Err(type_err(
                 ctx,
                 "independence",
-                "a list of `{ of: [...], not_sharing: [...] }`",
+                "a list of `{ of: [...], coupling_factors: [...] }`",
                 other,
             ));
         }
@@ -1852,8 +1854,9 @@ fn parse_independence(doc: &Yaml, ctx: &str) -> Result<Vec<IndependenceDecl>, Pa
                 "independence is between at least two nodes or capabilities",
             ));
         }
+        let key = spelled_key(item, &ictx, "not_sharing", "coupling_factors")?;
         let mut not_sharing: Vec<SharedFact> = Vec::new();
-        for raw in parse_string_or_list(item, "not_sharing", &ictx)? {
+        for raw in parse_string_or_list(item, key, &ictx)? {
             let fact = match raw.as_str() {
                 "process" => SharedFact::Process,
                 "container" => SharedFact::Container,
@@ -1861,16 +1864,16 @@ fn parse_independence(doc: &Yaml, ctx: &str) -> Result<Vec<IndependenceDecl>, Pa
                 "host" => {
                     return Err(field_err(
                         &ictx,
-                        "not_sharing",
+                        key,
                         "`host` is not a fact one model can check: every node of one resolved model runs on one host, so independence across hosts is the separation of two models -- accepted: process, container, cpus",
                     ));
                 }
                 other => {
                     return Err(field_err(
                         &ictx,
-                        "not_sharing",
+                        key,
                         &format!(
-                            "`{other}` is not a deployment fact this checker has -- accepted: process, container, cpus"
+                            "`{other}` is not a coupling factor this checker has -- accepted: process, container, cpus"
                         ),
                     ));
                 }
@@ -1882,7 +1885,7 @@ fn parse_independence(doc: &Yaml, ctx: &str) -> Result<Vec<IndependenceDecl>, Pa
         if not_sharing.is_empty() {
             return Err(field_err(
                 &ictx,
-                "not_sharing",
+                key,
                 "required: at least one of process, container, cpus",
             ));
         }
@@ -2439,7 +2442,12 @@ fn parse_hazards(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, HazardDecl>, 
                 monitors,
                 on,
                 ftti: yaml_bound(v, "ftti", &hctx, Context::Hazard)?,
-                detection: yaml_bound(v, "detection", &hctx, Context::Hazard)?,
+                detection: yaml_bound(
+                    v,
+                    spelled_key(v, &hctx, "detection", "fdti")?,
+                    &hctx,
+                    Context::Hazard,
+                )?,
                 deadline_by,
                 ext: extension_keys(v, &hctx, Context::Hazard)?,
                 enters,
@@ -2477,12 +2485,15 @@ fn parse_requirement(doc: &Yaml, ctx: &str) -> Result<Option<RequirementRef>, Pa
     }))
 }
 
+/// `fault_reaction:` on a subscriber (`on_violation:` before v0.3.32,
+/// play_launch phase 107 N5).
 fn parse_on_violation(doc: &Yaml, ctx: &str) -> Result<Option<OnViolation>, ParseError> {
-    let section = &doc["on_violation"];
+    let key = spelled_key(doc, ctx, "on_violation", "fault_reaction")?;
+    let section = &doc[key];
     if section.is_badvalue() {
         return Ok(None);
     }
-    let ctx = &format_path(ctx, "on_violation");
+    let ctx = &format_path(ctx, "fault_reaction");
     reject_unknown_keys(section, ctx, Context::OnViolation)?;
     let on = parse_string_or_list(section, "on", ctx)?
         .iter()
@@ -2518,10 +2529,13 @@ fn parse_on_violation(doc: &Yaml, ctx: &str) -> Result<Option<OnViolation>, Pars
     }))
 }
 
-/// `arrival_curve: { rate_hz, burst }` on a subscriber (v0.1.64 as
+/// `arrival_curve: { rate, burst }` on a subscriber (v0.1.64 as
 /// `ingress:`, nano-ros RFC-0074; the old key is a `removed` row since
 /// v0.3.9). Shape only: whether the device can absorb it is a property of
-/// the board (its per-frame cost), which the consumer owns.
+/// the board (its per-frame cost), which the consumer owns. Since v0.3.32
+/// the map may hold `min_interarrival` too, or only it (play_launch phase
+/// 107 B), which [`parse_input_release`] reads: a map with neither `rate`
+/// nor `burst` is no token bucket.
 fn parse_arrival_curve(doc: &Yaml, ctx: &str) -> Result<Option<ArrivalCurveDecl>, ParseError> {
     let key = "arrival_curve";
     let section = &doc[key];
@@ -2533,10 +2547,22 @@ fn parse_arrival_curve(doc: &Yaml, ctx: &str) -> Result<Option<ArrivalCurveDecl>
         return Err(field_err(
             ctx,
             key,
-            "expected a mapping `{ rate: <frequency>, burst: <n> }`",
+            "expected a mapping `{ rate: <frequency>, burst: <n> }` or \
+             `{ min_interarrival: <duration> }`",
         ));
     }
     reject_unknown_keys(section, ctx, Context::ArrivalCurve)?;
+    if section["rate"].is_badvalue() && section["burst"].is_badvalue() {
+        if section["min_interarrival"].is_badvalue() {
+            return Err(field_err(
+                ctx,
+                "rate",
+                "an arrival curve states a token bucket (`rate` and `burst`), a least time \
+                 between arrivals (`min_interarrival`), or both; this one states nothing",
+            ));
+        }
+        return Ok(None);
+    }
     let read = ref_text(&section["rate"]).is_some() || ref_text(&section["burst"]).is_some();
     let rate = yaml_hz(section, "rate", ctx)?;
     let burst = yaml_count_at(section, "burst", ctx)?;
@@ -2595,6 +2621,11 @@ const RESERVATION_NOTE: &str = "a server of budget Q per period P is a reservati
      { budget }` beside `reservations:`); `migrate` cannot move it, since the contract does not \
      say which target";
 
+/// Why `min_interarrival` moved (play_launch phase 107 B).
+const MIN_INTERARRIVAL_NOTE: &str = "a least time between arrivals is one form of the input's \
+     arrival curve (the sporadic bound beside the token bucket), so it is written under \
+     `arrival_curve:`; `migrate` moves it";
+
 fn parse_input_release(doc: &Yaml, ctx: &str) -> Result<InputRelease, ParseError> {
     if doc.is_null() || doc.is_badvalue() {
         return Ok((None, None, None));
@@ -2612,7 +2643,43 @@ fn parse_input_release(doc: &Yaml, ctx: &str) -> Result<InputRelease, ParseError
         }
         Ok(d)
     };
-    let min_interarrival = positive("min_interarrival")?;
+    let min_interarrival = {
+        let curve = &doc["arrival_curve"];
+        let nested = if curve.is_hash() && !curve["min_interarrival"].is_badvalue() {
+            let cctx = format_path(ctx, "arrival_curve");
+            let d = yaml_duration_at(curve, "min_interarrival", &cctx, true)?;
+            if let Some(d) = d
+                && d.as_nanos() <= 0
+            {
+                return Err(field_err(
+                    &cctx,
+                    "min_interarrival",
+                    &format!("must be a duration > 0, got {d}"),
+                ));
+            }
+            d
+        } else {
+            None
+        };
+        let top = positive("min_interarrival")?;
+        if !doc["min_interarrival"].is_badvalue() {
+            if nested.is_some() {
+                return Err(field_err(
+                    ctx,
+                    "min_interarrival",
+                    "written twice: `min_interarrival` is the old place of \
+                     `arrival_curve.min_interarrival` -- write it there alone",
+                ));
+            }
+            note_deprecated(
+                format_path(ctx, "min_interarrival"),
+                "min_interarrival",
+                "arrival_curve.min_interarrival",
+                MIN_INTERARRIVAL_NOTE,
+            );
+        }
+        nested.or(top)
+    };
     let budget = positive("budget")?;
     let budget_period = positive("budget_period")?;
     // play_launch phase 107 A1: a reservation is the platform file's.
@@ -2966,7 +3033,7 @@ fn parse_endpoints(
                                 &format!(
                                     "`{k}` says what a CLIENT does while it waits for a \
                                      response; a publisher or a subscriber waits for none (a \
-                                     subscriber's failure edge is `on_violation`)"
+                                     subscriber's failure edge is `fault_reaction`)"
                                 ),
                             ));
                         }
@@ -3052,7 +3119,7 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         min_rate_hz: yaml_rate_bound(yaml, "min_rate", ctx, Context::Endpoint)?,
         max_rate_hz: yaml_rate_bound(yaml, "max_rate", ctx, Context::Endpoint)?,
         max_age: yaml_bound(yaml, "max_age", ctx, Context::Endpoint)?,
-        state: yaml_bool(yaml, "state", ctx)?,
+        state: yaml_bool(yaml, spelled_key(yaml, ctx, "state", "sampled")?, ctx)?,
         required: yaml_bool(yaml, "required", ctx)?,
         qos: parse_qos(yaml, ctx)?,
         // Filled from the link the endpoint names (`transport::apply_links`).
@@ -3368,6 +3435,44 @@ fn parse_buffer(doc: &Yaml, ctx: &str) -> Result<Option<Buffer>, ParseError> {
     }
 }
 
+/// A server's `arrival_curve:` (since v0.3.32, play_launch phase 107 B):
+/// `{ min_interarrival }` only, which [`parse_input_release`] reads. A
+/// token bucket is a subscriber's: what a server absorbs is bounded by its
+/// clients' requests.
+fn srv_arrival_curve(doc: &Yaml, ctx: &str) -> Result<(), ParseError> {
+    let section = &doc["arrival_curve"];
+    if section.is_badvalue() {
+        return Ok(());
+    }
+    let actx = &format_path(ctx, "arrival_curve");
+    if !section.is_hash() {
+        return Err(field_err(
+            ctx,
+            "arrival_curve",
+            "expected a mapping `{ min_interarrival: <duration> }`",
+        ));
+    }
+    reject_unknown_keys(section, actx, Context::ArrivalCurve)?;
+    for k in ["rate", "burst"] {
+        if !section[k].is_badvalue() {
+            return Err(field_err(
+                actx,
+                k,
+                "a server's arrival curve is its `min_interarrival`; a token bucket (`rate`, \
+                 `burst`) bounds what a SUBSCRIBER is made to absorb",
+            ));
+        }
+    }
+    if section["min_interarrival"].is_badvalue() {
+        return Err(field_err(
+            actx,
+            "min_interarrival",
+            "required: a server's arrival curve is the least time between two requests",
+        ));
+    }
+    Ok(())
+}
+
 fn parse_srv_endpoints(
     doc: &Yaml,
     key: &str,
@@ -3391,8 +3496,9 @@ fn parse_srv_endpoints(
                 let name = yaml_str_owned(k);
                 reject_endpoint_path(ctx, key, &name)?;
                 reject_unknown_keys(v, ctx, Context::SrvEndpoint)?;
-                let (min_interarrival, budget, budget_period) =
-                    parse_input_release(v, &format_path(ctx, &format!("{key}.{name}")))?;
+                let sctx = format_path(ctx, &format!("{key}.{name}"));
+                srv_arrival_curve(v, &sctx)?;
+                let (min_interarrival, budget, budget_period) = parse_input_release(v, &sctx)?;
                 let props = SrvEndpointProps {
                     max_response: if v.is_null() || v.is_badvalue() {
                         None
@@ -4357,6 +4463,81 @@ fn count_bound(context: Context, key: &str, c: DropCount) -> Bound {
     spelled(context, key, Quantity::CountPer(c))
 }
 
+/// The weakly-hard count of a `drop:` or `miss:` block (Bernat, Burns and
+/// Llamosí 2001: at most `m` in any `K` consecutive), written `max: m, in:
+/// K` since v0.3.32 (play_launch phase 107 N1), or as the old `"m / K"`
+/// string under `old` (`max_count`, `tolerate`), read with a warning.
+fn weakly_hard_count(
+    section: &Yaml,
+    ctx: &str,
+    context: Context,
+    old: &'static str,
+) -> Result<Option<Bound>, ParseError> {
+    let max = yaml_count_at(section, "max", ctx)?;
+    let within = yaml_count_at(section, "in", ctx)?;
+    let written_new = !section["max"].is_badvalue() || !section["in"].is_badvalue();
+    if !section[old].is_badvalue() {
+        if written_new {
+            return Err(field_err(
+                ctx,
+                old,
+                &format!(
+                    "`{old}:` is the old spelling of `max:` with `in:` -- write `max:` and \
+                     `in:` alone"
+                ),
+            ));
+        }
+        note_deprecated(format_path(ctx, old), old, "max + in", WEAKLY_HARD_NOTE);
+        return yaml_string(section, old, ctx)?
+            .map(|s| {
+                s.parse::<DropCount>()
+                    .map_err(|e| field_err(ctx, old, &e.to_string()))
+            })
+            .transpose()
+            .map(|c| c.map(|c| count_bound(context, "max", c)));
+    }
+    match (max, within) {
+        (None, None) if !written_new => Ok(None),
+        // Read from the launch tree, no value yet: unknown.
+        (None, _) | (_, None)
+            if ref_text(&section["max"]).is_some() || ref_text(&section["in"]).is_some() =>
+        {
+            Ok(None)
+        }
+        (Some(_), None) => Err(field_err(
+            ctx,
+            "in",
+            "required beside `max`: the window, in consecutive events, that `max` counts in",
+        )),
+        (None, _) => Err(field_err(
+            ctx,
+            "max",
+            "required beside `in`: how many of those consecutive events may fail",
+        )),
+        (Some(n), Some(w)) => {
+            if w == 0 {
+                return Err(field_err(
+                    ctx,
+                    "in",
+                    "must be >= 1: a window of 0 holds nothing",
+                ));
+            }
+            if n > w {
+                return Err(field_err(
+                    ctx,
+                    "max",
+                    &format!("{n} is more than the {w} events of its window (`in`)"),
+                ));
+            }
+            Ok(Some(count_bound(context, "max", DropCount { n, w })))
+        }
+    }
+}
+
+/// Why `max_count` and `tolerate` became `max` + `in`.
+const WEAKLY_HARD_NOTE: &str = "a drop bound and a miss bound are one weakly-hard constraint \
+     (at most m in any K consecutive), written alike: `max: m, in: K`; `migrate` rewrites it";
+
 fn parse_drop_spec(doc: &Yaml, key: &str, ctx: &str) -> Result<Option<DropSpec>, ParseError> {
     let section = &doc[key];
     if section.is_badvalue() {
@@ -4368,19 +4549,14 @@ fn parse_drop_spec(doc: &Yaml, key: &str, ctx: &str) -> Result<Option<DropSpec>,
     if let Some(s) = section.as_str() {
         let count: DropCount = s.parse().map_err(|e: String| field_err(ctx, key, &e))?;
         return Ok(Some(DropSpec {
-            max_count: Some(count_bound(Context::Drop, "max_count", count)),
+            max_count: Some(count_bound(Context::Drop, "max", count)),
             max_consecutive: None,
         }));
     }
-    // Full form: { max_count: "5 / 100", max_consecutive: 3 }
+    // Full form: { max: 5, in: 100, max_consecutive: 3 } (since v0.3.32;
+    // `max_count: "5 / 100"` before, read with a warning).
     reject_unknown_keys(section, ctx, Context::Drop)?;
-    let max_count = yaml_string(section, "max_count", ctx)?
-        .map(|s| {
-            s.parse::<DropCount>()
-                .map_err(|e| field_err(ctx, "max_count", &e.to_string()))
-        })
-        .transpose()?
-        .map(|c| count_bound(Context::Drop, "max_count", c));
+    let max_count = weakly_hard_count(section, ctx, Context::Drop, "max_count")?;
     let max_consecutive = yaml_count_at(section, "max_consecutive", ctx)?
         .map(|n| spelled(Context::Drop, "max_consecutive", Quantity::Count(n)));
 
@@ -4616,19 +4792,13 @@ fn parse_miss_spec(doc: &Yaml, ctx: &str) -> Result<Option<MissSpec>, ParseError
             .parse()
             .map_err(|e: String| field_err(ctx, "miss", &e))?;
         return Ok(Some(MissSpec {
-            tolerate: Some(count_bound(Context::Miss, "tolerate", count)),
+            tolerate: Some(count_bound(Context::Miss, "max", count)),
             consecutive: None,
             action: None,
         }));
     }
     reject_unknown_keys(section, ctx, Context::Miss)?;
-    let tolerate = yaml_string(section, "tolerate", ctx)?
-        .map(|s| {
-            s.parse::<DropCount>()
-                .map_err(|e| field_err(ctx, "tolerate", &e.to_string()))
-        })
-        .transpose()?
-        .map(|c| count_bound(Context::Miss, "tolerate", c));
+    let tolerate = weakly_hard_count(section, ctx, Context::Miss, "tolerate")?;
     let action = match yaml_string(section, "action", ctx)?.as_deref() {
         None => None,
         Some("continue") => Some(MissAction::Continue),
@@ -4644,8 +4814,12 @@ fn parse_miss_spec(doc: &Yaml, ctx: &str) -> Result<Option<MissSpec>, ParseError
     };
     Ok(Some(MissSpec {
         tolerate,
-        consecutive: yaml_count_at(section, "consecutive", ctx)?
-            .map(|n| spelled(Context::Miss, "consecutive", Quantity::Count(n))),
+        consecutive: yaml_count_at(
+            section,
+            spelled_key(section, ctx, "consecutive", "max_consecutive")?,
+            ctx,
+        )?
+        .map(|n| spelled(Context::Miss, "max_consecutive", Quantity::Count(n))),
         action,
     }))
 }
@@ -5099,40 +5273,40 @@ hazards:
 
         for (bad, needle) in [
             (
-                "acknowledged:\n  - { rule: r, at: p }\n",
-                "acknowledged[0].reason': required",
+                "deviations:\n  - { rule: r, at: p }\n",
+                "deviations[0].reason': required",
             ),
             (
-                "acknowledged:\n  - { rule: r, at: p, reason: \"  \" }\n",
-                "acknowledged[0].reason': must not be empty",
+                "deviations:\n  - { rule: r, at: p, reason: \"  \" }\n",
+                "deviations[0].reason': must not be empty",
             ),
             (
-                "acknowledged:\n  - { at: p, reason: x }\n",
-                "acknowledged[0].rule': required",
+                "deviations:\n  - { at: p, reason: x }\n",
+                "deviations[0].rule': required",
             ),
             (
-                "acknowledged:\n  - { rule: r, at: p, reason: x, why: y }\n",
-                "unknown key in `acknowledged[]`",
+                "deviations:\n  - { rule: r, at: p, reason: x, why: y }\n",
+                "unknown key in `deviations[]`",
             ),
             (
-                "acknowledged:\n  - { rule: r, at: p, reasn: x }\n",
+                "deviations:\n  - { rule: r, at: p, reasn: x }\n",
                 "did you mean `reason`",
             ),
             (
-                "acknowledged: { rule: r, at: p, reason: x }\n",
+                "deviations: { rule: r, at: p, reason: x }\n",
                 "expected a list",
             ),
-            ("acknowledged:\n  - r\n", "expected a map"),
+            ("deviations:\n  - r\n", "expected a map"),
             (
-                "acknowledged:\n  - { rule: 3, at: p, reason: x }\n",
+                "deviations:\n  - { rule: 3, at: p, reason: x }\n",
                 "expected a string",
             ),
             (
-                "acknowledged:\n  - { rule: r, at: p, reason: x }\n  - { rule: r, at: p, reason: y }\n",
-                "acknowledged[0] already names rule `r` at `p`",
+                "deviations:\n  - { rule: r, at: p, reason: x }\n  - { rule: r, at: p, reason: y }\n",
+                "deviations[0] already names rule `r` at `p`",
             ),
             (
-                "includes:\n  child:\n    acknowledged:\n      - { rule: r, at: p, reason: x }\n",
+                "includes:\n  child:\n    deviations:\n      - { rule: r, at: p, reason: x }\n",
                 "belongs at the contract's root",
             ),
         ] {
@@ -6895,7 +7069,10 @@ nodes:
         let e = err_of("version: 1\nindependence:\n  - of: [/a, /b]\n    not_sharing: [power]\n");
         assert!(e.contains("accepted: process, container, cpus"), "{e}");
         let e = err_of("version: 1\nindependence:\n  - of: [/a, /b]\n");
-        assert!(e.contains("not_sharing") && e.contains("required"), "{e}");
+        assert!(
+            e.contains("coupling_factors") && e.contains("required"),
+            "{e}"
+        );
     }
 
     /// v0.3.13 (phase 101): an external consumer's silence behaviour.
@@ -7367,7 +7544,7 @@ nodes:
         assert_eq!(src("modes.tor.min_dwell").kind, SourceKind::Requirement);
         assert_eq!(src("nodes.n.sub.a.max_age").kind, SourceKind::Requirement);
         assert_eq!(
-            src("nodes.n.sub.a.on_violation.within").kind,
+            src("nodes.n.sub.a.fault_reaction.within").kind,
             SourceKind::Derived
         );
         let jit = src("nodes.n.paths.tick.trigger.timer.jitter");
@@ -7546,7 +7723,7 @@ nodes:
         assert!(
             m.bounds()
                 .iter()
-                .any(|(at, _)| at == "hazards.occlusion.detection")
+                .any(|(at, _)| at == "hazards.occlusion.fdti")
         );
         let r = &m.hazards["reach"];
         assert!(r.ftti.is_none());
@@ -8070,5 +8247,213 @@ nodes:
             m.nodes["n"].paths["q"].timer_param,
             Some(TimerParam::Period(ParamBinding::Own("s".into())))
         );
+    }
+
+    /// play_launch phase 107 B: `arrival_curve:` holds `min_interarrival`,
+    /// alone or beside a token bucket, on a subscriber and (alone) on a
+    /// server; the old place reads with a note; both places are refused.
+    #[test]
+    fn min_interarrival_is_part_of_the_arrival_curve() {
+        let m = super::parse_manifest_str(
+            "nodes:\n  n:\n    sub:\n      a: { arrival_curve: { min_interarrival: 50ms } }\n      b: { arrival_curve: { rate: 20Hz, burst: 2, min_interarrival: 10ms } }\n    srv:\n      s: { arrival_curve: { min_interarrival: 20ms } }\n",
+        )
+        .unwrap();
+        let n = &m.nodes["n"];
+        let ms = |d: Option<Duration>| d.map(|d| d.as_millis_f64());
+        assert_eq!(ms(n.subscribers["a"].min_interarrival), Some(50.0));
+        assert!(n.subscribers["a"].arrival_curve.is_none());
+        assert_eq!(ms(n.subscribers["b"].min_interarrival), Some(10.0));
+        assert_eq!(n.subscribers["b"].arrival_curve.unwrap().burst, 2);
+        assert_eq!(ms(n.srv["s"].min_interarrival), Some(20.0));
+        assert!(m.deprecated_spellings.is_empty());
+
+        let old = super::parse_manifest_str(
+            "nodes:\n  n:\n    sub:\n      a: { min_interarrival: 50ms }\n    srv:\n      s: { min_interarrival: 20ms }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            ms(old.nodes["n"].subscribers["a"].min_interarrival),
+            Some(50.0)
+        );
+        let notes: Vec<_> = old
+            .deprecated_spellings
+            .iter()
+            .map(|d| (d.at.as_str(), d.new))
+            .collect();
+        assert_eq!(
+            notes,
+            vec![
+                (
+                    "nodes.n.sub.a.min_interarrival",
+                    "arrival_curve.min_interarrival"
+                ),
+                (
+                    "nodes.n.srv.s.min_interarrival",
+                    "arrival_curve.min_interarrival"
+                ),
+            ]
+        );
+
+        for (bad, needle) in [
+            (
+                "nodes:\n  n:\n    sub:\n      a: { min_interarrival: 5ms, arrival_curve: { min_interarrival: 5ms } }\n",
+                "written twice",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { arrival_curve: {} }\n",
+                "states nothing",
+            ),
+            (
+                "nodes:\n  n:\n    srv:\n      s: { arrival_curve: { rate: 5Hz, burst: 1 } }\n",
+                "a server's arrival curve is its `min_interarrival`",
+            ),
+            (
+                "nodes:\n  n:\n    pub:\n      o: { arrival_curve: { min_interarrival: 5ms } }\n",
+                "bounds the arrivals at an INPUT",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { arrival_curve: { min_interarrival: 0ms } }\n",
+                "must be a duration > 0",
+            ),
+        ] {
+            let err = super::parse_manifest_str(bad).unwrap_err().to_string();
+            assert!(err.contains(needle), "{bad}: {err}");
+        }
+    }
+
+    /// play_launch phase 107 N1: a drop and a miss are `{ max, in,
+    /// max_consecutive }`; the old keys read with a note into the same
+    /// bounds, and the new form checks its window.
+    #[test]
+    fn drop_and_miss_are_one_weakly_hard_shape() {
+        let new = super::parse_manifest_str(
+            "topics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n",
+        )
+        .unwrap();
+        assert!(new.deprecated_spellings.is_empty());
+        let old = super::parse_manifest_str(
+            "topics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1 }\n",
+        )
+        .unwrap();
+        assert_eq!(new.bounds(), old.bounds());
+        let at: Vec<_> = new.bounds().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(
+            at,
+            vec![
+                "nodes.n.paths.p.miss.max",
+                "nodes.n.paths.p.miss.max_consecutive",
+                "topics./a.drop.max",
+                "topics./a.drop.max_consecutive",
+            ]
+        );
+        let notes: Vec<_> = old
+            .deprecated_spellings
+            .iter()
+            .map(|d| (d.at.as_str(), d.new))
+            .collect();
+        assert_eq!(
+            notes,
+            vec![
+                ("nodes.n.paths.p.miss.tolerate", "max + in"),
+                ("nodes.n.paths.p.miss.consecutive", "max_consecutive"),
+                ("topics./a.drop.max_count", "max + in"),
+            ]
+        );
+        for (bad, needle) in [
+            (
+                "topics:\n  /a: { type: T, drop: { max: 5 } }\n",
+                "required beside `max`",
+            ),
+            (
+                "topics:\n  /a: { type: T, drop: { in: 5 } }\n",
+                "required beside `in`",
+            ),
+            (
+                "topics:\n  /a: { type: T, drop: { max: 5, in: 0 } }\n",
+                "must be >= 1",
+            ),
+            (
+                "topics:\n  /a: { type: T, drop: { max: 6, in: 5 } }\n",
+                "more than the 5 events",
+            ),
+            (
+                "topics:\n  /a: { type: T, drop: { max: 1, in: 5, max_count: 1 / 5 } }\n",
+                "old spelling of `max:`",
+            ),
+        ] {
+            let err = super::parse_manifest_str(bad).unwrap_err().to_string();
+            assert!(err.contains(needle), "{bad}: {err}");
+        }
+    }
+
+    /// play_launch phase 107 N2-N6: each new key reads, each old one reads
+    /// into the same field with a note, and both is refused.
+    #[test]
+    fn the_standard_names_read_and_the_old_ones_are_noted() {
+        let body = |ack: &str, det: &str, ns: &str, ov: &str, st: &str| {
+            format!(
+                "{ack}:\n  - {{ rule: r, at: p, reason: x }}\nhazards:\n  h: {{ monitors: [/a], ftti: 1s, {det}: 100ms, reaction: e }}\nindependence:\n  - {{ of: [n, m], {ns}: [process] }}\nnodes:\n  n:\n    sub:\n      a: {{ {st}: true, {ov}: {{ on: [late], reaction: r }} }}\n    paths:\n      r:\n        trigger: {{ input: [a] }}\n        output: [o]\n  m: {{}}\n"
+            )
+        };
+        let new = super::parse_manifest_str(&body(
+            "deviations",
+            "fdti",
+            "coupling_factors",
+            "fault_reaction",
+            "sampled",
+        ))
+        .unwrap();
+        assert!(new.deprecated_spellings.is_empty());
+        let old = super::parse_manifest_str(&body(
+            "acknowledged",
+            "detection",
+            "not_sharing",
+            "on_violation",
+            "state",
+        ))
+        .unwrap();
+        assert_eq!(new.acknowledged, old.acknowledged);
+        assert_eq!(new.independence, old.independence);
+        assert_eq!(new.bounds(), old.bounds());
+        let (a, b) = (
+            &new.nodes["n"].subscribers["a"],
+            &old.nodes["n"].subscribers["a"],
+        );
+        assert_eq!(a.state, Some(true));
+        assert_eq!(a.state, b.state);
+        assert_eq!(
+            format!("{:?}", a.on_violation),
+            format!("{:?}", b.on_violation)
+        );
+        assert!(a.on_violation.is_some());
+        let mut olds: Vec<_> = old.deprecated_spellings.iter().map(|d| d.old).collect();
+        olds.sort_unstable();
+        assert_eq!(
+            olds,
+            vec![
+                "acknowledged",
+                "detection",
+                "not_sharing",
+                "on_violation",
+                "state"
+            ]
+        );
+        for (bad, needle) in [
+            (
+                "acknowledged: []\ndeviations: []\n",
+                "old spelling of `deviations:`",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { state: true, sampled: true }\n",
+                "old spelling of `sampled:`",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { on_violation: { reaction: r }, fault_reaction: { reaction: r } }\n",
+                "old spelling of `fault_reaction:`",
+            ),
+        ] {
+            let err = super::parse_manifest_str(bad).unwrap_err().to_string();
+            assert!(err.contains(needle), "{bad}: {err}");
+        }
     }
 }

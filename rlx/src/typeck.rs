@@ -81,10 +81,27 @@ pub const ELAPSED_READERS: &[&str] = &["settle.speed_lost"];
 /// check (`supervise: { early: { within, decrease } }`) against it.
 pub const DERIVE_TARGETS: &[&str] = &[
     "settle.duration",
+    "hazard.fdti",
     "hazard.detection",
     "hazard.ftti",
     "settle.speed_lost",
 ];
+
+/// Derive targets a grammar release renamed, `(old, new)`: an extension may
+/// still derive the old one, which is the same bound (play_launch phase 107
+/// N2: a hazard's `detection` is its `fdti`, ISO 26262's fault detection
+/// time interval). A consumer warns, and asks for either name through
+/// [`current_derive_target`]. A reference extension's file is not edited
+/// for the rename: `rlm.lock` pins its hash.
+pub const RENAMED_DERIVE_TARGETS: &[(&str, &str)] = &[("hazard.detection", "hazard.fdti")];
+
+/// The current name of derive target `target` (itself when not renamed).
+pub fn current_derive_target(target: &str) -> &str {
+    RENAMED_DERIVE_TARGETS
+        .iter()
+        .find(|(old, _)| *old == target)
+        .map_or(target, |(_, new)| new)
+}
 
 /// The dimension of derive target `target`, by name.
 pub fn derive_target_dim(target: &str) -> &'static str {
@@ -195,7 +212,14 @@ impl Env {
     /// `domain`. A key read only by another key's default is not listed.
     /// `None` when the extension has no such item.
     pub fn reads(&self, item: &ItemRef) -> Option<Vec<Need>> {
-        let (_, set) = self.reads.iter().find(|(i, _)| i == item)?;
+        // A renamed derive target answers to either name (phase 107 N2).
+        let same = |i: &ItemRef| match (i, item) {
+            (ItemRef::Derive(a), ItemRef::Derive(b)) => {
+                current_derive_target(a) == current_derive_target(b)
+            }
+            _ => i == item,
+        };
+        let (_, set) = self.reads.iter().find(|(i, _)| same(i))?;
         Some(
             set.iter()
                 .map(|&i| {
@@ -814,10 +838,18 @@ impl Cx {
                             format!(
                                 "`{target}` is not a bound an extension can derive; the \
                                  targets are {} (design section 4)",
-                                DERIVE_TARGETS.join(", ")
+                                DERIVE_TARGETS
+                                    .iter()
+                                    .filter(|t| current_derive_target(t) == **t)
+                                    .copied()
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
                             ),
                         );
-                    } else if targets.contains(&target) {
+                    } else if targets
+                        .iter()
+                        .any(|t| current_derive_target(t) == current_derive_target(&target))
+                    {
                         self.err(
                             code::REDEFINITION,
                             d.target.span,

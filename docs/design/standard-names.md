@@ -192,6 +192,39 @@ file. The removed rows, the model rewrite and `migrate` stay for good.
 | M6 | play_launch's **carried** edges (beside **sampled**) | **triggered** (event-triggered) vs **sampled** (register, last-is-best) | cause-effect chain analysis | play_launch only: `chains.json`, `/api/chains`, the Chains page |
 | M7 | **tier** (`TierDef`, `ResolvedTier`): one callback group's scheduling policy and placement | **task** (decided 2026-11-05; scheduling context was the alternative) | AUTOSAR OS / OSEK task; nano-ros's own retired `[[scheduling.contexts]]` | by far the costliest (§7) |
 
+## 3b. Decided in play_launch phase 107 (v0.3.32)
+
+A second pass over the grammar at v0.3.30 found six more concepts a
+standard names. All six are decided (2026-12-05) and at release R in
+v0.3.32: each new key is live, each old one reads with a
+`deprecated-spelling` note, and `migrate` rewrites it. R+1 and R+2 follow
+in a later release, by the schedule of section 6. Contract keys only: the
+model and the Rust field names keep the old words, as M1-M5 did at their
+release R.
+
+| # | Old | New | Source |
+|---|---|---|---|
+| N1 | `drop: { max_count: "N / W" }`, `miss: { tolerate: "N / W", consecutive: n }` | one shape for both: `{ max: N, in: W, max_consecutive: n }` | weakly-hard constraints (Bernat, Burns and Llamosí 2001): at most m misses in any K consecutive, at most n in a row |
+| N2 | `hazards.<h>.detection`, derive target `hazard.detection` | `fdti`, `hazard.fdti` | ISO 26262-1:2018, fault detection time interval |
+| N3 | `acknowledged:`; rules `ack-error`, `ack-stale`, `ack-renamed` | `deviations:`; `deviation-error`, `deviation-stale`, `deviation-renamed` | MISRA Compliance:2020, deviation record |
+| N4 | `independence[].not_sharing` | `coupling_factors` | ISO 26262-9, dependent failure analysis |
+| N5 | `sub.<e>.on_violation` | `fault_reaction` | ISO 26262-1, fault reaction (time interval) |
+| N6 | `sub.<e>.state: true` | `sampled: true` | cause-effect chain analysis: register (last-is-best) communication; play_launch's chains already say sampled (M6) |
+
+With them, stage B of the same phase moved `min_interarrival` under
+`arrival_curve:` (`arrival_curve: { min_interarrival }`): the sporadic task
+model's minimum interarrival time is one form of an arrival curve beside
+network calculus's token bucket, so the two are one key.
+
+Kept after the same pass, because they are standard already or no standard
+word fits: `ftti`, `integrity`, `criticality`, hazard, safe state, `settle`,
+mode, `fallback`, `capabilities`, `capabilities.<c>.m` (IEC 61508's MooN;
+writing N would be a second copy of the member count), `supervise`,
+`max_latency`, `max_age`, `arrival_curve`, `jitter`, `deadline`,
+`event_chains`, the platform file's `budget` (a CBS budget), `sync.policy`
+(message_filters), `lifecycle`, `deadline_by`. Section 4's note on
+`acknowledged:` is superseded by N3.
+
 ## 4. Kept
 
 These are standard already, or our own where nothing standard fits:

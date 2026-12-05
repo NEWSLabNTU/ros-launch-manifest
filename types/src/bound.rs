@@ -491,7 +491,7 @@ pub const BOUND_KEYS: &[BoundKey] = &[
         Form::Map,
     ),
     bk(
-        "detection",
+        "fdti",
         Context::Hazard,
         BoundKind::Latency,
         Limit::Max,
@@ -542,7 +542,7 @@ pub const BOUND_KEYS: &[BoundKey] = &[
         Form::Map,
     ),
     bk(
-        "max_count",
+        "max",
         Context::Drop,
         BoundKind::Count,
         Limit::Max,
@@ -558,7 +558,7 @@ pub const BOUND_KEYS: &[BoundKey] = &[
         Form::Bare,
     ),
     bk(
-        "tolerate",
+        "max",
         Context::Miss,
         BoundKind::Count,
         Limit::Max,
@@ -566,7 +566,7 @@ pub const BOUND_KEYS: &[BoundKey] = &[
         Form::Bare,
     ),
     bk(
-        "consecutive",
+        "max_consecutive",
         Context::Miss,
         BoundKind::Count,
         Limit::Max,
@@ -575,8 +575,24 @@ pub const BOUND_KEYS: &[BoundKey] = &[
     ),
 ];
 
-/// The spelling `key` in `context`, when it is a bound key.
+/// Bound spellings a release replaced, `(context, old, new)`: [`bound_key`]
+/// still finds a row by the old one, so a consumer building a contract in
+/// code (`spelled(Context::Drop, "max_count", ..)`) keeps working while the
+/// old key is read (play_launch phase 107 N1, N2).
+pub const OLD_BOUND_SPELLINGS: &[(Context, &str, &str)] = &[
+    (Context::Drop, "max_count", "max"),
+    (Context::Miss, "tolerate", "max"),
+    (Context::Miss, "consecutive", "max_consecutive"),
+    (Context::Hazard, "detection", "fdti"),
+];
+
+/// The spelling `key` in `context`, when it is a bound key (or an old
+/// spelling of one, [`OLD_BOUND_SPELLINGS`]).
 pub fn bound_key(context: Context, key: &str) -> Option<&'static BoundKey> {
+    let key = OLD_BOUND_SPELLINGS
+        .iter()
+        .find(|(c, old, _)| *c == context && *old == key)
+        .map_or(key, |(_, _, new)| *new);
     BOUND_KEYS
         .iter()
         .find(|b| b.context == context && b.key == key)
@@ -650,12 +666,12 @@ impl crate::types::Manifest {
                 put(out, at, "trigger.timer.jitter", jitter);
             }
             if let Some(d) = &p.drop {
-                put(out, at, "drop.max_count", &d.max_count);
+                put(out, at, "drop.max", &d.max_count);
                 put(out, at, "drop.max_consecutive", &d.max_consecutive);
             }
             if let Some(m) = &p.miss {
-                put(out, at, "miss.tolerate", &m.tolerate);
-                put(out, at, "miss.consecutive", &m.consecutive);
+                put(out, at, "miss.max", &m.tolerate);
+                put(out, at, "miss.max_consecutive", &m.consecutive);
             }
             if let Some(ss) = &p.safe_state {
                 if ss.settle_map {
@@ -672,12 +688,12 @@ impl crate::types::Manifest {
             put(out, at, "max_age", &e.max_age);
             put(out, at, "max_transport", &e.max_transport);
             if let Some(ov) = &e.on_violation {
-                put(out, at, "on_violation.within", &ov.within);
+                put(out, at, "fault_reaction.within", &ov.within);
             }
         }
         for (h, d) in &self.hazards {
             put(&mut out, &format!("hazards.{h}"), "ftti", &d.ftti);
-            put(&mut out, &format!("hazards.{h}"), "detection", &d.detection);
+            put(&mut out, &format!("hazards.{h}"), "fdti", &d.detection);
         }
         for (m, d) in &self.modes {
             put(&mut out, &format!("modes.{m}"), "min_dwell", &d.min_dwell);
@@ -708,7 +724,7 @@ impl crate::types::Manifest {
         for (t, d) in &self.topics {
             let at = format!("topics.{t}");
             if let Some(dr) = &d.drop {
-                put(&mut out, &at, "drop.max_count", &dr.max_count);
+                put(&mut out, &at, "drop.max", &dr.max_count);
                 put(&mut out, &at, "drop.max_consecutive", &dr.max_consecutive);
             }
         }
@@ -813,19 +829,19 @@ mod tests {
     #[test]
     fn every_bound_key_parses_to_its_row() {
         let m = crate::parse_manifest_str(
-            "hazards:\n  h: { monitors: [/a], ftti: { duration: 1s, source: requirement }, detection: 1s }\n\
+            "hazards:\n  h: { monitors: [/a], ftti: { duration: 1s, source: requirement }, fdti: 1s }\n\
              modes:\n  m: { requires: [/a], min_dwell: { duration: 10s, param: n.t }, within: 20s }\n\
              topics:\n  /a: { type: std_msgs/msg/Empty, \
-             drop: { max_count: 1 / 10, max_consecutive: 2 } }\n\
+             drop: { max: 1, in: 10, max_consecutive: 2 } }\n\
              services:\n  /s: { type: x/srv/S }\n\
              links:\n  l: { max_transport: 3ms }\n\
              nodes:\n  n:\n    pub:\n      o: { min_rate: 10Hz, max_rate: 20Hz }\n\
              \x20   sub:\n      a: { max_age: { duration: 500ms, param: t }, link: l, \
-             on_violation: { reaction: r, within: 20ms } }\n\
+             fault_reaction: { reaction: r, within: 20ms } }\n\
              \x20   srv:\n      s: { max_response: 5ms }\n\
              \x20   paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n\
              \x20       max_latency: 50ms\n        min_latency: 1ms\n        max_jitter: 4ms\n\
-             \x20       miss: { tolerate: 2 / 100, consecutive: 1 }\n\
+             \x20       miss: { max: 2, in: 100, max_consecutive: 1 }\n\
              \x20       safe_state: { emits: o, settle: { decel: d, jerk: j, duration: 2s, \
              response: 300ms } }\n\
              \x20     t:\n        trigger: { timer: { rate: 10Hz, jitter: 5ms } }\n\
@@ -879,7 +895,7 @@ mod tests {
         assert_eq!(get("nodes.n.pub.o.min_rate").hz(), Some(10.0));
         assert_eq!(get("topics./a.drop.max_consecutive").count(), Some(2));
         assert_eq!(
-            get("nodes.n.paths.r.miss.tolerate").count_per(),
+            get("nodes.n.paths.r.miss.max").count_per(),
             Some(&DropCount { n: 2, w: 100 })
         );
         let src = m.budget_sources();
