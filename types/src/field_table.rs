@@ -1290,11 +1290,11 @@ pub const FIELDS: &[Field] = &[
         "Deprecated in v0.3.32 (play_launch phase 107 N1): `tolerate: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `drop:` shares. Read this release with a warning; `play_launch migrate` rewrites it.",
     ),
     alias("consecutive", Context::Miss, "max_consecutive"),
-    live(
+    deprecated(
         "action",
         Context::Miss,
-        Kind::Requirement,
-        "What to do on a miss: continue | skip_next | abort.",
+        "realization.nodes.<node>.deadline_policy (platform file)",
+        "Deprecated in v0.3.34 (play_launch phase 107 C): what the executor does on a miss (continue | skip_next | abort) is how a realizer runs the path, so the target's platform file states it, `realization: { nodes: { <node>: { deadline_policy: { <path>: <policy> } } } }` (an event chain's: `realization.event_chains.<chain>.deadline_policy`). Read this release with a warning, and used where the platform file states none; `play_launch migrate` reports the entry to write.",
     ),
     // ── concurrency ──
     live(
@@ -1513,11 +1513,11 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "This hop's share of the fault reaction time.",
     ),
-    live(
+    deprecated(
         "mechanism",
         Context::OnViolation,
-        Kind::Fact,
-        "Where the runtime observer reads the violation: qos (default) | diagnostics | application.",
+        "realization.nodes.<node>.fault_reaction.<endpoint>.mechanism (platform file)",
+        "Deprecated in v0.3.34 (play_launch phase 107 C): where the runtime observer reads the violation (qos, the default | diagnostics | application) is a realizer's mechanism, so the target's platform file states it, `realization: { nodes: { <node>: { fault_reaction: { <subscriber>: { mechanism } } } } }`. Read this release with a warning, and used where the platform file states none; `play_launch migrate` reports the entry to write.",
     ),
     // ── ingress ──
     removed(
@@ -1862,11 +1862,11 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "The mode a miss enters; its `reaction:` event chain is what runs. Exactly one of `reaction` and `enters`.",
     ),
-    live(
+    deprecated(
         "mechanism",
         Context::Supervise,
-        Kind::Fact,
-        "What checks the bound. Required. `executor`: checked in the spin loop, so the detection waits for the longest callback on that executor, and a stuck callback is not caught (slowness, not a hang). `timer`: an independent timer and thread, which catches both and adds the platform's switch (`supervision.switch`).",
+        "realization.nodes.<node>.supervise.<bound>.mechanism (platform file)",
+        "Deprecated in v0.3.34 (play_launch phase 107 C), and no longer required: what checks the bound is a realizer's mechanism, so the target's platform file states it, `realization: { nodes: { <node>: { supervise: { <bound path below the node>: { mechanism } } } } }` (an event chain's under `realization.event_chains.<chain>.supervise`). `executor`: checked in the spin loop, so the detection waits for the longest callback on that executor, and a stuck callback is not caught (slowness, not a hang). `timer`: an independent timer and thread, which catches both and adds the platform's switch (`supervision.switch`). Read this release with a warning, and used where the platform file states none; a supervision neither states is reported by the consumer.",
     ),
     live(
         "observes",
@@ -1874,17 +1874,17 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "A settle's supervision only: what the platform watches to see the safe state reached, `{ input, reached }`. `input` is the subscriber it is seen on; `reached` is the predicate on that input's message that holds once the safe state is reached (`{ field: twist.twist.linear.x, le: 0.01 }`), and names the field an `early` check measures. The consumer derives how late the safe state is seen: the input's period (the slowest of the topic's `rate` and the subscriber's `min_rate`) + the subscriber's transport, and adds it to the supervised deadline. A run time needs `reached` to judge the settle without knowing the domain. Since v0.3.25 the bare string form (`observes: <node>/<subscriber>`) is deprecated: it reads for one release as `{ input }`, and `migrate` writes the map. Refused on any other budget.",
     ),
-    live(
+    deprecated(
         "early",
         Context::Supervise,
-        Kind::Requirement,
-        "A settle's supervision only: the response check, `{ within, decrease }`. The platform arms a second, earlier due, command + `within` + the observation (`observes`), and judges the observed field (`observes.reached.field`) against the value it saw when it armed: met when it has decreased by at least `decrease`, or `reached` holds; a miss starts the same reaction as the settle's. The consumer charges its own overrun row (the level up to the command + `within` + the observation + the detection + the reaction's route and settle) and checks `decrease` against how much the nominal profile changes the field by `within` (`supervised-early`). Refused on any other budget.",
+        "realization.nodes.<node>.supervise.<bound>.early (platform file)",
+        "Deprecated in v0.3.34 (play_launch phase 107 C): the response check, `{ within, decrease }`, tunes the run-time monitor, so the target's platform file states it beside the supervision's `mechanism`. A settle's supervision only. The platform arms a second, earlier due, command + `within` + the observation (`observes`, which stays in the contract), and judges the observed field (`observes.reached.field`) against the value it saw when it armed: met when it has decreased by at least `decrease`, or `reached` holds; a miss starts the same reaction as the settle's. The consumer charges its own overrun row and checks `decrease` against how much the nominal profile changes the field by `within` (`supervised-early`). Read this release with a warning, and used where the platform file states none.",
     ),
-    live(
+    deprecated(
         "resume",
         Context::Supervise,
-        Kind::Fact,
-        "The reaction hands its output back and resumes it, `{ after }`: once the reaction has run, the path that normally publishes the reaction's output takes it over again when it next runs; if that path then stays silent for `after`, the reaction resumes the output, once and for good. The consumer charges the gap (`after` + this supervision's detection delay) once on every overrun row whose fallback is this reaction (`supervised-fit`). Absent: the reaction keeps its output, and no gap is charged.",
+        "realization.nodes.<node>.supervise.<bound>.resume (platform file)",
+        "Deprecated in v0.3.34 (play_launch phase 107 C): how long the reaction waits before it resumes the output it handed back, `{ after }`, tunes the run-time monitor, so the target's platform file states it beside the supervision's `mechanism`. Once the reaction has run, the path that normally publishes the reaction's output takes it over again when it next runs; if that path then stays silent for `after`, the reaction resumes the output, once and for good. The consumer charges the gap (`after` + this supervision's detection delay) once on every overrun row whose fallback is this reaction (`supervised-fit`). Read this release with a warning, and used where the platform file states none.",
     ),
     // -- links.<name> (phase 97) --
     live(
@@ -2260,6 +2260,11 @@ pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[
     (Context::Miss, "tolerate", "0.3.32"),
     (Context::Miss, "consecutive", "0.3.32"),
     (Context::Hazard, "detection", "0.3.32"),
+    (Context::OnViolation, "mechanism", "0.3.34"),
+    (Context::Supervise, "mechanism", "0.3.34"),
+    (Context::Supervise, "early", "0.3.34"),
+    (Context::Supervise, "resume", "0.3.34"),
+    (Context::Miss, "action", "0.3.34"),
     (Context::Independence, "not_sharing", "0.3.32"),
     (Context::Mode, "min_dwell", "0.3.33"),
     (Context::Mode, "exit", "0.3.33"),

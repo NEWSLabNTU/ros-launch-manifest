@@ -6,6 +6,56 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.34 - 2026-12-05
+
+play_launch phase 107, stage C, at release R: how a target realizes a
+contract moves to that target's platform file, beside `supervision: {
+tick, switch }` (which moved there in v0.3.22). A contract states what the
+code does and what it must achieve; which mechanism detects a fault, how a
+run-time monitor is tuned and what an executor does on a deadline miss are
+how a realizer runs the system, and two realizers (Linux and an RTOS) make
+those choices differently for one contract. Every moved key reads this
+release with a `deprecated-spelling` note naming its platform-file key;
+nothing is refused. The model is unchanged: its fields are filled from
+whichever source states the value. GRAMMAR_VERSION 0.3.34; workspace
+version 0.18.0 (API: `realization` module, `Realized`,
+`Supervision::mechanism_from`, `OnViolation::mechanism_from`,
+`MissSpec::action_from`, `PlatformFile::realization`,
+`parse::parse_realization_str`).
+
+- **`realization:` in a platform file**, of any target:
+  `nodes.<node>.fault_reaction.<subscriber>.mechanism`,
+  `nodes.<node>.supervise.<bound path below the node>: { mechanism, early,
+  resume }`, `nodes.<node>.deadline_policy.<path>`, and
+  `event_chains.<chain>.{ supervise, deadline_policy }`. A node is keyed
+  by its FQN or its contract key, the `overrides:` vocabulary; a supervised
+  bound by its contract path below the node (`paths.brake.max_latency`,
+  `paths.brake.safe_state.settle`), the path `Manifest::bounds` names.
+  `early` and `resume` are read by the contract grammar's own rules
+  (`parse_realization_str`), so one value is refused alike in both places.
+  `deadline_policy` is nano-ros's `ResolvedTask.deadline_policy` word, and
+  the input play_launch's `SCHED_FLAG_DL_OVERRUN` was waiting for.
+- **Deprecated in the contract**: `fault_reaction.mechanism`,
+  `supervise.mechanism`, `supervise.early`, `supervise.resume` and
+  `miss.action`. A supervision's `mechanism` is no longer required: a
+  contract that leaves it to the platform file parses, with a placeholder
+  marked `Realized::Unstated`. A supervision's `reaction`/`enters` and
+  `observes` stay in the contract: what a miss starts and what shows the
+  safe state reached are statements about the system.
+- **`Manifest::apply_realization(&realization, &fqn_of)`** is the one call
+  a consumer makes per manifest, before any rule reads a mechanism: the
+  platform file's value wins, a contract's is kept where the platform file
+  states none, and the `RealizationReport` lists `Unstated` supervisions,
+  `Overridden` contract values, `Unusable` entries (a bound the contract
+  does not supervise; `early` on a bound that is not a settle) and the
+  entries matched, so `Realization::unmatched` over a launch tree names
+  the entries nothing used. An entry keyed by a node's FQN is applied after
+  its bare key's, so the FQN's wins.
+- **`migrate`**: `contract-realization` reports each moved key with the
+  platform-file entry to write, and writes nothing: `migrate` rewrites one
+  contract, and the contract does not say which target's platform file the
+  entry belongs in.
+
 ## v0.3.33 - 2026-12-05
 
 play_launch phase 107, stage D with renames N7 to N9, at release R:

@@ -1,0 +1,487 @@
+//! A target's realization of a contract (play_launch phase 107 C, v0.3.34).
+//!
+//! A contract states what the code does and what it must achieve. Which
+//! mechanism detects a fault, how a run-time monitor is tuned and what an
+//! executor does on a deadline miss are how a realizer runs the system, so
+//! they belong to the target's platform file, beside `supervision: { tick,
+//! switch }` (moved there in v0.3.22):
+//!
+//! ```yaml
+//! realization:
+//!   nodes:
+//!     <node>:                       # the node's FQN or its contract key
+//!       fault_reaction:
+//!         <subscriber>: { mechanism: qos | diagnostics | application }
+//!       supervise:
+//!         <bound path below the node>:   # paths.<p>.max_latency, paths.<p>.safe_state.settle
+//!           mechanism: executor | timer
+//!           early: { within, decrease }  # a settle's only
+//!           resume: { after }
+//!       deadline_policy:
+//!         <path>: continue | skip_next | abort
+//!   event_chains:
+//!     <chain>:
+//!       supervise: { <bound path below the chain>: { ... } }
+//!       deadline_policy: continue | skip_next | abort
+//! ```
+//!
+//! [`crate::Manifest::apply_realization`] folds one into a parsed manifest:
+//! the platform file's value wins, a contract's value (the old place, read
+//! with a `deprecated-spelling` warning) is used only where the platform file
+//! states none, and a supervision whose mechanism neither states is reported.
+//! The model is unchanged: its fields are filled from whichever source.
+
+use crate::types::{
+    DetectMechanism, EarlyCheck, Manifest, MissAction, MissSpec, PathDecl, Realized, Resume,
+    SuperviseMechanism, Supervision,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The `realization:` section of a platform file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Realization {
+    /// Keyed by node selector: the node's FQN or its contract key, the same
+    /// vocabulary as `overrides:`.
+    pub nodes: BTreeMap<String, NodeRealization>,
+    /// Keyed by event chain name.
+    pub event_chains: BTreeMap<String, ChainRealization>,
+}
+
+/// `realization.nodes.<node>`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NodeRealization {
+    /// Subscriber endpoint name -> how its fault reaction detects.
+    pub fault_reaction: BTreeMap<String, FaultReactionRealization>,
+    /// A supervised bound's path below the node (`paths.<p>.max_latency`,
+    /// `paths.<p>.safe_state.settle`) -> how it is supervised.
+    pub supervise: BTreeMap<String, SuperviseRealization>,
+    /// Path name -> what the executor does on a miss.
+    pub deadline_policy: BTreeMap<String, MissAction>,
+}
+
+/// `realization.event_chains.<chain>`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChainRealization {
+    /// A supervised bound's path below the chain (`max_latency`,
+    /// `safe_state.settle`) -> how it is supervised.
+    pub supervise: BTreeMap<String, SuperviseRealization>,
+    pub deadline_policy: Option<MissAction>,
+}
+
+/// `realization.nodes.<node>.fault_reaction.<subscriber>`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FaultReactionRealization {
+    pub mechanism: Option<DetectMechanism>,
+}
+
+/// One supervised bound's realization.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SuperviseRealization {
+    pub mechanism: Option<SuperviseMechanism>,
+    pub early: Option<EarlyCheck>,
+    pub resume: Option<Resume>,
+}
+
+/// What [`Manifest::apply_realization`] found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RealizationReport {
+    /// The entries of the realization this manifest used, keyed as
+    /// [`Realization::entries`] keys them.
+    pub matched: BTreeSet<String>,
+    pub notes: Vec<RealizationNote>,
+}
+
+/// A finding of [`Manifest::apply_realization`], for the consumer to print.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RealizationNote {
+    /// The contract and the platform file both state `key` at `at` (a
+    /// contract path); the platform file's value is used.
+    Overridden { at: String, key: &'static str },
+    /// A supervision at `at` whose mechanism neither the contract nor the
+    /// platform file states: there is nothing to judge its detection by.
+    Unstated { at: String },
+    /// A platform-file entry (`entry`, as [`Realization::entries`] keys it)
+    /// that names something this manifest has but cannot take it.
+    Unusable { entry: String, reason: String },
+}
+
+impl Realization {
+    /// Every entry, keyed `realization.nodes.<n>.fault_reaction.<e>`,
+    /// `realization.nodes.<n>.supervise.<path>`,
+    /// `realization.nodes.<n>.deadline_policy.<p>`,
+    /// `realization.event_chains.<c>.supervise.<path>` and
+    /// `realization.event_chains.<c>.deadline_policy`. An entry no
+    /// manifest of the launch tree matched is the consumer's to report.
+    pub fn entries(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (n, r) in &self.nodes {
+            for e in r.fault_reaction.keys() {
+                out.push(format!("realization.nodes.{n}.fault_reaction.{e}"));
+            }
+            for p in r.supervise.keys() {
+                out.push(format!("realization.nodes.{n}.supervise.{p}"));
+            }
+            for p in r.deadline_policy.keys() {
+                out.push(format!("realization.nodes.{n}.deadline_policy.{p}"));
+            }
+        }
+        for (c, r) in &self.event_chains {
+            for p in r.supervise.keys() {
+                out.push(format!("realization.event_chains.{c}.supervise.{p}"));
+            }
+            if r.deadline_policy.is_some() {
+                out.push(format!("realization.event_chains.{c}.deadline_policy"));
+            }
+        }
+        out
+    }
+
+    /// The entries in none of `matched` (the union of every manifest's
+    /// [`RealizationReport::matched`]).
+    pub fn unmatched(&self, matched: &BTreeSet<String>) -> Vec<String> {
+        self.entries()
+            .into_iter()
+            .filter(|e| !matched.contains(e))
+            .collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty() && self.event_chains.is_empty()
+    }
+}
+
+/// Apply one supervise entry to one supervision.
+fn apply_supervise(
+    sv: &mut Supervision,
+    r: &SuperviseRealization,
+    settle: bool,
+    at: &str,
+    entry: &str,
+    report: &mut RealizationReport,
+) {
+    if let Some(m) = r.mechanism {
+        if sv.mechanism_from == Realized::Contract {
+            report.notes.push(RealizationNote::Overridden {
+                at: format!("{at}.supervise.mechanism"),
+                key: "mechanism",
+            });
+        }
+        sv.mechanism = m;
+        sv.mechanism_from = Realized::Platform;
+    }
+    if let Some(e) = &r.early {
+        if !settle {
+            report.notes.push(RealizationNote::Unusable {
+                entry: entry.to_string(),
+                reason: format!("`early` is a settle's response check, and `{at}` is not a settle"),
+            });
+        } else {
+            if sv.early.is_some() {
+                report.notes.push(RealizationNote::Overridden {
+                    at: format!("{at}.supervise.early"),
+                    key: "early",
+                });
+            }
+            sv.early = Some(e.clone());
+        }
+    }
+    if let Some(res) = r.resume {
+        if sv.resume.is_some() {
+            report.notes.push(RealizationNote::Overridden {
+                at: format!("{at}.supervise.resume"),
+                key: "resume",
+            });
+        }
+        sv.resume = Some(res);
+    }
+}
+
+/// The supervision at `rel` below a path (`max_latency`, `min_latency`,
+/// `max_jitter`, `safe_state.settle`), and whether it is a settle's.
+fn path_supervision<'a>(pd: &'a mut PathDecl, rel: &str) -> Option<(&'a mut Supervision, bool)> {
+    match rel {
+        "safe_state.settle" => pd
+            .safe_state
+            .as_mut()
+            .and_then(|ss| ss.settle_supervise.as_mut())
+            .map(|sv| (sv, true)),
+        "max_latency" => pd
+            .max_latency
+            .as_mut()
+            .and_then(|b| b.supervise.as_mut())
+            .map(|s| (s, false)),
+        "min_latency" => pd
+            .min_latency
+            .as_mut()
+            .and_then(|b| b.supervise.as_mut())
+            .map(|s| (s, false)),
+        "max_jitter" => pd
+            .max_jitter
+            .as_mut()
+            .and_then(|b| b.supervise.as_mut())
+            .map(|s| (s, false)),
+        _ => None,
+    }
+}
+
+fn apply_policy(pd: &mut PathDecl, policy: MissAction, at: &str, report: &mut RealizationReport) {
+    let miss = pd.miss.get_or_insert_with(MissSpec::default);
+    if miss.action_from == Realized::Contract {
+        report.notes.push(RealizationNote::Overridden {
+            at: format!("{at}.miss.action"),
+            key: "action",
+        });
+    }
+    miss.action = Some(policy);
+    miss.action_from = Realized::Platform;
+}
+
+impl Manifest {
+    /// Fold a target's realization into this manifest (play_launch phase
+    /// 107 C). `fqn_of` gives a node key's FQN where the consumer knows it;
+    /// an entry keyed by a node's FQN is applied after one keyed by its bare
+    /// key, so the FQN's wins. The platform file's values replace the
+    /// contract's; afterwards every supervision whose mechanism neither
+    /// states is reported [`RealizationNote::Unstated`]. Call it once per
+    /// manifest (an inline include is its own manifest), before any rule
+    /// reads a mechanism, an `early`, a `resume` or a miss's action.
+    pub fn apply_realization(
+        &mut self,
+        realization: &Realization,
+        fqn_of: &dyn Fn(&str) -> Option<String>,
+    ) -> RealizationReport {
+        let mut report = RealizationReport::default();
+        let node_keys: Vec<String> = self.nodes.keys().cloned().collect();
+        for n in &node_keys {
+            let fqn = fqn_of(n);
+            let mut selectors: Vec<&str> = Vec::new();
+            if realization.nodes.contains_key(n.as_str()) {
+                selectors.push(n.as_str());
+            }
+            if let Some(f) = fqn.as_deref()
+                && f != n
+                && realization.nodes.contains_key(f)
+            {
+                selectors.push(f);
+            }
+            for sel in selectors {
+                let r = &realization.nodes[sel];
+                let nd = self.nodes.get_mut(n).expect("key listed above");
+                for (ep, fr) in &r.fault_reaction {
+                    let entry = format!("realization.nodes.{sel}.fault_reaction.{ep}");
+                    let at = format!("nodes.{n}.sub.{ep}");
+                    let Some(props) = nd.subscribers.get_mut(ep) else {
+                        continue;
+                    };
+                    report.matched.insert(entry.clone());
+                    let Some(ov) = props.on_violation.as_mut() else {
+                        report.notes.push(RealizationNote::Unusable {
+                            entry,
+                            reason: format!("`{at}` states no `fault_reaction:`"),
+                        });
+                        continue;
+                    };
+                    if let Some(m) = fr.mechanism {
+                        if ov.mechanism_from == Realized::Contract {
+                            report.notes.push(RealizationNote::Overridden {
+                                at: format!("{at}.fault_reaction.mechanism"),
+                                key: "mechanism",
+                            });
+                        }
+                        ov.mechanism = m;
+                        ov.mechanism_from = Realized::Platform;
+                    }
+                }
+                for (rel, sr) in &r.supervise {
+                    let entry = format!("realization.nodes.{sel}.supervise.{rel}");
+                    let Some(rest) = rel.strip_prefix("paths.") else {
+                        report.matched.insert(entry.clone());
+                        report.notes.push(RealizationNote::Unusable {
+                            entry,
+                            reason: format!(
+                                "`{rel}` is not a supervised bound's path below a node \
+                                 (`paths.<p>.max_latency`, `paths.<p>.safe_state.settle`)"
+                            ),
+                        });
+                        continue;
+                    };
+                    let Some((p, b)) = rest.split_once('.') else {
+                        continue;
+                    };
+                    let Some(pd) = nd.paths.get_mut(p) else {
+                        continue;
+                    };
+                    report.matched.insert(entry.clone());
+                    let at = format!("nodes.{n}.paths.{p}.{b}");
+                    match path_supervision(pd, b) {
+                        Some((sv, settle)) => {
+                            apply_supervise(sv, sr, settle, &at, &entry, &mut report)
+                        }
+                        None => report.notes.push(RealizationNote::Unusable {
+                            entry,
+                            reason: format!(
+                                "`{at}` is not supervised: a supervision's reaction is the \
+                                 contract's (`supervise: {{ reaction | enters }}`), so the \
+                                 platform file can only realize one the contract states"
+                            ),
+                        }),
+                    }
+                }
+                for (p, policy) in &r.deadline_policy {
+                    let entry = format!("realization.nodes.{sel}.deadline_policy.{p}");
+                    let Some(pd) = nd.paths.get_mut(p) else {
+                        continue;
+                    };
+                    report.matched.insert(entry);
+                    apply_policy(pd, *policy, &format!("nodes.{n}.paths.{p}"), &mut report);
+                }
+            }
+        }
+        for (c, r) in &realization.event_chains {
+            let Some(pd) = self.paths.get_mut(c) else {
+                continue;
+            };
+            for (rel, sr) in &r.supervise {
+                let entry = format!("realization.event_chains.{c}.supervise.{rel}");
+                report.matched.insert(entry.clone());
+                let at = format!("event_chains.{c}.{rel}");
+                match path_supervision(pd, rel) {
+                    Some((sv, settle)) => apply_supervise(sv, sr, settle, &at, &entry, &mut report),
+                    None => report.notes.push(RealizationNote::Unusable {
+                        entry,
+                        reason: format!("`{at}` is not supervised"),
+                    }),
+                }
+            }
+            if let Some(policy) = r.deadline_policy {
+                report
+                    .matched
+                    .insert(format!("realization.event_chains.{c}.deadline_policy"));
+                apply_policy(pd, policy, &format!("event_chains.{c}"), &mut report);
+            }
+        }
+        for (at, sv) in self
+            .supervised()
+            .into_iter()
+            .map(|(k, _, sv)| (k, sv))
+            .chain(
+                self.supervised_settles()
+                    .into_iter()
+                    .map(|(k, _, sv)| (k, sv)),
+            )
+        {
+            if sv.mechanism_from == Realized::Unstated {
+                report.notes.push(RealizationNote::Unstated { at });
+            }
+        }
+        report
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::{parse_manifest_str, parse_realization_str};
+
+    const CONTRACT: &str = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n        miss: { max: 1, in: 10 }\n";
+
+    fn realize(contract: &str, platform: &str) -> (Manifest, RealizationReport) {
+        let mut m = parse_manifest_str(contract).expect("contract");
+        let r = parse_realization_str(platform).expect("realization");
+        let rep = m.apply_realization(&r, &|n| Some(format!("/ns/{n}")));
+        (m, rep)
+    }
+
+    /// The platform file states what the contract left out; afterwards
+    /// nothing is unstated, and every entry matched.
+    #[test]
+    fn the_platform_file_realizes_the_contract() {
+        let platform = "nodes:\n  /ns/h:\n    fault_reaction: { scan: { mechanism: diagnostics } }\n    supervise:\n      paths.stop.max_latency: { mechanism: timer, resume: { after: 3 periods } }\n    deadline_policy: { stop: skip_next }\n";
+        let (m, rep) = realize(CONTRACT, platform);
+        let h = &m.nodes["h"];
+        let ov = h.subscribers["scan"].on_violation.as_ref().unwrap();
+        assert_eq!(ov.mechanism, DetectMechanism::Diagnostics);
+        assert_eq!(ov.mechanism_from, Realized::Platform);
+        let sv = h.paths["stop"]
+            .max_latency
+            .as_ref()
+            .unwrap()
+            .supervise
+            .as_ref()
+            .unwrap();
+        assert_eq!(sv.mechanism, SuperviseMechanism::Timer);
+        assert_eq!(sv.mechanism_from, Realized::Platform);
+        assert!(sv.resume.is_some());
+        let miss = h.paths["stop"].miss.as_ref().unwrap();
+        assert_eq!(miss.action, Some(MissAction::SkipNext));
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
+        let r = parse_realization_str(platform).unwrap();
+        assert!(r.unmatched(&rep.matched).is_empty(), "{:?}", rep.matched);
+    }
+
+    /// A supervision no one states the mechanism of is reported; a
+    /// contract's own value is kept where the platform file states none,
+    /// and replaced where it states one.
+    #[test]
+    fn unstated_and_overridden_are_reported() {
+        let (_, rep) = realize(CONTRACT, "nodes: {}\n");
+        assert_eq!(
+            rep.notes,
+            vec![RealizationNote::Unstated {
+                at: "nodes.h.paths.stop.max_latency".into()
+            }]
+        );
+        let contract = CONTRACT.replace(
+            "supervise: { reaction: stop }",
+            "supervise: { reaction: stop, mechanism: executor }",
+        );
+        let (m, rep) = realize(&contract, "nodes: {}\n");
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
+        let sv = m.nodes["h"].paths["stop"]
+            .max_latency
+            .as_ref()
+            .unwrap()
+            .supervise
+            .clone()
+            .unwrap();
+        assert_eq!(sv.mechanism_from, Realized::Contract);
+        let (m, rep) = realize(
+            &contract,
+            "nodes:\n  h:\n    supervise: { paths.stop.max_latency: { mechanism: timer } }\n",
+        );
+        let sv = m.nodes["h"].paths["stop"]
+            .max_latency
+            .as_ref()
+            .unwrap()
+            .supervise
+            .clone()
+            .unwrap();
+        assert_eq!(sv.mechanism, SuperviseMechanism::Timer);
+        assert_eq!(
+            rep.notes,
+            vec![RealizationNote::Overridden {
+                at: "nodes.h.paths.stop.max_latency.supervise.mechanism".into(),
+                key: "mechanism"
+            }]
+        );
+    }
+
+    /// An entry for a bound the contract does not supervise, or an `early`
+    /// on a bound that is not a settle, is unusable; an entry naming
+    /// nothing this manifest has is left unmatched.
+    #[test]
+    fn unusable_and_unmatched_entries() {
+        let platform = "nodes:\n  h:\n    supervise:\n      paths.stop.max_latency: { mechanism: timer, early: { within: 1s, decrease: 1 m/s } }\n  other:\n    deadline_policy: { p: abort }\n";
+        let (_, rep) = realize(CONTRACT, platform);
+        assert!(
+            rep.notes.iter().any(|n| matches!(n, RealizationNote::Unusable { reason, .. } if reason.contains("not a settle"))),
+            "{:?}",
+            rep.notes
+        );
+        let r = parse_realization_str(platform).unwrap();
+        assert_eq!(
+            r.unmatched(&rep.matched),
+            vec!["realization.nodes.other.deadline_policy.p".to_string()]
+        );
+    }
+}

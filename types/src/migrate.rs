@@ -372,6 +372,15 @@ pub const REWRITES: &[Rewrite] = &[
         find: requires_lost_requires,
     },
     Rewrite {
+        id: "contract-realization",
+        unit: "107 C",
+        since: "0.3.34",
+        from: "sub.<e>.fault_reaction.mechanism; <bound>.supervise.mechanism / early / resume; paths.<p>.miss.action",
+        to: "the target's platform file: `realization: { nodes: { <node>: { fault_reaction, supervise, deadline_policy } }, event_chains: { <chain>: { supervise, deadline_policy } } }` (by hand)",
+        when: "never written: reported only, with the platform-file entry to write, since the contract does not say which target's platform file it belongs in",
+        find: contract_realization,
+    },
+    Rewrite {
         id: "rule-id-renamed",
         unit: "98",
         since: "0.3.3",
@@ -2571,6 +2580,115 @@ fn contract_reservation(doc: &Doc) -> Vec<Edit> {
     Vec::new()
 }
 
+/// play_launch phase 107 C: a detection mechanism, a supervision's
+/// mechanism, `early` and `resume`, and a miss's `action` are how a target
+/// realizes the contract, which belongs in that target's platform file.
+/// Reported with the entry to write, never written.
+fn contract_realization(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "contract-realization";
+    fn scalar(y: &Yaml) -> String {
+        match y {
+            Yaml::String(s) | Yaml::Real(s) => s.clone(),
+            Yaml::Integer(i) => i.to_string(),
+            Yaml::Boolean(b) => b.to_string(),
+            _ => "<as written>".to_string(),
+        }
+    }
+    /// The platform-file entry for a key at `path` (relative to one
+    /// manifest level), or `None` when the key is not a realization.
+    fn entry(path: &[String], value: &Yaml) -> Option<String> {
+        let p: Vec<&str> = path.iter().map(String::as_str).collect();
+        let n = p.len();
+        let last = *p.last()?;
+        // `.. nodes.<n>.sub.<e>.fault_reaction.mechanism`
+        if n >= 6
+            && last == "mechanism"
+            && matches!(p[n - 2], "fault_reaction" | "on_violation")
+            && p[n - 6] == "nodes"
+            && p[n - 4] == "sub"
+        {
+            return Some(format!(
+                "realization: {{ nodes: {{ {}: {{ fault_reaction: {{ {}: {{ mechanism: {} }} }} }} }} }}",
+                p[n - 5],
+                p[n - 3],
+                scalar(value)
+            ));
+        }
+        // `.. miss.action` under a path
+        if last == "action" && n >= 2 && p[n - 2] == "miss" {
+            if n >= 6 && p[n - 6] == "nodes" && p[n - 4] == "paths" {
+                return Some(format!(
+                    "realization: {{ nodes: {{ {}: {{ deadline_policy: {{ {}: {} }} }} }} }}",
+                    p[n - 5],
+                    p[n - 3],
+                    scalar(value)
+                ));
+            }
+            if n == 4 && matches!(p[0], "event_chains" | "paths") {
+                return Some(format!(
+                    "realization: {{ event_chains: {{ {}: {{ deadline_policy: {} }} }} }}",
+                    p[1],
+                    scalar(value)
+                ));
+            }
+            return None;
+        }
+        // `.. <bound>.supervise.{mechanism,early,resume}`
+        if matches!(last, "mechanism" | "early" | "resume") && n >= 2 && p[n - 2] == "supervise" {
+            let value = if last == "mechanism" {
+                scalar(value)
+            } else {
+                "<as written>".to_string()
+            };
+            let bound = &p[..n - 2];
+            if bound.len() >= 4 && bound[0] == "nodes" && bound[2] == "paths" {
+                return Some(format!(
+                    "realization: {{ nodes: {{ {}: {{ supervise: {{ {}: {{ {last}: {value} }} }} }} }} }}",
+                    bound[1],
+                    bound[2..].join(".")
+                ));
+            }
+            if bound.len() >= 3 && matches!(bound[0], "event_chains" | "paths") {
+                return Some(format!(
+                    "realization: {{ event_chains: {{ {}: {{ supervise: {{ {}: {{ {last}: {value} }} }} }} }} }}",
+                    bound[1],
+                    bound[2..].join(".")
+                ));
+            }
+        }
+        None
+    }
+    fn walk(doc: &Doc, level: &[String], path: &mut Vec<String>, y: &Yaml) {
+        let Some(h) = y.as_hash() else { return };
+        for (k, v) in h {
+            let Some(key) = key_str(k) else { continue };
+            if path.is_empty() && matches!(key.as_str(), "acknowledged" | "deviations" | "includes")
+            {
+                continue;
+            }
+            path.push(key);
+            if let Some(e) = entry(path, v) {
+                let mut full = level.to_vec();
+                full.extend(path.iter().cloned());
+                doc.skip(
+                    ID,
+                    &full.join("."),
+                    &format!(
+                        "how a target realizes the contract is its platform file's: write \
+                         `{e}` in each target's platform file by hand, then delete it here"
+                    ),
+                );
+            }
+            walk(doc, level, path, v);
+            path.pop();
+        }
+    }
+    for (level, y) in manifest_levels(doc) {
+        walk(doc, &level, &mut Vec::new(), &y);
+    }
+    Vec::new()
+}
+
 /// A link name derived from `base`, not yet taken in `taken`.
 fn fresh_link_name(base: &str, taken: &mut HashSet<String>) -> String {
     let base: String = base
@@ -4229,7 +4347,9 @@ nodes:
         );
         let back = crate::parse_manifest_str(&m.output).unwrap();
         assert!(
-            back.deprecated_spellings.is_empty(),
+            back.deprecated_spellings
+                .iter()
+                .all(|d| d.new.starts_with("realization.")),
             "{:?}",
             back.deprecated_spellings
         );
@@ -4854,7 +4974,15 @@ nodes:
         );
         let before = crate::parse_manifest_str(src).unwrap();
         let back = crate::parse_manifest_str(&m.output).unwrap();
-        assert!(back.deprecated_spellings.is_empty());
+        // `miss.action` is the platform file's since v0.3.34: reported, not
+        // rewritten, so its deprecation stays.
+        assert!(
+            back.deprecated_spellings
+                .iter()
+                .all(|d| d.new.starts_with("realization.")),
+            "{:?}",
+            back.deprecated_spellings
+        );
         assert_eq!(before.bounds(), back.bounds());
         assert!(!run(&m.output).changed());
     }
@@ -4945,6 +5073,34 @@ nodes:
             "{:?}",
             m.skipped
         );
+    }
+
+    /// Phase 107 C: every realization key is reported with the
+    /// platform-file entry to write, and nothing is written.
+    #[test]
+    fn contract_realization_is_reported() {
+        let src = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop, mechanism: diagnostics } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop, mechanism: timer } }\n        miss: { max: 1, in: 10, action: skip_next }\nevent_chains:\n  e2e:\n    trigger: { input: [a] }\n    output: [b]\n    max_latency: 9ms\n    miss: { action: abort }\n";
+        let m = run(src);
+        assert!(!m.changed(), "{:?}", m.edits);
+        let mine: Vec<&String> = m
+            .skipped
+            .iter()
+            .filter(|s| s.starts_with("contract-realization:"))
+            .collect();
+        assert_eq!(mine.len(), 4, "{:?}", m.skipped);
+        let all = mine
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for want in [
+            "fault_reaction: { scan: { mechanism: diagnostics } }",
+            "supervise: { paths.stop.max_latency: { mechanism: timer } }",
+            "deadline_policy: { stop: skip_next }",
+            "event_chains: { e2e: { deadline_policy: abort } }",
+        ] {
+            assert!(all.contains(want), "{want} not in {all}");
+        }
     }
 
     /// Phase 98: an acknowledgement of a renamed rule follows the rename,

@@ -207,8 +207,16 @@ pub struct Supervision {
     /// What a miss starts.
     #[serde(flatten)]
     pub reaction: SuperviseReaction,
-    /// What checks the budget.
+    /// What checks the budget. A realizer's choice, so since v0.3.34 the
+    /// target's platform file states it (`realization:`); a contract's
+    /// `mechanism:` is read this release with a warning. See
+    /// [`Self::mechanism_from`] for which one this is.
     pub mechanism: SuperviseMechanism,
+    /// Where [`Self::mechanism`] came from (play_launch phase 107 C). An
+    /// [`Realized::Unstated`] mechanism holds a placeholder the consumer
+    /// must not judge by: [`Manifest::apply_realization`] reports it.
+    #[serde(skip)]
+    pub mechanism_from: Realized,
     /// A settle's supervision only (v0.1.62; a map since v0.3.25): what the
     /// platform watches to see the safe state reached. The consumer derives
     /// how late it is seen from the input (its period + its transport) and
@@ -319,6 +327,21 @@ impl SuperviseReaction {
             SuperviseReaction::Reaction(n) | SuperviseReaction::Enters(n) => n,
         }
     }
+}
+
+/// Where a realization value came from (play_launch phase 107 C): the
+/// contract (deprecated since v0.3.34), the target's platform file, or
+/// neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Realized {
+    /// Neither states it.
+    #[default]
+    Unstated,
+    /// The contract states it (the old place, read with a warning).
+    Contract,
+    /// The target's platform file states it (`realization:`).
+    Platform,
 }
 
 /// What checks a supervised budget.
@@ -1232,6 +1255,10 @@ pub struct OnViolation {
     pub within: Option<crate::bound::Bound>,
     #[serde(default)]
     pub mechanism: DetectMechanism,
+    /// Where [`Self::mechanism`] came from (play_launch phase 107 C):
+    /// unstated is the documented default, `qos`.
+    #[serde(skip)]
+    pub mechanism_from: Realized,
 }
 
 /// What a reaction path produces (phase 71): the topic it commands the safe
@@ -2203,9 +2230,15 @@ pub struct MissSpec {
     /// survive a scattered 2-in-100 and be destabilised by 2 in a row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consecutive: Option<crate::bound::Bound>,
-    /// What to do when a deadline IS missed.
+    /// What to do when a deadline IS missed. An executor's policy, so
+    /// since v0.3.34 the target's platform file states it
+    /// (`realization.nodes.<n>.deadline_policy`); a contract's `action:` is
+    /// read this release with a warning.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<MissAction>,
+    /// Where [`Self::action`] came from (play_launch phase 107 C).
+    #[serde(skip)]
+    pub action_from: Realized,
 }
 
 /// What happens to a job that misses its deadline.

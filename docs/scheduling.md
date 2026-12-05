@@ -141,6 +141,52 @@ A contract stated them as a root `supervision:` before v0.3.22; that copy
 read for one release, deprecated, and is refused since v0.3.27. One contract checked for two targets takes each target's terms from
 that target's file.
 
+Since v0.3.34 (play_launch phase 107 C) a platform file of any target
+also states how the target realizes the contracts: which mechanism detects
+each fault reaction's fault, what checks each supervised bound and how its
+run-time monitor is tuned, and what the executor does on a deadline miss.
+These are a realizer's choices, not what the code does or must achieve:
+
+<!-- yaml-check: skip — a fragment of a platform file, which needs its `target:` and scheduling keys -->
+```yaml
+realization:
+  nodes:
+    /control/emergency_stop:         # the node's FQN or its contract key, as `overrides:`
+      fault_reaction:
+        scan: { mechanism: diagnostics }       # qos | diagnostics | application
+      supervise:
+        paths.brake.max_latency: { mechanism: timer }   # a bound path below the node
+        paths.brake.safe_state.settle:
+          mechanism: timer                     # executor | timer
+          early: { within: 1019ms, decrease: 0.15 m/s }   # a settle's only
+          resume: { after: 3 periods }
+      deadline_policy:
+        brake: skip_next                       # continue | skip_next | abort
+  event_chains:
+    lidar_to_brake:
+      supervise: { max_latency: { mechanism: timer } }
+      deadline_policy: abort
+```
+
+`early` and `resume` are read by the contract grammar's own rules
+(`parse_realization_str`), so a value refused in a contract is refused here
+with the same message. A contract wrote these as `fault_reaction.mechanism`,
+`supervise: { mechanism, early, resume }` and `miss.action` before v0.3.34;
+they read this release with a `deprecated-spelling` warning, and the
+platform file's value wins where both state one. A supervision's
+`reaction`/`enters` and `observes` stay in the contract: what a miss starts
+and what shows the safe state reached are statements about the system.
+
+A consumer folds the section into each parsed contract with
+`Manifest::apply_realization(&realization, &fqn_of)`, before any rule reads
+a mechanism, and reports from the returned `RealizationReport`: an
+`Unstated` supervision (a mechanism neither states, now that the contract
+need not), an `Overridden` contract value, an `Unusable` entry (a bound the
+contract does not supervise, an `early` on a bound that is not a settle),
+and, over the whole launch tree, `Realization::unmatched` entries. `migrate`
+reports each contract key with the entry to write and writes nothing, since
+a contract does not say which target's file it belongs in.
+
 - **`posix` `resources`** (`PosixResources`, `deny_unknown_fields`):
   `rt_priority_band: Option<PriorityBand>` (`{ min: i64, max: i64 }`,
   inclusive), `isolated_cpus: Vec<u32>` (advisory; not enforced by this

@@ -263,6 +263,13 @@ pub struct PlatformFile {
     /// of a supervised budget's detection delay on this target, for any
     /// target. A contract stated them before v0.3.22.
     pub supervision: Option<ros_launch_manifest_types::SupervisionPlatform>,
+    /// `realization:` (since v0.3.34, play_launch phase 107 C): how this
+    /// target realizes the contracts -- each fault reaction's detection
+    /// mechanism, each supervision's mechanism, `early` and `resume`, and
+    /// each path's deadline policy. A contract stated them before v0.3.34.
+    /// Folded into a parsed contract by
+    /// [`ros_launch_manifest_types::Manifest::apply_realization`].
+    pub realization: Option<ros_launch_manifest_types::realization::Realization>,
 }
 
 /// `supervision:` as written in a platform file.
@@ -295,6 +302,10 @@ struct RawPlatformFile {
     overrides: serde_yaml_ng::Value,
     #[serde(default)]
     supervision: Option<RawSupervision>,
+    /// Read by the contract grammar's own parser (`early` and `resume`
+    /// are the contract's shapes).
+    #[serde(default)]
+    realization: Option<serde_yaml_ng::Value>,
 }
 
 fn is_posix(target: &str) -> bool {
@@ -489,6 +500,22 @@ pub fn parse_platform_file_yaml(input: &str) -> Result<PlatformFile, PlatformErr
         }
     };
 
+    let realization = match raw.realization {
+        None | Some(serde_yaml_ng::Value::Null) => None,
+        Some(v) => {
+            let text =
+                serde_yaml_ng::to_string(&v).map_err(|e| PlatformError::Yaml(e.to_string()))?;
+            Some(
+                ros_launch_manifest_types::parse::parse_realization_str(&text).map_err(|e| {
+                    PlatformError::TargetShape {
+                        target: raw.target.clone(),
+                        reason: e.to_string(),
+                    }
+                })?,
+            )
+        }
+    };
+
     Ok(PlatformFile {
         target: raw.target,
         priority_assignment,
@@ -496,6 +523,7 @@ pub fn parse_platform_file_yaml(input: &str) -> Result<PlatformFile, PlatformErr
         resources,
         overrides,
         supervision,
+        realization,
     })
 }
 
@@ -548,6 +576,25 @@ overrides:
         };
         assert_eq!(ov.priority, Some(20));
         assert_eq!(ov.core, Some(0));
+    }
+
+    /// v0.3.34 (phase 107 C): `realization:` is read by the contract's own
+    /// rules, for any target, and refused with the contract parser's message.
+    #[test]
+    fn realization_is_a_platform_section_of_any_target() {
+        for target in ["posix", "nuttx"] {
+            let src = format!(
+                "target: {target}\npriority_assignment: manual\nrealization:\n  nodes:\n    /a/h:\n      fault_reaction: {{ scan: {{ mechanism: diagnostics }} }}\n      supervise:\n        paths.stop.safe_state.settle: {{ mechanism: timer, early: {{ within: 1s, decrease: 0.5 m/s }}, resume: {{ after: 3 periods }} }}\n      deadline_policy: {{ stop: skip_next }}\n  event_chains:\n    e2e: {{ deadline_policy: abort }}\n"
+            );
+            let file = parse_platform_file_yaml(&src).expect("parses");
+            let r = file.realization.expect("realization");
+            assert_eq!(r.entries().len(), 4, "{:?}", r.entries());
+        }
+        let bad = "target: posix\npriority_assignment: manual\nrealization: { nodes: { h: { supervise: { paths.p.max_latency: { mechanism: watchdog } } } } }\n";
+        let err = parse_platform_file_yaml(bad).unwrap_err().to_string();
+        assert!(err.contains("watchdog"), "{err}");
+        let unknown = "target: posix\npriority_assignment: manual\nrealization: { nodes: { h: { priority: 3 } } }\n";
+        assert!(parse_platform_file_yaml(unknown).is_err());
     }
 
     /// v0.3.22 (S3): the supervision terms are a platform fact, for any

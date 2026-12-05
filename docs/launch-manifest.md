@@ -1783,7 +1783,7 @@ topic names on a scope. The fields below are the common ones:
 | `sync`         | Fan-in policy: `exact`, `approximate` or `timeout_any` with its window | Inputs unsynchronised; each fires the callback |
 | `tolerance`    | Removed in v0.3.16: the same quantity as `sync.max_interval`, which is where it is written; `play_launch migrate` folds it into an existing `sync:` | See `sync` |
 | `drop`         | Event chain only: the E2E loss bound, `{ max: N, in: W, max_consecutive: K }`; refused on a node path since v0.1.60 (state it on the output topic) | Drop not checked |
-| `miss`         | What a missed deadline costs: `{ max: N, in: W, max_consecutive: K, action: continue \| skip_next \| abort }` | Not checked |
+| `miss`         | What a missed deadline costs: `{ max: N, in: W, max_consecutive: K }`; what the executor then does is the platform file's `deadline_policy` (since v0.3.34; `action:` here reads with a warning) | Not checked |
 | `safe_state`   | What this path emits when it is a hazard reaction, and the plant's settle time | Path is not a reaction |
 
 **An empty `input:` is not a timer.** With no `trigger:` and no
@@ -2204,7 +2204,6 @@ nodes:
           on: [late, omission]
           reaction: emergency_stop        # a path on THIS node
           within: 20ms                    # this hop's share of the reaction time
-          mechanism: qos                  # qos (default) | diagnostics | application
     paths:
       emergency_stop:
         trigger: { input: [obstacles] }
@@ -2212,6 +2211,14 @@ nodes:
         max_latency: 5ms
         safe_state: { emits: brake_cmd, settle: 200ms }   # plant fact; measured
 ```
+
+Which mechanism detects the fault (`qos`, the default, `diagnostics` or
+`application`) is the target's choice, so since v0.3.34 its platform file
+states it: `realization: { nodes: { brake_controller: { fault_reaction: {
+obstacles: { mechanism: qos } } } } }` (`docs/scheduling.md`). A
+`mechanism:` written here reads this release with a warning; the platform
+file's wins. The same holds for a supervision's `mechanism`, `early` and
+`resume`, and for `miss.action` (the platform file's `deadline_policy`).
 
 `on: reported` names an application detector's *output* topic as the guard
 — the fault is whatever that node checks (a covariance monitor, a

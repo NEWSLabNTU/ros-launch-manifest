@@ -948,9 +948,21 @@ fn parse_supervise(v: &Yaml, ctx: &str, settle: bool) -> Result<Option<Supervisi
             ));
         }
     };
-    let mechanism = match yaml_string(section, "mechanism", sctx)?.as_deref() {
-        Some("executor") => SuperviseMechanism::Executor,
-        Some("timer") => SuperviseMechanism::Timer,
+    let (mechanism, mechanism_from) = match yaml_string(section, "mechanism", sctx)?.as_deref() {
+        Some(m @ ("executor" | "timer")) => {
+            note_deprecated(
+                format_path(sctx, "mechanism"),
+                "mechanism",
+                REALIZATION_SUPERVISE,
+                REALIZATION_NOTE,
+            );
+            let m = if m == "timer" {
+                SuperviseMechanism::Timer
+            } else {
+                SuperviseMechanism::Executor
+            };
+            (m, Realized::Contract)
+        }
         Some(other) => {
             return Err(field_err(
                 sctx,
@@ -960,20 +972,27 @@ fn parse_supervise(v: &Yaml, ctx: &str, settle: bool) -> Result<Option<Supervisi
                 ),
             ));
         }
-        None => {
-            return Err(field_err(
-                sctx,
-                "mechanism",
-                "required: what checks the budget -- `executor` or `timer`",
-            ));
-        }
+        // Since v0.3.34 the platform file states it; a placeholder until
+        // `Manifest::apply_realization` fills it or reports it unstated.
+        None => (SuperviseMechanism::Executor, Realized::Unstated),
     };
     let observes = parse_observes(section, sctx, settle)?;
     let early = parse_early(section, sctx, settle)?;
     let resume = parse_resume(section, sctx)?;
+    for key in ["early", "resume"] {
+        if !section[key].is_badvalue() {
+            note_deprecated(
+                format_path(sctx, key),
+                key,
+                REALIZATION_SUPERVISE,
+                REALIZATION_NOTE,
+            );
+        }
+    }
     Ok(Some(Supervision {
         reaction,
         mechanism,
+        mechanism_from,
         observes,
         early,
         resume,
@@ -1055,6 +1074,155 @@ fn parse_observes(v: &Yaml, ctx: &str, settle: bool) -> Result<Option<Observes>,
         ));
     }
     Ok(Some(Observes { input, reached }))
+}
+
+/// The `realization:` section of a platform file (play_launch phase 107 C,
+/// v0.3.34), as YAML text: the platform file's parser hands it over, so
+/// `early` and `resume` are read by the contract's own rules. See
+/// [`crate::realization`] for the shape.
+pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realization, ParseError> {
+    use crate::realization::{
+        ChainRealization, FaultReactionRealization, NodeRealization, Realization,
+        SuperviseRealization,
+    };
+    let docs =
+        YamlLoader::load_from_str(source).map_err(|e| ParseError::YamlSyntax(e.to_string()))?;
+    let doc = docs.into_iter().next().unwrap_or(Yaml::Null);
+    let ctx = "realization";
+    let only = |v: &Yaml, ctx: &str, keys: &[&str]| -> Result<(), ParseError> {
+        if let Yaml::Hash(h) = v {
+            for k in h.keys() {
+                let k = k.as_str().unwrap_or("");
+                if !keys.contains(&k) {
+                    return Err(field_err(
+                        ctx,
+                        k,
+                        &format!("unknown key; accepted: {}", keys.join(", ")),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    };
+    let entries = |v: &Yaml, ctx: &str, key: &str| -> Result<Vec<(String, Yaml)>, ParseError> {
+        match &v[key] {
+            Yaml::BadValue | Yaml::Null => Ok(Vec::new()),
+            Yaml::Hash(h) => h
+                .iter()
+                .map(|(k, v)| {
+                    k.as_str()
+                        .map(|k| (k.to_string(), v.clone()))
+                        .ok_or_else(|| field_err(ctx, key, "keys must be strings"))
+                })
+                .collect(),
+            other => Err(type_err(ctx, key, "a mapping", other)),
+        }
+    };
+    let policy = |v: &Yaml, ctx: &str, key: &str| -> Result<MissAction, ParseError> {
+        match v.as_str() {
+            Some("continue") => Ok(MissAction::Continue),
+            Some("skip_next") => Ok(MissAction::SkipNext),
+            Some("abort") => Ok(MissAction::Abort),
+            _ => Err(field_err(
+                ctx,
+                key,
+                "a deadline policy is `continue`, `skip_next` or `abort`",
+            )),
+        }
+    };
+    let supervise = |v: &Yaml, ctx: &str| -> Result<SuperviseRealization, ParseError> {
+        if !v.is_hash() {
+            return Err(type_err(
+                ctx,
+                "supervise",
+                "`{ mechanism, early, resume }`",
+                v,
+            ));
+        }
+        only(v, ctx, &["mechanism", "early", "resume"])?;
+        let mechanism = match yaml_string(v, "mechanism", ctx)?.as_deref() {
+            None => None,
+            Some("executor") => Some(SuperviseMechanism::Executor),
+            Some("timer") => Some(SuperviseMechanism::Timer),
+            Some(other) => {
+                return Err(field_err(
+                    ctx,
+                    "mechanism",
+                    &format!(
+                        "`{other}` is not a supervision mechanism -- accepted: executor, timer"
+                    ),
+                ));
+            }
+        };
+        Ok(SuperviseRealization {
+            mechanism,
+            early: parse_early(v, ctx, true)?,
+            resume: parse_resume(v, ctx)?,
+        })
+    };
+    let mut out = Realization::default();
+    if doc.is_null() {
+        return Ok(out);
+    }
+    if !doc.is_hash() {
+        return Err(type_err("", ctx, "`{ nodes, event_chains }`", &doc));
+    }
+    only(&doc, ctx, &["nodes", "event_chains"])?;
+    for (n, nv) in entries(&doc, ctx, "nodes")? {
+        let nctx = format_path(&format_path(ctx, "nodes"), &n);
+        only(
+            &nv,
+            &nctx,
+            &["fault_reaction", "supervise", "deadline_policy"],
+        )?;
+        let mut nr = NodeRealization::default();
+        for (ep, ev) in entries(&nv, &nctx, "fault_reaction")? {
+            let ectx = format_path(&format_path(&nctx, "fault_reaction"), &ep);
+            only(&ev, &ectx, &["mechanism"])?;
+            let mechanism = match yaml_string(&ev, "mechanism", &ectx)?.as_deref() {
+                None => None,
+                Some("qos") => Some(DetectMechanism::Qos),
+                Some("diagnostics") => Some(DetectMechanism::Diagnostics),
+                Some("application") => Some(DetectMechanism::Application),
+                Some(other) => {
+                    return Err(field_err(
+                        &ectx,
+                        "mechanism",
+                        &format!(
+                            "`{other}` is not a detection mechanism -- accepted: qos, \
+                             diagnostics, application"
+                        ),
+                    ));
+                }
+            };
+            nr.fault_reaction
+                .insert(ep, FaultReactionRealization { mechanism });
+        }
+        for (rel, sv) in entries(&nv, &nctx, "supervise")? {
+            let sctx = format_path(&format_path(&nctx, "supervise"), &rel);
+            nr.supervise.insert(rel, supervise(&sv, &sctx)?);
+        }
+        let pctx = format_path(&nctx, "deadline_policy");
+        for (p, pv) in entries(&nv, &nctx, "deadline_policy")? {
+            let a = policy(&pv, &pctx, &p)?;
+            nr.deadline_policy.insert(p, a);
+        }
+        out.nodes.insert(n, nr);
+    }
+    for (c, cv) in entries(&doc, ctx, "event_chains")? {
+        let cctx = format_path(&format_path(ctx, "event_chains"), &c);
+        only(&cv, &cctx, &["supervise", "deadline_policy"])?;
+        let mut cr = ChainRealization::default();
+        for (rel, sv) in entries(&cv, &cctx, "supervise")? {
+            let sctx = format_path(&format_path(&cctx, "supervise"), &rel);
+            cr.supervise.insert(rel, supervise(&sv, &sctx)?);
+        }
+        if !cv["deadline_policy"].is_badvalue() {
+            cr.deadline_policy = Some(policy(&cv["deadline_policy"], &cctx, "deadline_policy")?);
+        }
+        out.event_chains.insert(c, cr);
+    }
+    Ok(out)
 }
 
 /// `resume: { after: <n> periods | <duration> }` under a `supervise:`
@@ -2834,7 +3002,21 @@ fn parse_on_violation(doc: &Yaml, ctx: &str) -> Result<Option<OnViolation>, Pars
             "required: the path on this node that runs when the assumption is violated",
         )
     })?;
-    let mechanism = match yaml_string(section, "mechanism", ctx)?.as_deref() {
+    let written = yaml_string(section, "mechanism", ctx)?;
+    if written.is_some() {
+        note_deprecated(
+            format_path(ctx, "mechanism"),
+            "mechanism",
+            REALIZATION_FAULT_REACTION,
+            REALIZATION_NOTE,
+        );
+    }
+    let mechanism_from = if written.is_some() {
+        Realized::Contract
+    } else {
+        Realized::Unstated
+    };
+    let mechanism = match written.as_deref() {
         None | Some("qos") => DetectMechanism::Qos,
         Some("diagnostics") => DetectMechanism::Diagnostics,
         Some("application") => DetectMechanism::Application,
@@ -2854,6 +3036,7 @@ fn parse_on_violation(doc: &Yaml, ctx: &str) -> Result<Option<OnViolation>, Pars
         reaction,
         within: yaml_bound(section, "within", ctx, Context::OnViolation)?,
         mechanism,
+        mechanism_from,
     }))
 }
 
@@ -2948,6 +3131,20 @@ const RESERVATION_NOTE: &str = "a server of budget Q per period P is a reservati
      how a realizer runs the callback, so it is the target's platform file's (`overrides.<node>: \
      { budget }` beside `reservations:`); `migrate` cannot move it, since the contract does not \
      say which target";
+
+/// Where a supervision's realization belongs (play_launch phase 107 C).
+const REALIZATION_SUPERVISE: &str = "realization.nodes.<node>.supervise (platform file)";
+/// Where a fault reaction's detection mechanism belongs (phase 107 C).
+const REALIZATION_FAULT_REACTION: &str =
+    "realization.nodes.<node>.fault_reaction.<endpoint>.mechanism (platform file)";
+/// Where a miss's action belongs (phase 107 C).
+const REALIZATION_DEADLINE_POLICY: &str =
+    "realization.nodes.<node>.deadline_policy (platform file)";
+
+const REALIZATION_NOTE: &str = "which mechanism detects a fault, how the run-time monitor is \
+     tuned and what the executor does on a miss are how a realizer runs the system, not what the \
+     code does or must achieve, so they are the target's platform file's (`realization:`); the \
+     platform file's value wins where both state one, and `migrate` reports the entry to write";
 
 /// Why `min_interarrival` moved (play_launch phase 107 B).
 const MIN_INTERARRIVAL_NOTE: &str = "a least time between arrivals is one form of the input's \
@@ -5123,10 +5320,19 @@ fn parse_miss_spec(doc: &Yaml, ctx: &str) -> Result<Option<MissSpec>, ParseError
             tolerate: Some(count_bound(Context::Miss, "max", count)),
             consecutive: None,
             action: None,
+            action_from: Realized::Unstated,
         }));
     }
     reject_unknown_keys(section, ctx, Context::Miss)?;
     let tolerate = weakly_hard_count(section, ctx, Context::Miss, "tolerate")?;
+    if !section["action"].is_badvalue() {
+        note_deprecated(
+            format_path(ctx, "action"),
+            "action",
+            REALIZATION_DEADLINE_POLICY,
+            REALIZATION_NOTE,
+        );
+    }
     let action = match yaml_string(section, "action", ctx)?.as_deref() {
         None => None,
         Some("continue") => Some(MissAction::Continue),
@@ -5148,6 +5354,11 @@ fn parse_miss_spec(doc: &Yaml, ctx: &str) -> Result<Option<MissSpec>, ParseError
             ctx,
         )?
         .map(|n| spelled(Context::Miss, "max_consecutive", Quantity::Count(n))),
+        action_from: if action.is_some() {
+            Realized::Contract
+        } else {
+            Realized::Unstated
+        },
         action,
     }))
 }
@@ -8232,6 +8443,7 @@ nodes:
             Some(Supervision {
                 reaction: SuperviseReaction::Reaction("brake".into()),
                 mechanism: SuperviseMechanism::Timer,
+                mechanism_from: Realized::Contract,
                 observes: None,
                 early: None,
                 resume: None,
@@ -8294,10 +8506,6 @@ nodes:
             (
                 "        max_latency: { duration: 5ms, supervise: { reaction: r, enters: m, mechanism: timer } }\n",
                 "not both",
-            ),
-            (
-                "        max_latency: { duration: 5ms, supervise: { reaction: r } }\n",
-                "required: what checks the budget",
             ),
             (
                 "        max_latency: { duration: 5ms, supervise: { reaction: r, mechanism: thread } }\n",
@@ -8467,7 +8675,9 @@ nodes:
         assert_eq!(o.input, "h/kinematic_state");
         assert_eq!(o.reached.as_ref().unwrap().field, "twist.twist.linear.x");
         assert!(
-            m.deprecated_spellings.is_empty(),
+            m.deprecated_spellings
+                .iter()
+                .all(|d| d.new.starts_with("realization.")),
             "{:?}",
             m.deprecated_spellings
         );
