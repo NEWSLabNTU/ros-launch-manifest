@@ -95,8 +95,8 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `ingress` |  | removed | 0.1.64 |  |  |  | map 1 |  |
 | `arrival_curve` | requirement | live | 0.3.7 |  | ncg 3, nrt 1 | **none** |  |  |
 | `min_interarrival` |  | deprecated: `arrival_curve.min_interarrival` | 0.1.68 |  | nrt 2 | island 5 | scalar 5 |  |
-| `budget` |  | deprecated: `overrides.<node>.budget (platform file)` | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | island 1 | scalar 1 |  |
-| `budget_period` |  | deprecated: `overrides.<node>.budget (platform file)` | 0.1.68 |  | nrt 5 | island 1 | scalar 1 |  |
+| `budget` |  | deprecated: `realization.nodes.<node>.reservations.sub.<endpoint> (platform file)` | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | island 1 | scalar 1 |  |
+| `budget_period` |  | deprecated: `realization.nodes.<node>.reservations.sub.<endpoint>.period (platform file)` | 0.1.68 |  | nrt 5 | island 1 | scalar 1 |  |
 | `call` | fact | live | 0.1.69 |  | pl 3, rt 10, nrt 13 | pl 9, island 3 | scalar 12 |  |
 | `timeout` | fact | live | 0.2.5 |  | chk 2, pl 6, rt 3, ncg 9, nrt 10 | pl 31 | scalar 31 |  |
 | `on_timeout` | fact | live | 0.2.5 |  | pl 2 | pl 31 | map 31 |  |
@@ -114,8 +114,8 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `max_response` | requirement | live | <=0.1.22 | duration \| {duration, source} | drv 1, pl 3, nrt 2 | pl 4 | scalar 4 |  |
 | `arrival_curve` | requirement | live | 0.3.32 |  | ncg 3, nrt 1 | **none** |  |  |
 | `min_interarrival` |  | deprecated: `arrival_curve.min_interarrival` | 0.1.68 |  | nrt 2 | island 3 | scalar 3 |  |
-| `budget` |  | deprecated: `overrides.<node>.budget (platform file)` | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | **none** |  |  |
-| `budget_period` |  | deprecated: `overrides.<node>.budget (platform file)` | 0.1.68 |  | nrt 5 | **none** |  |  |
+| `budget` |  | deprecated: `realization.nodes.<node>.reservations.srv.<endpoint> (platform file)` | 0.1.68 |  | drv 7, pl 6, exp 2, rt 2, ncg 6, nrt 8 | **none** |  |  |
+| `budget_period` |  | deprecated: `realization.nodes.<node>.reservations.srv.<endpoint>.period (platform file)` | 0.1.68 |  | nrt 5 | **none** |  |  |
 | `idempotent` | fact | live | 0.2.5 |  | pl 1 | pl 1 | scalar 1 |  |
 | `stale_after` | fact | live | 0.2.5 |  | pl 2, rt 5, ncg 1 | **none** |  |  |
 | `max_response_ms` |  | removed | <=0.1.22 |  |  |  |  |  |

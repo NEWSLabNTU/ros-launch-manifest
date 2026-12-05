@@ -277,8 +277,8 @@ pub const REWRITES: &[Rewrite] = &[
         unit: "107 A1",
         since: "0.3.31",
         from: "nodes.<n>.sub.<e>.budget / budget_period; nodes.<n>.srv.<e>.budget / budget_period",
-        to: "the target's platform file: `overrides.<node>: { budget }` beside `reservations:` (by hand)",
-        when: "never written: reported only, since the contract does not say which target's platform file the reservation belongs in",
+        to: "the target's platform file: `realization: { nodes: { <n>: { reservations: { <sub|srv>.<e>: { budget, period } } } } }` (by hand; since v0.3.35, before that `overrides.<node>.budget`, which reserves the whole node)",
+        when: "never written: reported once per input with the entry to paste, since the contract does not say which target's platform file the reservation belongs in",
         find: contract_reservation,
     },
     Rewrite {
@@ -2559,22 +2559,39 @@ fn state_sampled(doc: &Doc) -> Vec<Edit> {
 
 /// play_launch phase 107 A1 (v0.3.31): a subscriber's or a server's
 /// `budget`/`budget_period` is a reservation, which belongs in the target's
-/// platform file. Reported, never written.
+/// platform file (since v0.3.35 under `realization.nodes.<n>.reservations`).
+/// Reported once per input with the entry to write, never written.
 fn contract_reservation(doc: &Doc) -> Vec<Edit> {
     const ID: &str = "contract-reservation";
+    fn scalar(y: &Yaml) -> String {
+        match y {
+            Yaml::String(s) | Yaml::Real(s) => s.clone(),
+            Yaml::Integer(i) => i.to_string(),
+            _ => "<as written>".to_string(),
+        }
+    }
     for side in ["sub", "srv"] {
         for (path, ep) in endpoint_maps(doc, side) {
-            for key in ["budget", "budget_period"] {
-                if !ep[key].is_badvalue() {
-                    doc.skip(
-                        ID,
-                        &with(&path, &[key]).join("."),
-                        "a reservation is the target's platform file's: move it to \
-                         `overrides.<node>: { budget }` beside `reservations:` by hand, then \
-                         delete it here",
-                    );
-                }
+            let (budget, period) = (&ep["budget"], &ep["budget_period"]);
+            if budget.is_badvalue() && period.is_badvalue() {
+                continue;
             }
+            let n = path.len();
+            let (node, name) = (&path[n - 3], &path[n - 1]);
+            let entry = format!(
+                "realization: {{ nodes: {{ {node}: {{ reservations: {{ {side}.{name}: {{ budget: {}, period: {} }} }} }} }} }}",
+                scalar(budget),
+                scalar(period)
+            );
+            doc.skip(
+                ID,
+                &path.join("."),
+                &format!(
+                    "a reservation for one input is the target's platform file's: write \
+                     `{entry}` in each target's platform file by hand, then delete \
+                     `budget`/`budget_period` here"
+                ),
+            );
         }
     }
     Vec::new()
@@ -5065,7 +5082,7 @@ nodes:
         let src = "version: 1\nnodes:\n  n:\n    sub:\n      a: { budget: 2ms, budget_period: 100ms }\n    srv:\n      t: { max_response: 5ms, budget: 1ms, budget_period: 20ms }\n";
         let m = run(src);
         assert!(!m.changed(), "{:?}", m.edits);
-        assert_eq!(m.skipped.len(), 4, "{:?}", m.skipped);
+        assert_eq!(m.skipped.len(), 2, "{:?}", m.skipped);
         assert!(
             m.skipped
                 .iter()
@@ -5073,6 +5090,13 @@ nodes:
             "{:?}",
             m.skipped
         );
+        let all = m.skipped.join("\n");
+        for want in [
+            "realization: { nodes: { n: { reservations: { sub.a: { budget: 2ms, period: 100ms } } } } }",
+            "realization: { nodes: { n: { reservations: { srv.t: { budget: 1ms, period: 20ms } } } } }",
+        ] {
+            assert!(all.contains(want), "{want}\n{all}");
+        }
     }
 
     /// Phase 107 C: every realization key is reported with the

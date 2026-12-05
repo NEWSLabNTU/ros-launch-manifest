@@ -2218,7 +2218,10 @@ states it: `realization: { nodes: { brake_controller: { fault_reaction: {
 obstacles: { mechanism: qos } } } } }` (`docs/scheduling.md`). A
 `mechanism:` written here reads this release with a warning; the platform
 file's wins. The same holds for a supervision's `mechanism`, `early` and
-`resume`, and for `miss.action` (the platform file's `deadline_policy`).
+`resume`, for `miss.action` (the platform file's `deadline_policy`), and,
+since v0.3.35, for a subscriber's or server's `budget` + `budget_period`
+(the platform file's `reservations: { <sub|srv>.<endpoint>: { budget,
+period } }`, the server for that one input's callback).
 
 `on: reported` names an application detector's *output* topic as the guard
 — the fault is whatever that node checks (a covariance monitor, a

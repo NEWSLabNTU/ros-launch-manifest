@@ -597,6 +597,30 @@ overrides:
         assert!(parse_platform_file_yaml(unknown).is_err());
     }
 
+    /// v0.3.35: one input's reservation is a `realization:` entry of any
+    /// target, read with its durations and refused when it overruns its
+    /// period.
+    #[test]
+    fn a_reservation_is_a_realization_entry() {
+        for target in ["posix", "zephyr"] {
+            let src = format!(
+                "target: {target}\npriority_assignment: manual\nrealization:\n  nodes:\n    /a/mrm_handler:\n      reservations:\n        srv.operation_mode_state: {{ budget: 2ms, period: 100ms }}\n"
+            );
+            let file = parse_platform_file_yaml(&src).expect("parses");
+            let r = file.realization.expect("realization");
+            let rr = &r.nodes["/a/mrm_handler"].reservations["srv.operation_mode_state"];
+            assert_eq!(rr.budget.as_millis_f64(), 2.0);
+            assert_eq!(rr.period.as_millis_f64(), 100.0);
+            assert_eq!(
+                r.entries(),
+                vec!["realization.nodes./a/mrm_handler.reservations.srv.operation_mode_state"]
+            );
+        }
+        let over = "target: posix\npriority_assignment: manual\nrealization: { nodes: { h: { reservations: { sub.a: { budget: 2s, period: 1s } } } } }\n";
+        let err = parse_platform_file_yaml(over).unwrap_err().to_string();
+        assert!(err.contains("exceeds"), "{err}");
+    }
+
     /// v0.3.22 (S3): the supervision terms are a platform fact, for any
     /// target; a tick must be positive and an unknown key is refused.
     #[test]

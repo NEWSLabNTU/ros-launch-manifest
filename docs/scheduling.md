@@ -54,10 +54,12 @@ subscriber or a service server may state what bounds its arrivals:
 `arrival_curve: { min_interarrival }` (a sporadic task's T_min; on the
 endpoint itself before v0.3.32), or `budget` + `budget_period`
 (a served callback, Q per P; deprecated in the contract since v0.3.31, since
-a reservation is the target's platform file's, `overrides.<node>.budget`,
-and read this release). The model carries them on `SubContract` and
-`SrvContract` (`min_interarrival_ms`, `budget_ms`, `budget_period_ms`), and
-no mapper reads them yet. A consumer that builds a task record per callback
+a reservation is the target's platform file's, and read this release; since
+v0.3.35 the platform file states it per input, under
+`realization.nodes.<node>.reservations`, [below](#v2-platform-file)).
+The model carries them on `SubContract` and `SrvContract`
+(`min_interarrival_ms`, `budget_ms`, `budget_period_ms`), and no mapper
+reads them yet. A consumer that builds a task record per callback
 reads them there: nano-ros RFC-0108 D1 classifies each callback as periodic,
 sporadic, served or unanalysable, and refuses an unanalysable event input on
 an image that supervises a deadline.
@@ -162,6 +164,8 @@ realization:
           resume: { after: 3 periods }
       deadline_policy:
         brake: skip_next                       # continue | skip_next | abort
+      reservations:                            # since v0.3.35
+        sub.scan: { budget: 2ms, period: 100ms }   # sub.<e> | srv.<e>: one input's server
   event_chains:
     lidar_to_brake:
       supervise: { max_latency: { mechanism: timer } }
@@ -173,7 +177,18 @@ realization:
 with the same message. A contract wrote these as `fault_reaction.mechanism`,
 `supervise: { mechanism, early, resume }` and `miss.action` before v0.3.34;
 they read this release with a `deprecated-spelling` warning, and the
-platform file's value wins where both state one. A supervision's
+platform file's value wins where both state one.
+
+`reservations` (since v0.3.35) is the server that runs ONE input's
+callback: a budget Q per period P for `sub.<endpoint>` or
+`srv.<endpoint>`, both durations with a unit, Q <= P. It fills the same
+model fields the contract's `budget` + `budget_period` did
+(`budget_ms`/`budget_period_ms` on `SubContract`/`SrvContract`), so a
+consumer that builds a task record per callback reads it unchanged. It is
+not `overrides.<node>.budget`: that reserves the whole node (Linux's
+`SCHED_DEADLINE` runtime for its thread-group leader) and takes its period
+from the node's rate. A target that cannot serve one callback apart (rclcpp
+on Linux) simply states no entry. A supervision's
 `reaction`/`enters` and `observes` stay in the contract: what a miss starts
 and what shows the safe state reached are statements about the system.
 
@@ -182,7 +197,9 @@ A consumer folds the section into each parsed contract with
 a mechanism, and reports from the returned `RealizationReport`: an
 `Unstated` supervision (a mechanism neither states, now that the contract
 need not), an `Overridden` contract value, an `Unusable` entry (a bound the
-contract does not supervise, an `early` on a bound that is not a settle),
+contract does not supervise, an `early` on a bound that is not a settle,
+a reservation for an input the contract does not declare or for a kind that
+is not an input),
 and, over the whole launch tree, `Realization::unmatched` entries. `migrate`
 reports each contract key with the entry to write and writes nothing, since
 a contract does not say which target's file it belongs in.

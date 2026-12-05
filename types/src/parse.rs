@@ -1083,7 +1083,7 @@ fn parse_observes(v: &Yaml, ctx: &str, settle: bool) -> Result<Option<Observes>,
 pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realization, ParseError> {
     use crate::realization::{
         ChainRealization, FaultReactionRealization, NodeRealization, Realization,
-        SuperviseRealization,
+        ReservationRealization, SuperviseRealization,
     };
     let docs =
         YamlLoader::load_from_str(source).map_err(|e| ParseError::YamlSyntax(e.to_string()))?;
@@ -1173,7 +1173,12 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
         only(
             &nv,
             &nctx,
-            &["fault_reaction", "supervise", "deadline_policy"],
+            &[
+                "fault_reaction",
+                "supervise",
+                "deadline_policy",
+                "reservations",
+            ],
         )?;
         let mut nr = NodeRealization::default();
         for (ep, ev) in entries(&nv, &nctx, "fault_reaction")? {
@@ -1206,6 +1211,59 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
         for (p, pv) in entries(&nv, &nctx, "deadline_policy")? {
             let a = policy(&pv, &pctx, &p)?;
             nr.deadline_policy.insert(p, a);
+        }
+        for (ep, rv) in entries(&nv, &nctx, "reservations")? {
+            let rctx = format_path(&format_path(&nctx, "reservations"), &ep);
+            if ep
+                .split_once('.')
+                .is_none_or(|(k, e)| k.is_empty() || e.is_empty())
+            {
+                return Err(field_err(
+                    &format_path(&nctx, "reservations"),
+                    &ep,
+                    "a reservation is keyed by the input it serves, `sub.<endpoint>` or \
+                     `srv.<endpoint>`",
+                ));
+            }
+            if !rv.is_hash() {
+                return Err(type_err(
+                    &format_path(&nctx, "reservations"),
+                    &ep,
+                    "`{ budget, period }`",
+                    &rv,
+                ));
+            }
+            only(&rv, &rctx, &["budget", "period"])?;
+            let positive = |key: &str| -> Result<Duration, ParseError> {
+                match yaml_duration_at(&rv, key, &rctx, true)? {
+                    Some(d) if d.as_nanos() > 0 => Ok(d),
+                    Some(d) => Err(field_err(
+                        &rctx,
+                        key,
+                        &format!("must be a duration > 0, got {d}"),
+                    )),
+                    None => Err(field_err(
+                        &rctx,
+                        key,
+                        "required: a reservation is a budget Q per period P, both with a unit \
+                         (`{ budget: 2ms, period: 100ms }`)",
+                    )),
+                }
+            };
+            let budget = positive("budget")?;
+            let period = positive("period")?;
+            if budget > period {
+                return Err(field_err(
+                    &rctx,
+                    "budget",
+                    &format!(
+                        "`budget` {budget} exceeds its `period` {period}: a server cannot run \
+                         longer than its period"
+                    ),
+                ));
+            }
+            nr.reservations
+                .insert(ep, ReservationRealization { budget, period });
         }
         out.nodes.insert(n, nr);
     }
@@ -3123,14 +3181,21 @@ fn parse_arrival_curve(doc: &Yaml, ctx: &str) -> Result<Option<ArrivalCurveDecl>
 /// longer than its period (a server that may run more than all of the time).
 type InputRelease = (Option<Duration>, Option<Duration>, Option<Duration>);
 
-/// Where a contract's `budget` + `budget_period` belongs (play_launch phase
-/// 107 A1).
-const RESERVATION_HOME: &str = "overrides.<node>.budget";
+/// Where a subscriber's `budget` + `budget_period` belongs (play_launch
+/// phase 107 A1; since v0.3.35 the per-input entry, not the node's
+/// `overrides.<node>.budget`).
+const RESERVATION_HOME_SUB: &str =
+    "realization.nodes.<node>.reservations.sub.<endpoint> (platform file)";
+/// Where a service server's `budget` + `budget_period` belongs.
+const RESERVATION_HOME_SRV: &str =
+    "realization.nodes.<node>.reservations.srv.<endpoint> (platform file)";
 
-const RESERVATION_NOTE: &str = "a server of budget Q per period P is a reservation, which is \
-     how a realizer runs the callback, so it is the target's platform file's (`overrides.<node>: \
-     { budget }` beside `reservations:`); `migrate` cannot move it, since the contract does not \
-     say which target";
+const RESERVATION_NOTE: &str = "a server of budget Q per period P is a reservation for this \
+     one input's callback, which is how a realizer runs it, so it is the target's platform \
+     file's (`realization: { nodes: { <node>: { reservations: { <sub|srv>.<endpoint>: { budget, \
+     period } } } } }`); not `overrides.<node>.budget`, which reserves the whole node and has no \
+     period. The platform file's value wins where both state one; `migrate` reports the entry to \
+     write";
 
 /// Where a supervision's realization belongs (play_launch phase 107 C).
 const REALIZATION_SUPERVISE: &str = "realization.nodes.<node>.supervise (platform file)";
@@ -3208,14 +3273,13 @@ fn parse_input_release(doc: &Yaml, ctx: &str) -> Result<InputRelease, ParseError
     let budget = positive("budget")?;
     let budget_period = positive("budget_period")?;
     // play_launch phase 107 A1: a reservation is the platform file's.
+    let home = match ctx.rsplit_once('.') {
+        Some((head, _)) if head == "srv" || head.ends_with(".srv") => RESERVATION_HOME_SRV,
+        _ => RESERVATION_HOME_SUB,
+    };
     for key in ["budget", "budget_period"] {
         if !doc[key].is_badvalue() {
-            note_deprecated(
-                format_path(ctx, key),
-                key,
-                RESERVATION_HOME,
-                RESERVATION_NOTE,
-            );
+            note_deprecated(format_path(ctx, key), key, home, RESERVATION_NOTE);
         }
     }
     match (budget, budget_period) {

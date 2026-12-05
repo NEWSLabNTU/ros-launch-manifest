@@ -19,6 +19,8 @@
 //!           resume: { after }
 //!       deadline_policy:
 //!         <path>: continue | skip_next | abort
+//!       reservations:               # since v0.3.35
+//!         <sub|srv>.<endpoint>: { budget: <duration>, period: <duration> }
 //!   event_chains:
 //!     <chain>:
 //!       supervise: { <bound path below the chain>: { ... } }
@@ -31,9 +33,12 @@
 //! states none, and a supervision whose mechanism neither states is reported.
 //! The model is unchanged: its fields are filled from whichever source.
 
-use crate::types::{
-    DetectMechanism, EarlyCheck, Manifest, MissAction, MissSpec, PathDecl, Realized, Resume,
-    SuperviseMechanism, Supervision,
+use crate::{
+    duration::Duration,
+    types::{
+        DetectMechanism, EarlyCheck, Manifest, MissAction, MissSpec, PathDecl, Realized, Resume,
+        SuperviseMechanism, Supervision,
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,6 +62,20 @@ pub struct NodeRealization {
     pub supervise: BTreeMap<String, SuperviseRealization>,
     /// Path name -> what the executor does on a miss.
     pub deadline_policy: BTreeMap<String, MissAction>,
+    /// `sub.<endpoint>` or `srv.<endpoint>` -> the server that runs that one
+    /// input's callback (since v0.3.35). Not `overrides.<node>.budget`,
+    /// which reserves the whole node and has no period.
+    pub reservations: BTreeMap<String, ReservationRealization>,
+}
+
+/// `realization.nodes.<node>.reservations.<kind>.<endpoint>`: a budget Q
+/// per server period P for one input's callback (a sporadic, deferrable or
+/// constant-bandwidth server). Folded into the contract's `budget` +
+/// `budget_period`, so the model's `budget_ms`/`budget_period_ms` carry it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReservationRealization {
+    pub budget: Duration,
+    pub period: Duration,
 }
 
 /// `realization.event_chains.<chain>`.
@@ -109,6 +128,7 @@ impl Realization {
     /// Every entry, keyed `realization.nodes.<n>.fault_reaction.<e>`,
     /// `realization.nodes.<n>.supervise.<path>`,
     /// `realization.nodes.<n>.deadline_policy.<p>`,
+    /// `realization.nodes.<n>.reservations.<kind>.<e>`,
     /// `realization.event_chains.<c>.supervise.<path>` and
     /// `realization.event_chains.<c>.deadline_policy`. An entry no
     /// manifest of the launch tree matched is the consumer's to report.
@@ -123,6 +143,9 @@ impl Realization {
             }
             for p in r.deadline_policy.keys() {
                 out.push(format!("realization.nodes.{n}.deadline_policy.{p}"));
+            }
+            for e in r.reservations.keys() {
+                out.push(format!("realization.nodes.{n}.reservations.{e}"));
             }
         }
         for (c, r) in &self.event_chains {
@@ -335,6 +358,50 @@ impl Manifest {
                     report.matched.insert(entry);
                     apply_policy(pd, *policy, &format!("nodes.{n}.paths.{p}"), &mut report);
                 }
+                for (key, rr) in &r.reservations {
+                    let entry = format!("realization.nodes.{sel}.reservations.{key}");
+                    report.matched.insert(entry.clone());
+                    let Some((kind, ep)) = key.split_once('.') else {
+                        continue;
+                    };
+                    let at = format!("nodes.{n}.{kind}.{ep}");
+                    let slot = match kind {
+                        "sub" => nd
+                            .subscribers
+                            .get_mut(ep)
+                            .map(|p| (&mut p.budget, &mut p.budget_period)),
+                        "srv" => nd
+                            .srv
+                            .get_mut(ep)
+                            .map(|p| (&mut p.budget, &mut p.budget_period)),
+                        _ => {
+                            report.notes.push(RealizationNote::Unusable {
+                                entry,
+                                reason: format!(
+                                    "`{kind}` is not an input: a reservation serves a \
+                                     subscriber's (`sub.<endpoint>`) or a service server's \
+                                     (`srv.<endpoint>`) callback"
+                                ),
+                            });
+                            continue;
+                        }
+                    };
+                    let Some((budget, period)) = slot else {
+                        report.notes.push(RealizationNote::Unusable {
+                            entry,
+                            reason: format!("`{at}` is not declared in the contract"),
+                        });
+                        continue;
+                    };
+                    if budget.is_some() || period.is_some() {
+                        report.notes.push(RealizationNote::Overridden {
+                            at: format!("{at}.budget"),
+                            key: "budget",
+                        });
+                    }
+                    *budget = Some(rr.budget);
+                    *period = Some(rr.period);
+                }
             }
         }
         for (c, r) in &realization.event_chains {
@@ -464,6 +531,73 @@ mod tests {
                 key: "mechanism"
             }]
         );
+    }
+
+    /// A per-input reservation (v0.3.35) fills the contract's `budget` +
+    /// `budget_period`: the platform file's wins over the contract's and is
+    /// reported; an entry naming an undeclared input or a non-input is
+    /// unusable.
+    #[test]
+    fn a_reservation_serves_one_input() {
+        let contract = "version: 1\nnodes:\n  h:\n    sub:\n      scan: {}\n      cfg: { budget: 1ms, budget_period: 50ms }\n    srv:\n      mode: {}\n";
+        let platform = "nodes:\n  /ns/h:\n    reservations:\n      sub.scan: { budget: 2ms, period: 100ms }\n      sub.cfg: { budget: 3ms, period: 30ms }\n      srv.mode: { budget: 1ms, period: 10ms }\n      sub.gone: { budget: 1ms, period: 10ms }\n      pub.out: { budget: 1ms, period: 10ms }\n";
+        let (m, rep) = realize(contract, platform);
+        let ms = |d: Option<Duration>| d.map(|d| d.as_nanos() as f64 / 1e6);
+        let h = &m.nodes["h"];
+        assert_eq!(ms(h.subscribers["scan"].budget), Some(2.0));
+        assert_eq!(ms(h.subscribers["scan"].budget_period), Some(100.0));
+        assert_eq!(ms(h.subscribers["cfg"].budget), Some(3.0));
+        assert_eq!(ms(h.subscribers["cfg"].budget_period), Some(30.0));
+        assert_eq!(ms(h.srv["mode"].budget_period), Some(10.0));
+        assert!(rep.notes.contains(&RealizationNote::Overridden {
+            at: "nodes.h.sub.cfg.budget".into(),
+            key: "budget"
+        }));
+        let unusable: Vec<&String> = rep
+            .notes
+            .iter()
+            .filter_map(|n| match n {
+                RealizationNote::Unusable { entry, .. } => Some(entry),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            unusable,
+            vec![
+                "realization.nodes./ns/h.reservations.pub.out",
+                "realization.nodes./ns/h.reservations.sub.gone",
+            ],
+            "{:?}",
+            rep.notes
+        );
+        assert_eq!(rep.notes.len(), 3, "{:?}", rep.notes);
+        let r = parse_realization_str(platform).unwrap();
+        assert!(r.unmatched(&rep.matched).is_empty());
+    }
+
+    /// The reservation's shape: both durations, positive, Q <= P, keyed by
+    /// `<kind>.<endpoint>`.
+    #[test]
+    fn a_reservation_is_checked_when_read() {
+        for (bad, want) in [
+            ("{ budget: 2ms }", "required"),
+            ("{ budget: 0ms, period: 10ms }", "> 0"),
+            ("{ budget: 20ms, period: 10ms }", "exceeds"),
+            ("{ budget: 2ms, period: 10ms, cpu: 1 }", "unknown key"),
+        ] {
+            let e = parse_realization_str(&format!(
+                "nodes: {{ h: {{ reservations: {{ sub.scan: {bad} }} }} }}\n"
+            ))
+            .expect_err(bad)
+            .to_string();
+            assert!(e.contains(want), "{bad}: {e}");
+        }
+        let e = parse_realization_str(
+            "nodes: { h: { reservations: { scan: { budget: 1ms, period: 2ms } } } }\n",
+        )
+        .expect_err("no kind")
+        .to_string();
+        assert!(e.contains("sub.<endpoint>"), "{e}");
     }
 
     /// An entry for a bound the contract does not supervise, or an `early`

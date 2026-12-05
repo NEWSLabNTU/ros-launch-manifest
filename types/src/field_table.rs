@@ -743,14 +743,14 @@ pub const FIELDS: &[Field] = &[
     deprecated(
         "budget",
         Context::Endpoint,
-        "overrides.<node>.budget (platform file)",
-        "Deprecated in v0.3.31 (play_launch phase 107 A1): a server of budget Q per period P is a reservation, which is how a realizer runs the callback, not what the code does or must achieve. A reservation is the platform file's (`overrides.<node>.budget`, beside `reservations:`), one per target. Read this release (the model still carries it), and refused later; `play_launch migrate` reports it and writes nothing, because the contract cannot say which target's platform file.",
+        "realization.nodes.<node>.reservations.sub.<endpoint> (platform file)",
+        "Deprecated in v0.3.31 (play_launch phase 107 A1): a server of budget Q per period P is a reservation, which is how a realizer runs the callback, not what the code does or must achieve. Since v0.3.35 the target's platform file states it for this one input, `realization: { nodes: { <node>: { reservations: { sub.<endpoint>: { budget, period } } } } }`, folded into the same model fields; not `overrides.<node>.budget`, which reserves the whole node and has no period. Read this release with a warning, and used where the platform file states none; `play_launch migrate` reports the entry to write.",
     ),
     deprecated(
         "budget_period",
         Context::Endpoint,
-        "overrides.<node>.budget (platform file)",
-        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1): the server period P of a reservation is the platform file's.",
+        "realization.nodes.<node>.reservations.sub.<endpoint>.period (platform file)",
+        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1): the server period P of a reservation is the platform file's, `period` beside `budget` in the input's `reservations` entry (since v0.3.35).",
     ),
     live(
         "call",
@@ -825,14 +825,14 @@ pub const FIELDS: &[Field] = &[
     deprecated(
         "budget",
         Context::SrvEndpoint,
-        "overrides.<node>.budget (platform file)",
-        "Deprecated in v0.3.31 (play_launch phase 107 A1): a served callback's reservation is the platform file's. See `budget` on a subscriber.",
+        "realization.nodes.<node>.reservations.srv.<endpoint> (platform file)",
+        "Deprecated in v0.3.31 (play_launch phase 107 A1): a served callback's reservation is the platform file's, `realization: { nodes: { <node>: { reservations: { srv.<endpoint>: { budget, period } } } } }` since v0.3.35. See `budget` on a subscriber.",
     ),
     deprecated(
         "budget_period",
         Context::SrvEndpoint,
-        "overrides.<node>.budget (platform file)",
-        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1).",
+        "realization.nodes.<node>.reservations.srv.<endpoint>.period (platform file)",
+        "Deprecated in v0.3.31 with `budget` (play_launch phase 107 A1); since v0.3.35 `period` in the input's `reservations` entry.",
     ),
     live(
         "idempotent",

@@ -6,6 +6,36 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.35 - 2026-12-06
+
+play_launch phase 107, a home for one input's reservation. A subscriber's
+or service server's `budget` + `budget_period` (a server of budget Q per
+period P for that one callback) has been deprecated in the contract since
+v0.3.31, pointing at the platform file's `overrides.<node>.budget`. That
+key reserves the whole node and has no period, so moving a per-callback
+server there changed what an image records (the safety island's
+`mrm_handler` served `operation_mode_state` at 2 ms per 100 ms). The
+platform file now states it per input. GRAMMAR_VERSION 0.3.35; workspace
+version 0.19.0 (API: `realization::ReservationRealization`,
+`NodeRealization::reservations`).
+
+- **`realization.nodes.<node>.reservations.<sub|srv>.<endpoint>: { budget,
+  period }`** in a platform file of any target: both durations with a unit,
+  each > 0, budget <= period; a key without a kind is refused.
+  `Manifest::apply_realization` folds it into the input's `budget` and
+  `budget_period`, so the model's `budget_ms`/`budget_period_ms` carry it
+  and nothing that reads the model changes. The platform file's value wins
+  over the contract's (`Overridden`); an entry for an input the contract
+  does not declare, or for a kind that is not an input (`pub.<e>`), is
+  `Unusable`; one for a node no manifest has is left to
+  `Realization::unmatched`.
+- **The deprecation note** on the contract's `budget`/`budget_period` now
+  names `realization.nodes.<node>.reservations.sub.<endpoint>` (or
+  `.srv.`), not `overrides.<node>.budget`.
+- **`migrate`** (`contract-reservation`): still report-only, now once per
+  input rather than once per key, with the exact platform-file entry to
+  paste.
+
 ## v0.3.34 - 2026-12-05
 
 play_launch phase 107, stage C, at release R: how a target realizes a
