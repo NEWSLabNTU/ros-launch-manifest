@@ -94,7 +94,7 @@ RETIRED: list[tuple[str, str]] = [
 ]
 # Markdown only: a mode's `window:` key in an example block.
 MD_ONLY: list[tuple[str, str]] = [
-    (r"^\s+window:", "min_dwell:"),
+    (r"^\s+window:", "dwell: { min }"),
     # Phase 98 N6 keys in an example block (refused since v0.3.9).
     (r"^\s*-?\s*(?:guards|ingress|on_demand|mapper):", "monitors / arrival_curve / aperiodic / priority_assignment"),
     # Phase 104 S3 root keys in an example block (refused since v0.3.27).
