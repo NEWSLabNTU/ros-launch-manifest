@@ -1,6 +1,6 @@
 # Design proposal: a formal definition of the contract language
 
-Status: draft for review. Section 2.3's principle and the `Design` kind are decided (2026-12-10); the key definitions in section 4 marked *proposed* wait for stage F0.
+Status: draft for review. Section 2.3's principle, the `Design` kind, the key definitions in section 4.3 and the split of a link's transport (K11, section 7) are decided (2026-12-10); stage F0 is closed.
 Grounded in ros-launch-manifest v0.3.36. Companion to [grammar-schema.md](grammar-schema.md), which makes the grammar's shape declarative; this document defines what a contract means.
 
 ## 1. Summary
@@ -76,7 +76,7 @@ rlm works this way already in one place: `chain-sampling-feasibility` reports wh
 ### 2.4 What this amends
 
 1. **contract-primitives.md** called "what the code does" a fact. A timer's period, QoS and a reservation are what the code was *designed* to do: they are Design. Fact keeps only what is measured or given by the platform and physics. The rule that consequences are derived is unchanged. Contract-values' read form is how a Design value's number is taken from the configuration; its check form is how a Requirement is held against a parameter.
-2. **links.md** made a best-effort link's measured bound the only thing the contract states. The measured bound stays a Fact, sourced and checked against runs as links.md decided; beside it the designer may state the transport the design was budgeted with, as a Requirement. Today `links.<n>.max_transport` holds both (K11).
+2. **links.md** made a best-effort link's measured bound the only thing the contract states. The measured bound stays a Fact, sourced and checked against runs as links.md decided; beside it the designer may state the transport the design was budgeted with, as a Requirement. Today `links.<n>.max_transport` holds both (K11); the split is `max_transport` for the designed bound and `measured:` for the fact (section 7, decision 4).
 
 ## 3. Syntax: the lexical and structural layers
 
@@ -167,18 +167,19 @@ Each timing key has one definition, here and nowhere else. The static rule, the 
 | Key | Kind | Meaning over σ |
 |---|---|---|
 | `sub.max_age` | Requirement | ∀ recv(N, E, m, t): t − stamp(m) ≤ max_age. Data age at one subscriber |
-| `paths.max_latency` (event chain) | Requirement | *Proposed.* For every chain instance from an input change at t₀ to the first output reflecting it at t₁: t₁ − t₀ ≤ max_latency. Worst-case reaction time: what the derivation already computes, charging a full period per timer boundary. End-to-end data age is a different requirement; if wanted it is its own key (for example `paths.max_age`), not a second reading of this one |
+| `paths.max_latency` (event chain) | Requirement | For every chain instance from an input change at t₀ to the first output reflecting it at t₁: t₁ − t₀ ≤ max_latency. Worst-case reaction time: what the derivation already computes, charging a full period per timer boundary. End-to-end data age is a different requirement; if wanted it is its own key (for example `paths.max_age`), not a second reading of this one |
 | `paths.max_jitter` | Requirement | max − min of the chain latencies over instances ≤ max_jitter |
-| `min_rate: f` | Design on `pub`, Requirement on `sub` | *Proposed.* In every window of length 1/f + tol, at least one event. `tol` is a Fact: the producer timer's `trigger.timer.jitter` plus the link's transport variation and clock relation. Without those facts the check is unverified (2.3 rule 3), not judged with a default |
+| `min_rate: f` | Design on `pub`, Requirement on `sub` | In every window of length 1/f + tol, at least one event. `tol` is a Fact: the producer timer's `trigger.timer.jitter` plus the link's transport variation and clock relation. Without those facts the check is unverified (2.3 rule 3), not judged with a default |
 | `arrival_curve { rate, burst, min_interarrival }` | Requirement | ∀ s ≤ t: count(s, t) ≤ burst + rate·(t − s), and consecutive arrivals at least `min_interarrival` apart. A network-calculus arrival curve |
-| `drop { max: N, in: W, max_consecutive: K }` | Requirement | *Proposed.* In every window of W consecutive messages at most N are lost, and no run of more than K consecutive messages is lost: a deterministic weakly-hard bound, monitored per window and per run. W counts messages; a time window `in: 1 s` is converted with the stream's rate, ⌊rate · W⌋, and refused where no rate exists (an aperiodic stream states a time gap with `max_age` or `on_silence` instead). Measured loss is a Fact (`source: { measured }`, a loss rate and the longest run); a bound a link's measurement already breaks is *fact against design*. The Bernoulli and Poisson models in `contract-theory.md` estimate whether a link can meet the bound when no run lengths are measured; they are not its meaning |
+| `drop { max: N, in: W, max_consecutive: K }` | Requirement | In every window of W consecutive messages at most N are lost, and no run of more than K consecutive messages is lost: a deterministic weakly-hard bound, monitored per window and per run. W counts messages; a time window `in: 1 s` is converted with the stream's rate, ⌊rate · W⌋, and refused where no rate exists (an aperiodic stream states a time gap with `max_age` or `on_silence` instead). Measured loss is a Fact (`source: { measured }`, a loss rate and the longest run); a bound a link's measurement already breaks is *fact against design*. The Bernoulli and Poisson models in `contract-theory.md` estimate whether a link can meet the bound when no run lengths are measured; they are not its meaning |
 | `miss { max, in, max_consecutive }` on a path | Requirement | The `drop` definition over deadline misses of the path's activations |
 | `modes.dwell { min, max }` | Design | For every visit to mode M from t_in to t_out: min ≤ t_out − t_in ≤ max (`max` only on a transitional level) |
 | `transitions[].guard.holds` | Design | The mode automaton moves from M to M' only while the guard holds: a timed automaton edge |
 | `hazards.ftti` | Requirement | fdti + frti ≤ ftti, where fdti bounds detect − fault and frti bounds react − detect plus settle |
 | `fault_reaction.within` | Requirement | ∀ violation at t: a reaction event follows by t + within |
 | `safe_state.settle` | Fact | From the reaction, the safe state is reached within settle (or the braking extension's derived time) |
-| `links.<n>` transport | Requirement and Fact (two keys, 2.4) | Each message's publish-to-take time ≤ the bound; the measured worst case is the Fact the Requirement is judged against |
+| `links.<n>.max_transport` | Requirement | Each message's publish-to-take time across the link ≤ max_transport |
+| `links.<n>.measured { max, n, run }` | Fact | The largest publish-to-take time observed over n messages in the named runs. No margin: a margin is a design choice and lives in `max_transport`. `max` > `max_transport` is *fact against design* |
 
 ## 5. Normative: conformance and the register
 
@@ -230,7 +231,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 
 | Stage | Work | Exit criterion |
 |---|---|---|
-| F0 | Confirm or amend the definitions marked *proposed* in 4.3 | Each recorded as decided |
+| F0 | Confirm or amend the definitions marked *proposed* in 4.3 | Done 2026-12-10: all three confirmed as written; K11's spelling decided (section 7) |
 | F1 | `lexical.md` and the fuzzer | The fuzzer agrees with the parser |
 | F1a | Audit every implementation of 5.1 against the definitions, key by key; file each disagreement; start the suite from K1 to K11 | Every live key has an audit entry; every register entry has a failing case or a recorded deviation |
 | F2 | `static.md`; the oracle for the relational class | Differential test green on the corpus |
@@ -245,5 +246,22 @@ F0 comes first because the `drop` and `max_latency` definitions decide what F4 a
 
 1. Mechanised proofs (Lean, Coq, Isabelle) for the composition theorems, or written proofs plus property tests? Recommendation: written first; mechanise only `drop` and latency composition if the written proofs prove fragile.
 2. Should the oracle eventually replace the checker's rule logic? Not proposed: the checker's messages and spans are the product.
-3. Does the safety island, or another consumer, read `drop` probabilistically? The 4.3 definition keeps that model as an estimator only; check before F0 closes.
-4. Splitting `links.<n>.max_transport` (K11) renames or adds a key: which spelling, and is it an R / R+1 rename under the usual deprecation schedule?
+
+Decided 2026-12-10:
+
+3. No consumer reads `drop` probabilistically. Neither nano-ros nor either safety-island repository reads a contract's `drop` at all, so the 4.3 definition holds and the Bernoulli and Poisson models stay estimators.
+4. K11 is split into two keys, under the usual R / R+1 schedule:
+
+   ```yaml
+   links:
+     planner_to_controller:
+       max_transport: 5ms                            # Requirement: the bound the chain is budgeted with
+       measured: { max: 12ms, n: 4800, run: <run> }  # Fact: what runs observed, no margin
+   ```
+
+   - `max_transport` is the designed bound. Its `source:` keeps `requirement`, `derived`, `analysed` and `allocated`; `source: { measured: … }` on it is deprecated at R and refused at R+1, and `budget-rule` no longer applies to a link.
+   - `measured: { max, n, run }` is the Fact. `play_launch measure` writes it, never `max_transport`.
+   - `link-unsourced` keeps its id and now fires on a best-effort link with no `measured:`: the bound is *unverified*, the finding class of 2.3.
+   - A new rule, `link-measured-exceeds` (a warning), reports *fact against design* when `measured.max` > `max_transport`. The chain rules charge `max_transport` where it is stated and `measured.max` where only the fact is.
+   - `migrate` rewrites `max_transport: { duration: D, source: { measured: { max: M, n: N, run: R, margin } } }` to `max_transport: D` plus `measured: { max: M, n: N, run: R }`. D already carries the margin, so dropping the margin loses nothing.
+   - The same shape, a bound whose `source:` is a measurement, exists on other `{ duration, source }` bounds (a budget's `source: { measured }`). F1a audits each one against 2.3's one-kind-per-key rule; K11 decides links only.
