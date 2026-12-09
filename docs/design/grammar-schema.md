@@ -22,7 +22,7 @@ This proposal moves the declarative half of the grammar into one schema file, `g
 | Old-spelling rewrites | `migrate.rs` (5,194 lines) | No, as code |
 | Cross-field and graph rules | `check` crate | No, and correctly so |
 
-The table already proved that a generated artifact plus a drift test stops documentation drift. The proposal applies the same idea one level down, to value shapes.
+The starting point is two decisions already made. play_launch phase 69 made the grammar enumerable: one table, an unknown key an error, and the format reference generated from it with a drift test, which stopped documentation drift. [contract-verification.md](../contract-verification.md) chose manual parsing over Serde so every diagnostic keeps its source position. This proposal keeps both and applies the first one level down, to value shapes; what a value MEANS is [contract-semantics.md](contract-semantics.md)'s subject, not this one's.
 
 ## 3. Goals and non-goals
 
@@ -31,7 +31,7 @@ Goals:
 1. One file states, for every context, its keys, each key's value shape and every attribute the table carries today.
 2. The parser cannot accept or refuse a key, or a value form, that the schema does not state. The same holds for the docs and the exported schemas.
 3. Diagnostics stay as good as today: the source position, the replacement for a removed key, and the `play_launch migrate` pointer.
-4. Tools outside Rust can validate a contract with no rlm build: an editor with a YAML language server, Python in nano-ros CI.
+4. Tools outside Rust can validate a contract with no rlm build: an editor with a YAML language server, Python in nano-ros CI. For nano-ros this also makes the key inventory (which keys exist, their kind and layer) a data file, and a grammar bump one file's diff.
 5. The build stays pure Rust and pure cargo. No Go, JVM or Node toolchain is needed to build or to consume.
 
 Non-goals:
@@ -112,7 +112,7 @@ The vocabulary:
 | `parse: <hook>` | A named leaf parser implemented in Rust (for example `loss_ratio`, `predicate`). The generator refuses an unknown hook name |
 | `required`, `default` | Presence |
 | `rules: exclusive / requires_one_of / implies` | The few structural constraints between sibling keys that are plain to state |
-| key attributes | `kind` (one of `meta`, `requirement`, `design`, `fact`, `consequence`; `design` and `fact` split today's `Fact`, see contract-semantics.md 4.3 and 6.0), `layer`, `since`, `doc`, `by_endpoint` (the `min_rate` / `max_rate` case), `removed { since, doc, rewrite? }` |
+| key attributes | `kind` (the value kinds of contract-semantics.md 2.1), `layer`, `since`, `doc`, `by_endpoint` (the `min_rate` / `max_rate` case), `removed { since, doc, rewrite? }` |
 | context attributes | `label`, `layer`, `extensible` (an extension may add parameter keys here) |
 
 A schema file that breaks these rules is refused by the generator. The rules are: two forms of one node kind, an unknown context or hook, a `since` later than `grammar_version`, a live key without `kind`, and a removed key with no message. The generator also validates the file against a meta-schema shipped beside it.
@@ -147,7 +147,7 @@ Stage 2, hand-written: the syntax tree is lowered into the semantic types in `ty
 
 This split matches what the parser already does inside each function, and makes the line explicit. Today one function both decides that `drop` may be `N / W` and computes what `N / W` means. After the change the first decision is generated and the second is not.
 
-Spans: today `span.rs` re-scans the text to map a key path to a byte range. The generated walker attaches spans while walking. `yaml-rust2`'s marked parser gives node positions directly, so the separate index can be retired once every context is generated. Until then both exist, and a test compares their positions on the corpus.
+Spans, the reason contract-verification.md gives for parsing by hand, are kept: today `span.rs` re-scans the text to map a key path to a byte range. The generated walker attaches spans while walking. `yaml-rust2`'s marked parser gives node positions directly, so the separate index can be retired once every context is generated. Until then both exist, and a test compares their positions on the corpus.
 
 ### 4.4 What stays hand-written
 
@@ -236,9 +236,3 @@ Each stage ships on its own and leaves the language unchanged.
 | Walker generator (S2) | Medium: 2,000 to 3,000 lines including templates for diagnostics |
 | Context-by-context migration (S3) | The largest part: proportional to `parse.rs`'s 8,500 lines; each context is an independent change |
 | Flip and cleanup (S4, S5) | Small |
-
-## 9. What nano-ros gains
-
-- `system.contract.yaml` files can be validated in nano-ros CI and in editors from the JSON Schema at the pinned rlm tag, with no rlm build.
-- The key inventory nano-ros relies on (which keys exist, which are requirements, which are safety-layer) becomes a data file it can read instead of Rust source text.
-- A grammar bump shows up as a diff of one schema file, which makes the "is the latest contract change employed" review a file comparison.
