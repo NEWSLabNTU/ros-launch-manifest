@@ -5,7 +5,7 @@ Grounded in ros-launch-manifest v0.3.36. Companion to [grammar-schema.md](gramma
 
 ## 1. Summary
 
-The contract language has four layers. Two of them are syntax, and the companion proposal makes them declarative. The other two are what a contract MEANS, and today they live in checker code (`check/src/rules/*.rs`, 21 rules) and in prose (`docs/contract-theory.md`). This proposal writes them down formally, in a form precise enough to derive tests from and to answer "is this check right?" by reading a rule instead of reading Rust.
+The contract language has four layers. Two of them are syntax, and the companion proposal makes them declarative. The other two are what a contract MEANS, and today they live in checker code and in prose (`docs/contract-theory.md`). The checker code is in two repositories: rlm's `check` crate (`check/src/rules/*.rs`, 21 rules, the per-manifest structural and timing rules) and play_launch's resolver (`ros-launch-resolve/resolve/src/ros/`, about 70 rule ids over the merged graph: the whole safety layer, among them `fault-reaction-time`, `degradation-level-time`, `chain-latency`, `independence-violated`, `arbiter-bypass`, and the `supervised-*` and `realization-*` rules). A semantics of the 21 alone would leave most of what a contract promises unspecified. This proposal writes them down formally, in a form precise enough to derive tests from and to answer "is this check right?" by reading a rule instead of reading Rust.
 
 | Layer | What it fixes | Formalism | State today |
 |---|---|---|---|
@@ -98,7 +98,7 @@ rate(T, Hz).       drop(T, Max, In).    qos(T, Field, Value).
 mode(M).           transition(M, M2).   cond(Entity, Formula).
 ```
 
-Each of the 21 checker rules is then a set of Datalog clauses over these relations. Three examples, written in the style the reference implementation would use:
+Each checker rule, in rlm's `check` crate and in play_launch's resolver alike, is then a set of Datalog clauses over these relations (the resolver's rules add relations for hazards, levels, capabilities, processes and the platform plan). Three examples, written in the style the reference implementation would use:
 
 ```prolog
 % wiring: every endpoint on a path is wired by a topic.
@@ -254,7 +254,7 @@ Every place that gives a key meaning:
 | rlm `check` (21 rules) | Static semantics (L3) and feasibility against facts (6.0) |
 | rlm `derive` | Derived quantities: rates, sampling cost, route cost |
 | rlm `sched` | Scheduling realization from bounds |
-| play_launch resolver | Merges the launch tree; runs the cross-scope rules (`consistency`, the global half of `drop-tightness`); ports `sampling_cost` |
+| play_launch resolver | Merges the launch tree; runs the cross-scope rules (`consistency`, the global half of `drop-tightness`), the derivations' checks (`rate-mismatch`, `criticality-mismatch`) and the whole safety layer (about 70 rule ids, 4.4); ports `sampling_cost` |
 | play_launch runtime engine | Runtime monitors (`--enforce-rules`) |
 | nano-ros | Sizing descriptor, generated code, RTOS realization of bounds |
 
@@ -282,18 +282,20 @@ What is not allowed: an implementation that silently differs, or a definition ed
 
 ### 7.4 Known inconsistencies today
 
-Reading `contract-theory.md` for this proposal already surfaced these. They seed the register. Each needs confirming against the code during the audit.
+Reading `contract-theory.md` for this proposal surfaced K1 to K8. They were then checked against the code at rlm `43baba7` and play_launch `d77acc68`, which corrected K7 and added K9 and K10. They seed the register.
 
-| # | Key or quantity | Inconsistency | Resolution path |
+| # | Key or quantity | Inconsistency, as found in the code | Resolution path |
 |---|---|---|---|
-| K1 | `drop` | Written as a deterministic window bound; composed in the theory as an independent-loss probability; checked at runtime as a long-run ratio. Three meanings for one key | 6.4: one deterministic meaning, all three implementations conform |
-| K2 | `drop.max_consecutive` | Accepted and documented, but the runtime check is "designed but not yet implemented", so a written requirement is never checked at runtime | Implement the run check in the runtime engine, or report the key as unmonitored until it is |
+| K1 | `drop` | Confirmed. Written as a deterministic window bound; composed in the theory as an independent-loss probability; checked at run time by `drop-rate-runtime` (play_launch `runtime_enforcement/mod.rs`, `check_drop_rate`) as a long-run ratio, (published − taken) / published per subscriber, recomputed every 256 takes. Three meanings for one key | 6.4: one deterministic meaning, all three implementations conform |
+| K2 | `drop.max_consecutive` | Confirmed. The runtime view reads it (`runtime_enforcement/view.rs`) and no rule reads it from there: a written requirement is never checked at run time | Implement the run check in the runtime engine, or report the key as unmonitored until it is |
 | K3 | Drop composition | `contract-theory.md` Appendix A gives composition formulas that the static checker does not use (it checks local consistency only), so the document describes a check nobody runs | 6.4 composition becomes a `check` rule, or the appendix is marked as non-normative |
-| K4 | Sampling cost | One quantity implemented twice: `derive/src/view.rs` / `derive/src/graph.rs` in rlm, and a port in play_launch's `resolve/src/ros/manifest_graph.rs` | Differential test across both on the corpus; long-term, one implementation consumed by both |
+| K4 | Sampling cost | Confirmed. Two implementations: `derive/src/view.rs` (`sampling_cost_ms`) in rlm and `resolve/src/ros/manifest_graph.rs` (`sampling_cost_ms`) in play_launch, each with its own tests | Differential test across both on the corpus; long-term, one implementation consumed by both |
 | K5 | `drop-tightness`, `consistency` | Split between rlm (one manifest's topics) and play_launch's merge layer (the global graph), so one rule has two halves in two repos | The conformance suite states the rule once; both halves run its cases |
-| K6 | Rate tolerance | Not defined anywhere. Any rate check that uses its own constant is an unwritten definition | 6.2: tolerance from facts; audit every rate comparison for constants |
-| K7 | `topics.rate`, `nodes.criticality` | Derivable, writable, and it is not stated whether a written value is checked against the derivation | 6.5: checked as an assertion, never used as input |
+| K6 | Rate tolerance | Not defined anywhere. The static comparisons use none; K9 is the runtime one | 6.2: tolerance from facts; audit every rate comparison for constants |
+| K7 | `topics.rate`, `nodes.criticality` | Corrected: a written value IS checked against the derivation. play_launch's resolver reports `derivable-rate` / `rate-mismatch`, `derivable-min-rate` / `min-rate-mismatch` and `derivable-criticality` / `criticality-mismatch`, the last an error since play_launch phase 90 G5. What remains is K10 | 6.5 holds for these rules already; record it as the definition |
 | K8 | `paths.max_latency` | The derivation computes worst-case reaction time, but no document says that is the meaning; a consumer could read it as data age | 6.3: define it as reaction time; add a separate key if data age is needed |
+| K9 | `pub.min_rate` at run time | The runtime rate rule (`runtime_enforcement/mod.rs`) compares the MEAN rate since the first publish, after 0.5 s of data, with a strict `<` and no tolerance. 5.2's meaning is per window: at least one event in every window of 1/min_rate plus the tolerance. A mean over the whole run hides a late stall that the earlier traffic outweighs, and with no tolerance a timer running at exactly its rate can read a hair under it | Check per window with the 6.2 tolerance, so a stall is a violation when it happens, not when the average falls |
+| K10 | Declared rates feeding a rule | `sync_feasibility` in rlm's `check` crate reads the topic's DECLARED rate (`t.rate_hz`) and skips when none is declared, while play_launch's resolver runs the same comparison on the derived rate where only that exists. A written copy feeds an analysis, against 6.5, and the two halves read different inputs | Read the derived rate where one exists and the written one never (6.5): one rule, one input |
 
 ### 7.5 Keeping it fixed
 
@@ -316,7 +318,7 @@ Reading `contract-theory.md` for this proposal already surfaced these. They seed
 | F1 | Write `lexical.md`; add the grammar fuzzer | The fuzzer agrees with the parser |
 | F1a | Audit every implementation in 7.1 against the definitions, key by key; file each disagreement in the register; start the conformance suite from K1 to K8 | Every live key has an audit entry; every known inconsistency has a failing conformance case or a recorded deviation |
 | F2 | Write `static.md`; build the Datalog oracle for the relational class | Differential test green on the corpus |
-| F3 | Extend the oracle to the arithmetic and QoS classes, and SAT for `satisfiability` | All 21 rules covered |
+| F3 | Extend the oracle to the arithmetic and QoS classes, and SAT for `satisfiability`; then to play_launch's resolver rules (4.4) | All 21 `check` rules covered; every resolver rule classified, and each relational or arithmetic one covered |
 | F4 | Write `dynamic.md`; add trace-property tests for the runtime monitors | Every timing key has a formula and a test |
 | F5 | Prove, or correct, the composition rules in `contract-theory.md` against section 5 | Each composition rule cites its proof or is marked conservative |
 | F6 | Close the register: fix each implementation or amend the definition (7.3); turn on the suite in play_launch and nano-ros CI | No open finding without a recorded deviation and a target release |
