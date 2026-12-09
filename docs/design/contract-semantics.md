@@ -171,16 +171,25 @@ Runtime monitors are then the metric temporal logic forms of these formulas, whi
 
 Writing the semantics exposes places where the language does not yet say what it means. Each is resolved below by one principle.
 
-### 6.0 The principle: requirements state intent, facts state physics
+### 6.0 The principle: designed constraints fitted to goals, within facts
 
-The language serves practical systems. So:
+The language serves practical systems, so every value a contract carries comes from one of two sources, and the checker treats them differently.
 
-1. A requirement is accepted as the user wrote it, in the unit the user thinks in. The checker never silently relaxes it.
-2. A requirement is judged against what the system's facts make achievable: timer periods and jitter, link clocks and transport, measured execution and loss. A requirement no system with those facts can meet is a finding that names the limiting fact. It is not refused at parse time and not quietly weakened.
-3. Facts are never overridden by requirements. Where a quantity is physical (a tolerance, a derived rate, a sampling delay), it comes from facts, not from a constant in the checker and not from the requirement.
-4. Where a requirement and a fact are in different units (count against time, deterministic against statistical), the conversion uses facts, and it is refused when the facts needed for it are missing.
+- **Designed constraints** are what the user decides and can change: goals (`max_latency`, `ftti`, `drop`, `max_age`, a subscriber's `min_rate`) and the design choices made to reach them (a timer's period, QoS reliability and depth, a budget, a priority assignment, a reservation, a mode's dwell). They are the knobs, and the user fits them to the wanted goal.
+- **Physical and system facts** are what nobody can change by editing the contract: measured execution time and loss, timer jitter, a link's transport and clock, the platform's CPUs and scheduling classes, a vehicle's deceleration and jerk. They are limits.
+- **Consequences** are computed from the two (a derived rate, a route's cost, criticality from hazards); they are never a third source (6.5).
 
-rlm already works this way in one place: `chain-sampling-feasibility` reports when a chain's clock crossings alone, one period per timer boundary, already exceed its `max_latency`. That is a requirement judged against a physical fact, naming the fact. The resolutions below extend the same pattern.
+The rules that follow:
+
+1. A designed constraint is accepted as written, in the unit the user thinks in. The checker never silently relaxes it.
+2. The checker's question is whether the designed constraints fit inside the facts. When they do not, the finding names the limiting fact AND the constraints that could move to fit it, with the amount where the arithmetic gives one: "`max_latency: 40 ms` is below the 50 ms the 20 Hz timer on `lidar` adds; raise the timer to 25 Hz or more, or the bound to 50 ms or more". It is not refused at parse time and not quietly weakened.
+3. A fact is never overridden by a constraint, and a checker constant never stands in for a fact. A tolerance, a sampling delay or a loss figure comes from facts.
+4. Where a constraint and a fact are in different units (count against time, deterministic against statistical), the conversion uses facts, and it is refused when the facts it needs are missing.
+5. Each key's source is part of its definition. The schema's `kind` states it (section 4.3), so the checker, the docs and an editor all know which values the user may tune and which they must measure.
+
+rlm already works this way in one place: `chain-sampling-feasibility` reports when a chain's timer crossings alone, one period per boundary, already exceed its `max_latency`. That is a goal judged against design choices (the timer periods) and named by them. The resolutions below extend the pattern; rule 2's "what to change" is new, and it is where the derivation the checker already performs pays the user back.
+
+Open with this principle: the current `kind` set (`Meta`, `Fact`, `Requirement`, `Consequence`) calls a timer's period a `Fact`, since it states what the code does. Under 6.0 it is a design choice, and measured values (`source: { measured: ... }`) are the facts. Splitting `Fact` into `Design` and `Fact`, or recording the source per value, is decided at F0.
 
 ### 6.1 Units of a loss window
 
@@ -323,7 +332,7 @@ Reading `contract-theory.md` for this proposal surfaced K1 to K8. They were then
 | F5 | Prove, or correct, the composition rules in `contract-theory.md` against section 5 | Each composition rule cites its proof or is marked conservative |
 | F6 | Close the register: fix each implementation or amend the definition (7.3); turn on the suite in play_launch and nano-ros CI | No open finding without a recorded deviation and a target release |
 
-F0 comes first because two of its answers (6.3, 6.4) change what F4 and F5 prove. The resolutions in section 6 follow the principle in 6.0; F0 confirms them.
+F0 comes first because two of its answers (6.3, 6.4) change what F4 and F5 prove. The resolutions in section 6 follow the principle in 6.0; F0 confirms them, and decides the `kind` split 6.0 leaves open.
 
 ## 10. Open questions
 
