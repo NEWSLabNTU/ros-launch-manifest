@@ -112,7 +112,7 @@ The vocabulary:
 | `parse: <hook>` | A named leaf parser implemented in Rust (for example `loss_ratio`, `predicate`). The generator refuses an unknown hook name |
 | `required`, `default` | Presence |
 | `rules: exclusive / requires_one_of / implies` | The few structural constraints between sibling keys that are plain to state |
-| key attributes | `kind`, `layer`, `since`, `doc`, `by_endpoint` (the `min_rate` / `max_rate` case), `removed { since, doc, rewrite? }` |
+| key attributes | `kind` (one of `meta`, `requirement`, `design`, `fact`, `consequence`; `design` and `fact` split today's `Fact`, see contract-semantics.md 4.3 and 6.0), `layer`, `since`, `doc`, `by_endpoint` (the `min_rate` / `max_rate` case), `removed { since, doc, rewrite? }` |
 | context attributes | `label`, `layer`, `extensible` (an extension may add parameter keys here) |
 
 A schema file that breaks these rules is refused by the generator. The rules are: two forms of one node kind, an unknown context or hook, a `since` later than `grammar_version`, a live key without `kind`, and a removed key with no message. The generator also validates the file against a meta-schema shipped beside it.

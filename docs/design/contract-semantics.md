@@ -81,9 +81,10 @@ Predicate constants are the documented exception: a predicate's field has no dim
 
 ### 4.3 Kind discipline
 
-Judgment: `⊢ ctx.k : K` with K in {Meta, Fact, Requirement, Consequence}, read from the schema. Two rules give it force:
+Judgment: `⊢ ctx.k : K` with K in {Meta, Requirement, Design, Fact, Consequence}, read from the schema. Requirement and Design are the designed constraints of 6.0 (a goal, and a choice made to reach it); Fact is a physical or system limit; Consequence is derived. Today's `Fact` is split: a key that states what the code was designed to do (a timer's period, QoS, a reservation) is `Design`, and `Fact` is kept for what is measured or given by the platform and the physics (jitter, execution time, loss, a link's clock, deceleration). Three rules give it force:
 
-- By-endpoint: for `min_rate` and `max_rate`, `K = Fact` when the key sits under `pub` and `K = Requirement` when it sits under `sub`. This is the only key whose kind depends on position, and the rule says so in one line.
+- By-endpoint: for `min_rate` and `max_rate`, `K = Design` when the key sits under `pub` and `K = Requirement` when it sits under `sub`. This is the only key whose kind depends on position, and the rule says so in one line.
+- One source per key: a key is either designed or a fact, never both. Where one quantity has a designed bound and a measured value (a link's transport, a path's execution time), they are two keys, so the measurement never overwrites the intent (6.6, K11).
 - Consequence: a live Consequence key (`nodes.criticality`, `topics.rate`) is a second copy of a derivable value. A written value must equal the derived one, which the checker can verify instead of trusting.
 
 ### 4.4 Graph rules as relations
@@ -189,7 +190,7 @@ The rules that follow:
 
 rlm already works this way in one place: `chain-sampling-feasibility` reports when a chain's timer crossings alone, one period per boundary, already exceed its `max_latency`. That is a goal judged against design choices (the timer periods) and named by them. The resolutions below extend the pattern; rule 2's "what to change" is new, and it is where the derivation the checker already performs pays the user back.
 
-Open with this principle: the current `kind` set (`Meta`, `Fact`, `Requirement`, `Consequence`) calls a timer's period a `Fact`, since it states what the code does. Under 6.0 it is a design choice, and measured values (`source: { measured: ... }`) are the facts. Splitting `Fact` into `Design` and `Fact`, or recording the source per value, is decided at F0.
+Decided (2026-12-10): the `kind` set splits today's `Fact` into `Design` and `Fact` (4.3), one kind per key, rather than recording a source per value. A timer's period, QoS, a budget and a reservation are `Design`; measured values and platform and physical limits are `Fact`.
 
 ### 6.1 Units of a loss window
 
@@ -249,6 +250,23 @@ Resolution:
 - A written value is kept as an assertion of the user's expectation: the checker compares it with the derived value and reports a mismatch, with the derivation that produced the other number. It never feeds the analysis.
 - A written value that cannot be checked, because the derivation lacks the facts, is reported as unverified, not trusted.
 
+### 6.6 Findings over the engineering cycle
+
+Designed constraints are written first and facts arrive later, so the same contract is judged several times, and the findings change as it moves along. That is the purpose of keeping the two sources apart: a finding that appears late is the design meeting the system, not an error in the contract.
+
+Example. Early in the design, the designer sets the transport bound of the link between the planner's host and the vehicle controller to 5 ms, because the control chain's 50 ms `max_latency` is budgeted with it. The checker accepts it: the bound is a goal and the chain fits with it. When the system is evaluated, a run measures the link at 12 ms in the worst case. The measurement is a fact, written beside the goal and not over it, and the checker now reports that the link cannot meet its designed bound, names the measurement, and names what depends on it: the control chain no longer fits its 50 ms, by 7 ms. The designer then chooses: a faster transport (change the fact by changing the system), a looser link bound with the 7 ms found elsewhere in the chain (change the design), or a looser chain bound (change the goal).
+
+The findings fall into four classes, which the checker keeps apart in its output:
+
+| Class | Meaning | What the user can do |
+|---|---|---|
+| Unverified | A goal or design choice has no fact to judge it by yet (nothing measured, no platform file) | Measure, or state the platform; the finding names what is missing |
+| Design misfit | The facts allow the goal, but the design choices do not reach it | Change a design choice; the finding gives the choice and the amount |
+| Infeasible | No design choice within the facts reaches the goal | Change the goal, or change the system so the facts move |
+| Fact against design | A measured fact contradicts a design value (a link slower than its bound, a callback longer than its budget) | Fix the implementation, or revise the design value from the evidence |
+
+The early stages see mostly the first class; evaluation turns them into the other three. A finding is therefore not a verdict on the contract alone but on the contract with the facts known at that point, and the output says which facts those were.
+
 ## 7. The semantics is normative: finding and fixing implementation errors
 
 The point of writing the semantics down is to make the implementations answerable to it. Today the meaning of a key is whatever the code that reads it does, and several pieces of code read the same key. Once this document exists, the order reverses: the semantics is the authority, and every implementation either conforms or carries a recorded, temporary deviation.
@@ -305,6 +323,7 @@ Reading `contract-theory.md` for this proposal surfaced K1 to K8. They were then
 | K8 | `paths.max_latency` | The derivation computes worst-case reaction time, but no document says that is the meaning; a consumer could read it as data age | 6.3: define it as reaction time; add a separate key if data age is needed |
 | K9 | `pub.min_rate` at run time | The runtime rate rule (`runtime_enforcement/mod.rs`) compares the MEAN rate since the first publish, after 0.5 s of data, with a strict `<` and no tolerance. 5.2's meaning is per window: at least one event in every window of 1/min_rate plus the tolerance. A mean over the whole run hides a late stall that the earlier traffic outweighs, and with no tolerance a timer running at exactly its rate can read a hair under it | Check per window with the 6.2 tolerance, so a stall is a violation when it happens, not when the average falls |
 | K10 | Declared rates feeding a rule | `sync_feasibility` in rlm's `check` crate reads the topic's DECLARED rate (`t.rate_hz`) and skips when none is declared, while play_launch's resolver runs the same comparison on the derived rate where only that exists. A written copy feeds an analysis, against 6.5, and the two halves read different inputs | Read the derived rate where one exists and the written one never (6.5): one rule, one input |
+| K11 | `links.<n>.max_transport` | One key holds both the designer's bound (kind `Requirement`) and the measured value (`source: { measured: { max, n, margin, run } }`, required by `link-unsourced`). Once measured, the intent is gone: a link that measures 12 ms where 5 ms was designed reads as a 12 ms bound, and the chains budgeted on 5 ms are judged against the new number with no finding that the link missed its design | Split into the designed bound and the measured fact (4.3, one source per key); `transport-exceeded` and the chain rules judge the fact against the bound (6.6) |
 
 ### 7.5 Keeping it fixed
 
@@ -332,7 +351,7 @@ Reading `contract-theory.md` for this proposal surfaced K1 to K8. They were then
 | F5 | Prove, or correct, the composition rules in `contract-theory.md` against section 5 | Each composition rule cites its proof or is marked conservative |
 | F6 | Close the register: fix each implementation or amend the definition (7.3); turn on the suite in play_launch and nano-ros CI | No open finding without a recorded deviation and a target release |
 
-F0 comes first because two of its answers (6.3, 6.4) change what F4 and F5 prove. The resolutions in section 6 follow the principle in 6.0; F0 confirms them, and decides the `kind` split 6.0 leaves open.
+F0 comes first because two of its answers (6.3, 6.4) change what F4 and F5 prove. The resolutions in section 6 follow the principle in 6.0; F0 confirms them; the `kind` split of 6.0 is already decided.
 
 ## 10. Open questions
 
