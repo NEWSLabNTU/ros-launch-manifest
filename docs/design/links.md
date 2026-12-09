@@ -1,5 +1,7 @@
 # Links: transport as a measured, sourced assumption
 
+**Amended (2026-12-10)** by [contract-semantics.md](contract-semantics.md) 2.4: the measured bound below stays a Fact, and beside it the designer may state the transport the design was budgeted with, as a Requirement, so a measurement never overwrites the intent. `max_transport` holds both today (K11 there).
+
 **Status (2026-11-03): decided; implementation tracked by play_launch phase
 97. L1 and L2 in rlm v0.3.4 (`links:`, `sub.<ep>.link`, `link-unsourced`,
 `transport-inline`; the per-manifest chain sum reads the one precedence).
