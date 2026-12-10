@@ -4584,6 +4584,12 @@ fn count_bound(context: Context, key: &str, c: DropCount) -> Bound {
     spelled(context, key, Quantity::CountPer(c))
 }
 
+/// `max` more than its window, in either spelling of a weakly-hard count
+/// (D8 of docs/design/lexical.md: the `N / W` shorthand took it).
+fn more_than_window(n: u32, w: u32) -> String {
+    format!("{n} is more than the {w} events of its window (`in`)")
+}
+
 /// The weakly-hard count of a `drop:` or `miss:` block (Bernat, Burns and
 /// Llamosí 2001: at most `m` in any `K` consecutive), written `max: m, in:
 /// K` since v0.3.32 (play_launch phase 107 N1). The old `"m / K"` string
@@ -4623,11 +4629,7 @@ fn weakly_hard_count(
                 ));
             }
             if n > w {
-                return Err(field_err(
-                    ctx,
-                    "max",
-                    &format!("{n} is more than the {w} events of its window (`in`)"),
-                ));
+                return Err(field_err(ctx, "max", &more_than_window(n, w)));
             }
             Ok(Some(count_bound(context, "max", DropCount { n, w })))
         }
@@ -4644,6 +4646,9 @@ fn parse_drop_spec(doc: &Yaml, key: &str, ctx: &str) -> Result<Option<DropSpec>,
     // Shorthand: "5 / 100"
     if let Some(s) = section.as_str() {
         let count: DropCount = s.parse().map_err(|e: String| field_err(ctx, key, &e))?;
+        if count.n > count.w {
+            return Err(field_err(ctx, key, &more_than_window(count.n, count.w)));
+        }
         return Ok(Some(DropSpec {
             max_count: Some(count_bound(Context::Drop, "max", count)),
             max_consecutive: None,
@@ -4887,6 +4892,9 @@ fn parse_miss_spec(doc: &Yaml, ctx: &str) -> Result<Option<MissSpec>, ParseError
         let count: DropCount = text
             .parse()
             .map_err(|e: String| field_err(ctx, "miss", &e))?;
+        if count.n > count.w {
+            return Err(field_err(ctx, "miss", &more_than_window(count.n, count.w)));
+        }
         return Ok(Some(MissSpec {
             tolerate: Some(count_bound(Context::Miss, "max", count)),
             consecutive: None,

@@ -23,6 +23,8 @@ Parser fixes for the five bugs the L1 grammar fuzzers found
   dimension exponent does not fit (`5 Wh^2147483647` overflowed
   `Dim::powi`). `Dim` gains `checked_times`, `checked_per` and
   `checked_powi`; `times`, `per` and `powi` saturate.
+- **D8.** `drop:`/`miss:` written `N / W` refuses `N` more than `W`, with the
+  map form's message.
 - **D9.** The `satisfiability` rule reads `if:`/`unless:` with
   `cond::evaluate`'s parser (`cond::parse`, `cond::Cond`): `a or b and c`
   is `a or (b and c)`, no spaces are needed around `==`/`!=`, and

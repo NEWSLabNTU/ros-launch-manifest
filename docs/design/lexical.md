@@ -122,7 +122,7 @@ Constraint: finite. Inside the surrounding whitespace the text is ASCII, so a no
 ratio        = ows , count , ows , "/" , ows , count , ows ;
 ```
 
-Constraint: the second count is at least 1. The text is split on every `/`, so exactly one is allowed.
+Constraint: the second count is at least 1, and not less than the first (`max` more than its window is refused in both spellings, with one message). The text is split on every `/`, so exactly one is allowed.
 
 ### 3.4 Version header and version requirement
 
@@ -404,7 +404,6 @@ Each entry is a register entry for contract-semantics.md section 5.3, an observa
 |---|---|---|---|---|
 | D6 | All quantities | `1e3ms` refused but `1e3Hz` accepted; `.5 ms` accepted, `.5 m` refused by rlx; `µs` read only by the duration literal (a reference's unit and rlx refuse it); a unit power `^2.0` accepted in a value expression, refused by rlx | Four number grammars (2.1) and three unit sets (3.1, 3.2, 2.2) | Decide one number and one unit grammar for every quantity. `rlx/src/parser.rs` says "a contract writes a quantity exactly as an extension does", which holds today only for extension keys |
 | D7 | Duration and rate literals | `max_latency: -5ms`, `rate: -5Hz`, `rate: 0Hz` | Accepted as literals; the same value through a reference is `value-range`. A few keys check the sign themselves (a timer's `period`) | One range per key, whichever spelling: an L3 rule over both |
-| D8 | Ratio (3.3) | `drop: 5 / 3` | Accepted, while `drop: { max: 5, in: 3 }` is refused (`max` more than its window) | Refused in both spellings |
 | D10 | Launch-configuration names | `$(var use-lidar)`, `$(var a.b)` | A value expression's `pname` takes `.` and not `-`; a QoS enum's `qos-arg` takes `-` and not `.`; string substitution takes anything but `)`, and only after exactly `$(var ` (one ASCII space) | One name grammar for a launch configuration in every position |
 
 ### Fixed in v0.3.38
@@ -416,6 +415,7 @@ Found by the F1 fuzzers and fixed in the parser; the fuzzers' cases for them now
 - **D3, grammar header (3.4).** `rlm: v+1.2.3` read as 1.2.3, since `parse::<u64>` takes a leading `+`. Each part is now digits only, as `use:` already required.
 - **D4, value expression (4.2).** `5 m^3000000000` was cast with `as i32` to a power of 2147483647, and `5 m^2147483647*m` overflowed a dimension exponent in `Dim::times` (a panic in debug builds, a wrap in release). A power past 2147483647 and a unit whose dimension exponent does not fit are refused, and so is a `*` or `/` whose result does not fit.
 - **D5, rlx (6.2 to 6.5).** `5 Wh^2147483647` overflowed in `Dim::powi`. The parser refuses a unit whose dimension exponent does not fit, the type checker a dimension product or a power with an integer exponent that does not, and `Dim` has checked forms (`checked_times`, `checked_per`, `checked_powi`); its plain operations saturate, so a stray one cannot panic.
+- **D8, ratio (3.3).** `drop: 5 / 3` and `miss: 5 / 3` were read, while `{ max: 5, in: 3 }` was refused. The shorthand is refused with the map form's message.
 - **D9, conditions (3.6).** The `satisfiability` rule translated conditions with a parser of its own: it split at a top-level ` and ` before ` or `, so `$(var a) == on or $(var b) == on and $(var c) == on` read as `(a or b) and c` where `cond::evaluate` reads `a or (b and c)`; it needed spaces around `==` and `!=`, had no parentheses, and called a literal outside an argument's values an invalid reference. It now uses `cond::parse`, the evaluator's parser, and a literal no value can equal is a false comparison, as it is when evaluated.
 
 ## 8. Corrections made with this document

@@ -1584,3 +1584,38 @@ fn conditions_before_substitution() {
     }
     eprintln!("conditions before substitution: {cases} cases");
 }
+
+/// D8 of lexical.md, fixed: `max` more than its window is refused in the
+/// `N / W` shorthand as in the map form, with the same message, for `drop:`
+/// and `miss:`; within its window both spellings read the same count.
+#[test]
+fn ratio_within_its_window() {
+    let drop = |v: &str| {
+        parse_manifest_str(&format!(
+            "topics:\n  /a: {{ type: std_msgs/msg/Empty, drop: {v} }}\n"
+        ))
+    };
+    let miss = |v: &str| {
+        parse_manifest_str(&format!(
+            "nodes:\n  n:\n    paths:\n      p:\n        max_latency: 5ms\n        miss: {v}\n"
+        ))
+    };
+    let message = |r: Result<_, ros_launch_manifest_types::parse::ParseError>| {
+        let e = r.expect_err("refused").to_string();
+        e[e.find(": ").unwrap() + 2..].to_string()
+    };
+    let mut rng = Rng::new(0xD8D8);
+    for _ in 0..200 {
+        let w = 1 + rng.below(50) as u32;
+        let over = w + 1 + rng.below(5) as u32;
+        let under = rng.below(w as usize + 1) as u32;
+        for parse in [&drop as &dyn Fn(&str) -> _, &miss] {
+            let short = message(parse(&format!("'{over} / {w}'")));
+            let map = message(parse(&format!("{{ max: {over}, in: {w} }}")));
+            assert_eq!(short, map, "{over} / {w}");
+            assert!(short.contains("more than the"), "{short}");
+            assert!(parse(&format!("'{under} / {w}'")).is_ok(), "{under} / {w}");
+            assert!(parse(&format!("{{ max: {under}, in: {w} }}")).is_ok());
+        }
+    }
+}
