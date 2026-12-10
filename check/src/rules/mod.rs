@@ -3,7 +3,7 @@
 mod causal_dag;
 mod dangling_entity;
 mod drop_sanity;
-mod drop_tightness;
+pub mod drop_tightness;
 mod endpoint_topic;
 mod endpoint_unique;
 mod explicit_trigger;

@@ -8,7 +8,7 @@ pub mod emit;
 pub mod graph;
 pub mod rates;
 pub mod rules;
-pub use rules::links::judge_links_on_target;
+pub use rules::{drop_tightness::judge_route as judge_drop_route, links::judge_links_on_target};
 
 pub use check::{
     CheckContext, CheckResult, Diagnostic, Severity, run_checks, run_checks_with_spans,
