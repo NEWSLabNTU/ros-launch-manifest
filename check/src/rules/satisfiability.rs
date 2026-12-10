@@ -6,7 +6,7 @@
 
 use super::ValidationRule;
 use crate::{CheckContext, graph::DataflowGraph};
-use ros_launch_manifest_types::Manifest;
+use ros_launch_manifest_types::{Manifest, cond};
 use std::collections::{HashMap, HashSet};
 use z3::ast::Ast;
 
@@ -18,10 +18,19 @@ impl ValidationRule for SatisfiabilityRule {
     }
 
     fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        // An arg is a variable when it has a finite set of values, each a
+        // single word of the condition language: a value with a space or a
+        // quote would change how the substituted text parses.
+        let word = |v: &str| {
+            !v.is_empty()
+                && v.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+        };
         let finite_args: Vec<(&str, Vec<&str>)> = manifest
             .args
             .iter()
             .filter_map(|(name, decl)| decl.valid_values().map(|vals| (name.as_str(), vals)))
+            .filter(|(_, vals)| vals.iter().all(|v| word(v)))
             .collect();
 
         if finite_args.is_empty() {
@@ -167,25 +176,17 @@ impl ValidationRule for SatisfiabilityRule {
             if node.if_condition.is_none() && node.unless_condition.is_none() {
                 continue;
             }
-            match build_node_condition(&z3_ctx, &arg_vars, node) {
-                Some(active) => {
-                    let solver = z3::Solver::new(&z3_ctx);
-                    solver.assert(&active);
-                    if solver.check() == z3::SatResult::Unsat {
-                        ctx.warning(
-                            self.id(),
-                            &format!("nodes.{node_name}"),
-                            format!("node '{node_name}' is unreachable — its condition is false for all valid arg values"),
-                        );
-                    }
-                }
-                None => {
-                    // Condition references a value not in any arg's domain
-                    // (e.g., bool == 'wtf') — always false, node is unreachable
+            // `None`: the condition reads an arg with no finite set of
+            // values, so there is nothing to decide. (A literal no arg value
+            // can equal is a false comparison, so such a node is Unsat.)
+            if let Some(active) = build_node_condition(&z3_ctx, &arg_vars, node) {
+                let solver = z3::Solver::new(&z3_ctx);
+                solver.assert(&active);
+                if solver.check() == z3::SatResult::Unsat {
                     ctx.warning(
                         self.id(),
                         &format!("nodes.{node_name}"),
-                        format!("node '{node_name}' is unreachable — condition references invalid arg value"),
+                        format!("node '{node_name}' is unreachable — its condition is false for all valid arg values"),
                     );
                 }
             }
@@ -250,76 +251,87 @@ fn build_node_condition<'a>(
     }
 }
 
+/// A condition as a formula over the args, read in the language
+/// `cond::evaluate` reads (`docs/design/lexical.md` section 3.6, D9): the
+/// same parser, with each `$(var <arg>)` standing for the value
+/// `subst::substitute_str` would put there. `None` when the condition's
+/// truth does not follow from the finite args: it reads an arg with no
+/// finite set of values, or a `$(var)` that is not a whole value.
 fn translate_condition<'a>(
     z3_ctx: &'a z3::Context,
     arg_vars: &HashMap<&str, ArgVar<'a>>,
     condition: &str,
 ) -> Option<z3::ast::Bool<'a>> {
-    let trimmed = condition.trim();
-
-    if let Some(pos) = find_top_level(trimmed, " and ") {
-        let left = translate_condition(z3_ctx, arg_vars, &trimmed[..pos])?;
-        let right = translate_condition(z3_ctx, arg_vars, &trimmed[pos + 5..])?;
-        return Some(z3::ast::Bool::and(z3_ctx, &[&left, &right]));
+    match cond::parse(condition, true) {
+        cond::Parsed::Expr(c) => translate(z3_ctx, arg_vars, &c),
+        // Outside the expression language the evaluator reads the text
+        // itself, which is fixed only when nothing is substituted into it.
+        cond::Parsed::Fallback(_) if condition.contains("$(var ") => None,
+        cond::Parsed::Fallback(b) => Some(z3::ast::Bool::from_bool(z3_ctx, b)),
     }
-    if let Some(pos) = find_top_level(trimmed, " or ") {
-        let left = translate_condition(z3_ctx, arg_vars, &trimmed[..pos])?;
-        let right = translate_condition(z3_ctx, arg_vars, &trimmed[pos + 4..])?;
-        return Some(z3::ast::Bool::or(z3_ctx, &[&left, &right]));
-    }
-    if let Some(pos) = trimmed.find(" == ") {
-        let var_name = extract_var(trimmed[..pos].trim())?;
-        let literal = extract_literal(trimmed[pos + 4..].trim());
-        let av = arg_vars.get(var_name)?;
-        let c = av.consts.get(literal)?;
-        return Some(av.var._eq(c));
-    }
-    if let Some(pos) = trimmed.find(" != ") {
-        let var_name = extract_var(trimmed[..pos].trim())?;
-        let literal = extract_literal(trimmed[pos + 4..].trim());
-        let av = arg_vars.get(var_name)?;
-        let c = av.consts.get(literal)?;
-        return Some(av.var._eq(c).not());
-    }
-
-    // Boolean shorthand: $(var x) → x == "true"
-    let var_name = extract_var(trimmed)?;
-    let av = arg_vars.get(var_name)?;
-    let true_c = av.consts.get("true")?;
-    Some(av.var._eq(true_c))
 }
 
-fn find_top_level(s: &str, op: &str) -> Option<usize> {
-    let mut depth = 0u32;
-    let mut in_q = false;
-    for (i, b) in s.bytes().enumerate() {
-        match b {
-            b'(' if !in_q => depth += 1,
-            b')' if !in_q => depth = depth.saturating_sub(1),
-            b'\'' | b'"' => in_q = !in_q,
-            _ => {}
+fn translate<'a>(
+    z3_ctx: &'a z3::Context,
+    arg_vars: &HashMap<&str, ArgVar<'a>>,
+    c: &cond::Cond,
+) -> Option<z3::ast::Bool<'a>> {
+    use cond::{Cond, Operand};
+    Some(match c {
+        Cond::Or(a, b) => z3::ast::Bool::or(
+            z3_ctx,
+            &[
+                &translate(z3_ctx, arg_vars, a)?,
+                &translate(z3_ctx, arg_vars, b)?,
+            ],
+        ),
+        Cond::And(a, b) => z3::ast::Bool::and(
+            z3_ctx,
+            &[
+                &translate(z3_ctx, arg_vars, a)?,
+                &translate(z3_ctx, arg_vars, b)?,
+            ],
+        ),
+        Cond::Compare { lhs, rhs, equal } => {
+            let e = equality(z3_ctx, arg_vars, lhs, rhs)?;
+            if *equal { e } else { e.not() }
         }
-        if depth == 0 && !in_q && s[i..].starts_with(op) {
-            return Some(i);
+        Cond::Truth(o) => equality(z3_ctx, arg_vars, o, &Operand::Text("true".to_string()))?,
+    })
+}
+
+/// Whether two operands are the same string. A literal no arg value can
+/// equal makes the comparison false, as it is for every launch.
+fn equality<'a>(
+    z3_ctx: &'a z3::Context,
+    arg_vars: &HashMap<&str, ArgVar<'a>>,
+    a: &cond::Operand,
+    b: &cond::Operand,
+) -> Option<z3::ast::Bool<'a>> {
+    use cond::Operand;
+    Some(match (a, b) {
+        (Operand::Text(x), Operand::Text(y)) => z3::ast::Bool::from_bool(z3_ctx, x == y),
+        (Operand::Var(n), Operand::Text(t)) | (Operand::Text(t), Operand::Var(n)) => {
+            let av = arg_vars.get(n.as_str())?;
+            match av.consts.get(t) {
+                Some(c) => av.var._eq(c),
+                None => z3::ast::Bool::from_bool(z3_ctx, false),
+            }
         }
-    }
-    None
-}
-
-fn extract_var(s: &str) -> Option<&str> {
-    let t = s.trim();
-    t.strip_prefix("$(var ")
-        .and_then(|inner| inner.strip_suffix(')'))
-        .map(|v| v.trim())
-        .or(Some(t))
-}
-
-fn extract_literal(s: &str) -> &str {
-    let t = s.trim();
-    t.strip_prefix('\'')
-        .and_then(|s| s.strip_suffix('\''))
-        .or_else(|| t.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
-        .unwrap_or(t)
+        (Operand::Var(m), Operand::Var(n)) => {
+            let (x, y) = (arg_vars.get(m.as_str())?, arg_vars.get(n.as_str())?);
+            let both: Vec<z3::ast::Bool> = x
+                .consts
+                .iter()
+                .filter_map(|(v, cx)| {
+                    y.consts
+                        .get(v)
+                        .map(|cy| z3::ast::Bool::and(z3_ctx, &[&x.var._eq(cx), &y.var._eq(cy)]))
+                })
+                .collect();
+            z3::ast::Bool::or(z3_ctx, &both.iter().collect::<Vec<_>>())
+        }
+    })
 }
 
 /// Check if a ref points to a node that has a condition (if:/unless:).

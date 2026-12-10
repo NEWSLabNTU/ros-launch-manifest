@@ -807,34 +807,34 @@ const WORDS: &[&str] = &[
 
 /// A condition whose precedence is explicit in its shape: `or` over `and`
 /// over atoms, so `render` needs parentheses only where `Paren` stands.
-fn gen_or(rng: &mut Rng, depth: usize) -> Cond {
-    let a = gen_and(rng, depth);
+fn gen_or(rng: &mut Rng, depth: usize, words: &[&str]) -> Cond {
+    let a = gen_and(rng, depth, words);
     if depth > 0 && rng.chance(1, 3) {
-        Cond::Or(Box::new(a), Box::new(gen_or(rng, depth - 1)))
+        Cond::Or(Box::new(a), Box::new(gen_or(rng, depth - 1, words)))
     } else {
         a
     }
 }
 
-fn gen_and(rng: &mut Rng, depth: usize) -> Cond {
-    let a = gen_atom(rng, depth);
+fn gen_and(rng: &mut Rng, depth: usize, words: &[&str]) -> Cond {
+    let a = gen_atom(rng, depth, words);
     if depth > 0 && rng.chance(1, 3) {
-        Cond::And(Box::new(a), Box::new(gen_and(rng, depth - 1)))
+        Cond::And(Box::new(a), Box::new(gen_and(rng, depth - 1, words)))
     } else {
         a
     }
 }
 
-fn gen_atom(rng: &mut Rng, depth: usize) -> Cond {
+fn gen_atom(rng: &mut Rng, depth: usize, words: &[&str]) -> Cond {
     match rng.below(5) {
-        0 if depth > 0 => Cond::Paren(Box::new(gen_or(rng, depth - 1))),
+        0 if depth > 0 => Cond::Paren(Box::new(gen_or(rng, depth - 1, words))),
         1 | 2 => Cond::Cmp(
-            rng.pick(WORDS).to_string(),
-            rng.pick(WORDS).to_string(),
+            rng.pick(words).to_string(),
+            rng.pick(words).to_string(),
             rng.chance(1, 2),
         ),
         _ => {
-            let w = *rng.pick(WORDS);
+            let w = *rng.pick(words);
             // A bare `or`/`and` word would be read as a keyword; quoted, it
             // is a value.
             Cond::Val(w.to_string(), rng.chance(1, 4))
@@ -865,7 +865,7 @@ fn conditions() {
         t.check(s, Some(cond_ref::evaluate(s)), run(s), |_, _| None);
     }
     for _ in 0..CASES {
-        let c = gen_or(&mut rng, 3);
+        let c = gen_or(&mut rng, 3, WORDS);
         let s = c.render(&mut rng);
         let s = format!("{}{s}{}", rng.pick(WS), rng.pick(WS));
         // A rendered condition is in the expression language, and its value
@@ -1537,4 +1537,50 @@ fn routing() {
     // `let:` entries are always expressions, `$(` or not.
     assert!(accepts("let:\n  a: 2 * 5 ms\n"));
     assert!(!accepts("let:\n  a: $(param p)\n"));
+}
+
+/// D9 of lexical.md, fixed: a condition read before substitution
+/// (`cond::parse` with its `$(var)` operands, as the `satisfiability` rule
+/// reads it) has the truth value the evaluator gives the substituted text.
+#[test]
+fn conditions_before_substitution() {
+    use ros_launch_manifest_types::cond::{Parsed, parse};
+    let mut rng = Rng::new(0xD9D9);
+    let words = [
+        "true",
+        "on",
+        "off",
+        "lidar",
+        "x-1",
+        "$(var a)",
+        "$(var b)",
+        "$(var  b )",
+    ];
+    let mut cases = 0;
+    for _ in 0..CASES {
+        let s = gen_or(&mut rng, 3, &words).render(&mut rng);
+        for (a, b) in [
+            ("on", "off"),
+            ("true", "on"),
+            ("off", "off"),
+            ("lidar", "true"),
+        ] {
+            let args: HashMap<String, String> = [("a", a), ("b", b)]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let substituted = substitute_str(&s, &args).expect("every name has a value");
+            let Parsed::Expr(c) = parse(&s, true) else {
+                panic!("{s:?} is in the language before substitution");
+            };
+            let before = c.eval(&|n| args.get(n).cloned());
+            assert_eq!(
+                before,
+                Some(evaluate_condition(&substituted)),
+                "{s:?} with a={a}, b={b}: {substituted:?}"
+            );
+            cases += 1;
+        }
+    }
+    eprintln!("conditions before substitution: {cases} cases");
 }

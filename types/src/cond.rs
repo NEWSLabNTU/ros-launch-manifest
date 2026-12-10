@@ -6,21 +6,84 @@
 //!
 //! All comparisons are string equality. Mirrors ROS 2 launch XML `if=`/`unless=`.
 
-/// Evaluate a condition expression.
+/// Evaluate a condition expression, after its `$(var …)` were substituted.
 ///
 /// Boolean form: a bare string (no operator) is compared to `"true"`.
-/// Expression form: supports `==`, `!=`, `and`, `or`, parentheses.
+/// Expression form: supports `==`, `!=`, `and`, `or`, parentheses. A text
+/// outside the expression language is true exactly when it is `true`.
+/// The grammar is `docs/design/lexical.md` section 3.6.
 pub fn evaluate(expr: &str) -> bool {
-    let trimmed = expr.trim();
-    if trimmed.is_empty() {
-        return false;
+    match parse(expr, false) {
+        Parsed::Expr(c) => c.eval(&|_| None).unwrap_or(false),
+        Parsed::Fallback(b) => b,
     }
-    match parse_expr(trimmed) {
-        Some((result, rest)) if rest.trim().is_empty() => result,
-        _ => {
-            // If parsing fails, fall back to boolean interpretation
-            trimmed == "true"
-        }
+}
+
+/// One side of a comparison, or a value standing alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Operand {
+    /// A bare word or a quoted string, quotes removed.
+    Text(String),
+    /// `$(var <name>)` standing as a whole value: the launch configuration
+    /// `<name>`, read before substitution ([`parse`] with `vars`).
+    Var(String),
+}
+
+/// A condition in the expression language of `lexical.md` section 3.6.
+/// `and` binds tighter than `or`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cond {
+    Or(Box<Cond>, Box<Cond>),
+    And(Box<Cond>, Box<Cond>),
+    /// `lhs == rhs` (`equal`) or `lhs != rhs`: string equality.
+    Compare {
+        lhs: Operand,
+        rhs: Operand,
+        equal: bool,
+    },
+    /// A value alone: true exactly when it is `true`.
+    Truth(Operand),
+}
+
+impl Cond {
+    /// The truth value, reading each `$(var)` through `var`; `None` when a
+    /// variable has no value.
+    pub fn eval(&self, var: &dyn Fn(&str) -> Option<String>) -> Option<bool> {
+        let text = |o: &Operand| match o {
+            Operand::Text(t) => Some(t.clone()),
+            Operand::Var(n) => var(n),
+        };
+        Some(match self {
+            Cond::Or(a, b) => a.eval(var)? || b.eval(var)?,
+            Cond::And(a, b) => a.eval(var)? && b.eval(var)?,
+            Cond::Compare { lhs, rhs, equal } => (text(lhs)? == text(rhs)?) == *equal,
+            Cond::Truth(o) => text(o)? == "true",
+        })
+    }
+}
+
+/// What a condition's text is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parsed {
+    /// The whole text, trimmed, is an expression.
+    Expr(Cond),
+    /// It is not (an empty text included): its truth value is whether the
+    /// trimmed text is `true`.
+    Fallback(bool),
+}
+
+/// Parse a condition. With `vars`, a `$(var <name>)` standing as a whole
+/// value is an [`Operand::Var`], so the text can be read before
+/// substitution, as the `satisfiability` rule does; without, `$` is not a
+/// word character, as for [`evaluate`], which reads substituted text.
+pub fn parse(text: &str, vars: bool) -> Parsed {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Parsed::Fallback(false);
+    }
+    match parse_or(trimmed, vars) {
+        Some((c, rest)) if rest.trim().is_empty() => Parsed::Expr(c),
+        _ => Parsed::Fallback(trimmed == "true"),
     }
 }
 
@@ -237,100 +300,103 @@ fn cleanup_ref_list(
 }
 
 // ── Expression parser ──
-// Grammar:
-//   expr     := or_expr
+// Grammar (docs/design/lexical.md section 3.6):
 //   or_expr  := and_expr ('or' and_expr)*
 //   and_expr := atom ('and' atom)*
-//   atom     := '(' expr ')' | compare
-//   compare  := value (('==' | '!=') value)?
-//   value    := quoted_string | bare_word
+//   atom     := '(' or_expr ')' | value (('==' | '!=') value)?
+//   value    := quoted_string | bare_word | '$(var ' name ')'   (the last with `vars`)
 
-fn parse_expr(input: &str) -> Option<(bool, &str)> {
-    parse_or_expr(input)
+/// `kw` after optional whitespace, not followed by a word character.
+fn keyword<'a>(input: &'a str, kw: &str) -> Option<&'a str> {
+    let after = input.trim_start().strip_prefix(kw)?;
+    (!after.starts_with(|c: char| c.is_alphanumeric() || c == '_')).then_some(after)
 }
 
-fn parse_or_expr(input: &str) -> Option<(bool, &str)> {
-    let (mut result, mut rest) = parse_and_expr(input)?;
-    loop {
-        let trimmed = rest.trim_start();
-        if let Some(after) = trimmed.strip_prefix("or") {
-            if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-                break; // "or" is part of a word like "orange"
-            }
-            let (rhs, new_rest) = parse_and_expr(after)?;
-            result = result || rhs;
-            rest = new_rest;
-        } else {
-            break;
-        }
+fn parse_or(input: &str, vars: bool) -> Option<(Cond, &str)> {
+    let (mut c, mut rest) = parse_and(input, vars)?;
+    while let Some(after) = keyword(rest, "or") {
+        let (rhs, r) = parse_and(after, vars)?;
+        c = Cond::Or(Box::new(c), Box::new(rhs));
+        rest = r;
     }
-    Some((result, rest))
+    Some((c, rest))
 }
 
-fn parse_and_expr(input: &str) -> Option<(bool, &str)> {
-    let (mut result, mut rest) = parse_atom(input)?;
-    loop {
-        let trimmed = rest.trim_start();
-        if let Some(after) = trimmed.strip_prefix("and") {
-            if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-                break; // "and" is part of a word like "android"
-            }
-            let (rhs, new_rest) = parse_atom(after)?;
-            result = result && rhs;
-            rest = new_rest;
-        } else {
-            break;
-        }
+fn parse_and(input: &str, vars: bool) -> Option<(Cond, &str)> {
+    let (mut c, mut rest) = parse_atom(input, vars)?;
+    while let Some(after) = keyword(rest, "and") {
+        let (rhs, r) = parse_atom(after, vars)?;
+        c = Cond::And(Box::new(c), Box::new(rhs));
+        rest = r;
     }
-    Some((result, rest))
+    Some((c, rest))
 }
 
-fn parse_atom(input: &str) -> Option<(bool, &str)> {
+fn parse_atom(input: &str, vars: bool) -> Option<(Cond, &str)> {
     let trimmed = input.trim_start();
-
-    // Parenthesized expression
     if let Some(inner) = trimmed.strip_prefix('(') {
-        let (result, rest) = parse_expr(inner)?;
+        let (c, rest) = parse_or(inner, vars)?;
         let rest = rest.trim_start().strip_prefix(')')?;
-        return Some((result, rest));
+        return Some((c, rest));
     }
-
-    // Value, optionally followed by comparison
-    let (lhs, rest) = parse_value(trimmed)?;
+    let (lhs, rest) = parse_value(trimmed, vars)?;
     let rest_trimmed = rest.trim_start();
-
-    if let Some(after) = rest_trimmed.strip_prefix("==") {
-        let (rhs, rest2) = parse_value(after)?;
-        Some((lhs == rhs, rest2))
-    } else if let Some(after) = rest_trimmed.strip_prefix("!=") {
-        let (rhs, rest2) = parse_value(after)?;
-        Some((lhs != rhs, rest2))
-    } else {
-        // Bare value — boolean: "true" = true, else false
-        Some((lhs == "true", rest))
+    for (op, equal) in [("==", true), ("!=", false)] {
+        if let Some(after) = rest_trimmed.strip_prefix(op) {
+            let (rhs, rest2) = parse_value(after, vars)?;
+            return Some((Cond::Compare { lhs, rhs, equal }, rest2));
+        }
     }
+    Some((Cond::Truth(lhs), rest))
 }
 
-fn parse_value(input: &str) -> Option<(&str, &str)> {
-    let trimmed = input.trim_start();
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/')
+}
 
-    // Quoted string (single or double)
-    if let Some(inner) = trimmed.strip_prefix('\'') {
-        let end = inner.find('\'')?;
-        Some((&inner[..end], &inner[end + 1..]))
-    } else if let Some(inner) = trimmed.strip_prefix('"') {
-        let end = inner.find('"')?;
-        Some((&inner[..end], &inner[end + 1..]))
-    } else {
-        // Bare word: alphanumeric, underscore, dash, dot, slash
-        let end = trimmed
-            .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.' && c != '/')
-            .unwrap_or(trimmed.len());
-        if end == 0 {
+/// A `$(var <name>)` that is the whole of `text`, as `subst::substitute_str`
+/// reads one: the name is what lies between `$(var ` and the `)`, trimmed.
+fn whole_var(text: &str) -> Option<String> {
+    let inner = text.strip_prefix("$(var ")?.strip_suffix(')')?;
+    (!inner.contains(')')).then(|| inner.trim().to_string())
+}
+
+fn parse_value(input: &str, vars: bool) -> Option<(Operand, &str)> {
+    let trimmed = input.trim_start();
+    for q in ['\'', '"'] {
+        if let Some(inner) = trimmed.strip_prefix(q) {
+            let end = inner.find(q)?;
+            let text = &inner[..end];
+            let operand = match whole_var(text) {
+                Some(name) if vars => Operand::Var(name),
+                // A substitution inside a quoted value that is not the
+                // whole of it has a text that depends on the value.
+                _ if vars && text.contains("$(var ") => return None,
+                _ => Operand::Text(text.to_string()),
+            };
+            return Some((operand, &inner[end + 1..]));
+        }
+    }
+    if vars && trimmed.starts_with("$(var ") {
+        let close = trimmed.find(')')?;
+        let rest = &trimmed[close + 1..];
+        // Adjacent word characters would join the substituted value into
+        // one word with them; that text is not this operand.
+        if rest.starts_with(is_word_char) {
             return None;
         }
-        Some((&trimmed[..end], &trimmed[end..]))
+        return Some((Operand::Var(whole_var(&trimmed[..=close])?), rest));
     }
+    let end = trimmed
+        .find(|c: char| !is_word_char(c))
+        .unwrap_or(trimmed.len());
+    if end == 0 {
+        return None;
+    }
+    if vars && trimmed[end..].starts_with("$(var ") {
+        return None;
+    }
+    Some((Operand::Text(trimmed[..end].to_string()), &trimmed[end..]))
 }
 
 #[cfg(test)]

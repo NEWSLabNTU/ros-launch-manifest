@@ -1623,6 +1623,64 @@ topics:
     );
 }
 
+/// D9 of docs/design/lexical.md: the rule reads a condition as
+/// `cond::evaluate` does, `a or (b and c)`, where its own translator read
+/// `(a or b) and c`. `fallback`'s condition is exactly `not a and not (b and
+/// c)`, so `/out` always has a publisher under the evaluator's reading and
+/// loses both when a=on, c=off under the other. Spacing around `==` is the
+/// evaluator's too: none is needed.
+#[test]
+#[cfg_attr(
+    not(feature = "smt"),
+    ignore = "satisfiability rule needs the smt feature (z3)"
+)]
+fn test_satisfiability_reads_conditions_as_the_evaluator() {
+    let yaml = r#"
+version: 1
+args:
+  a: { choices: [on, off] }
+  b: { choices: [on, off] }
+  c: { choices: [on, off] }
+nodes:
+  main:
+    if: $(var a) == on or $(var b) == on and $(var c) == on
+    pub: [out]
+  fallback:
+    if: $(var a)==off and $(var b)==off or $(var a)==off and $(var c)==off
+    pub: [out]
+  reader:
+    sub: [in]
+topics:
+  /out:
+    type: std_msgs/msg/Empty
+    pub: [main/out, fallback/out]
+    sub: [reader/in]
+"#;
+    let m = parse_manifest_str(yaml).unwrap();
+    let sat: Vec<_> = run_checks(&m)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.rule_id == "satisfiability")
+        .map(|d| d.message)
+        .collect();
+    assert!(
+        sat.is_empty(),
+        "the evaluator's reading has a publisher for every launch: {sat:?}"
+    );
+
+    // The evaluator agrees, for every combination.
+    use ros_launch_manifest_types::cond::evaluate;
+    for a in ["on", "off"] {
+        for b in ["on", "off"] {
+            for c in ["on", "off"] {
+                let main = evaluate(&format!("{a} == on or {b} == on and {c} == on"));
+                let fallback = evaluate(&format!("{a}==off and {b}==off or {a}==off and {c}==off"));
+                assert!(main || fallback, "a={a} b={b} c={c}");
+            }
+        }
+    }
+}
+
 #[test]
 #[cfg_attr(
     not(feature = "smt"),
