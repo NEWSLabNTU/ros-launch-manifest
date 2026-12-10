@@ -1,0 +1,3 @@
+{ "register": "K11", "rules": ["link-unsourced", "link-measured-exceeds"],
+  "target": { "name": "nucleo", "measured": { "links": { "ser": { "max": "12ms", "n": 4800 } } } },
+  "expect": [{ "rule": "link-measured-exceeds", "path": "links.ser.max_transport" }] }

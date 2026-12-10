@@ -1,0 +1,2 @@
+{ "register": "K10", "rules": ["sync-feasibility"],
+  "expect": [{ "rule": "sync-feasibility", "path": "nodes.fuse.paths.main.sync" }] }

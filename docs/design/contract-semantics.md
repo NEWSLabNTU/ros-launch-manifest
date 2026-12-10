@@ -238,6 +238,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K10 | Declared rates as input | rlm's `sync_feasibility` reads the declared `topics.rate` and skips without one; the resolver runs the same comparison on the derived rate | 4.1 kind: a written consequence is never an input |
 | K11 | `links.<n>.max_transport` | One key holds both the designed bound (kind `Requirement`) and the measured value (`source: { measured }`, required by `link-unsourced`); once measured the intent is gone, and a link measured at 12 ms where 5 ms was designed reads as a 12 ms bound with no finding | 2.4 (2), 4.3 `links.<n>` |
 | K12 | Target facts written in the contract | A timer's `jitter` (measured release jitter), and any bound in map form with `source: { measured }` (a link's transport, a path's `max_latency`, a `max_age`) hold for the board they were measured on, yet the contract is read for every target; a nano-ros image for another board inherits them as if they were its own | 2.1 value kinds, 2.3 rule 6 |
+| K13 | Unmonitored timing keys | `paths.max_jitter`, `sub.min_rate`, `arrival_curve`, `miss`'s window and `modes.dwell` have a definition and no run-time monitor (found at F4, [dynamic.md](dynamic.md)) | 4.3; a monitor with a trace test, or a recorded static-only decision |
 
 ### 5.4 Register status
 
@@ -255,6 +256,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K10 | Fixed (v0.3.37): `types::consequence::effective_topic_rate` |
 | K11 | Fixed (v0.3.37): `measured.links` in the platform file, `judge_links_on_target` |
 | K12 | Fixed (v0.3.37): `measured:` in the platform file; a contract's observations deprecated, reported by `migrate` |
+| K13 | Open: see [dynamic.md](dynamic.md) |
 
 ## 6. Plan
 
@@ -265,9 +267,9 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | F1a | Audit every implementation of 5.1 against the definitions, key by key; file each disagreement; start the suite from K1 to K12 | Every live key has an audit entry; every register entry has a failing case or a recorded deviation |
 | F2 | `static.md`; the oracle for the relational class | Differential test green on the corpus |
 | F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Every rule of both repositories classified; each relational or arithmetic one covered |
-| F4 | `dynamic.md`; trace-property tests for every monitor | Every key of 4.3 has a test |
+| F4 | `dynamic.md`; trace-property tests for every monitor | Done for every monitored key ([dynamic.md](dynamic.md)); unmonitored keys are K13 |
 | F5 | Prove or correct the composition rules of `contract-theory.md` against 4.3 | Done: [composition-proofs.md](composition-proofs.md) |
-| F6 | Close the register; turn the suite on in play_launch and nano-ros CI | No open entry without a recorded deviation and a target release |
+| F6 | Close the register; turn the suite on in play_launch and nano-ros CI | No open entry without a recorded deviation and a target release. The suite is `conformance/` with `check::conformance::run_all()` (v0.3.38) |
 
 F0 comes first because the `drop` and `max_latency` definitions decide what F4 and F5 prove.
 

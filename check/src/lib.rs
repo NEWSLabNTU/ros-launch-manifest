@@ -32,6 +32,10 @@ pub use check::{
 /// `CARGO_MANIFEST_DIR` is this crate's directory in whatever checkout cargo
 /// produced, so `../tests/fixtures` is correct for a path dependency, a git
 /// dependency and a local `cargo test` alike.
+/// The conformance suite (contract-semantics.md 5.2), for rlm's tests and
+/// for consumers' at the tag they pin.
+pub mod conformance;
+
 #[cfg(feature = "testdata")]
 pub fn fixture_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures")

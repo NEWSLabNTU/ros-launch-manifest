@@ -1,0 +1,15 @@
+# Register K10: where nothing derives a rate (an external publisher), the
+# written rate is the author's assumption, and a rule reads it.
+version: 1
+nodes:
+  fuse:
+    sub: { a: {}, b: {} }
+    pub: { out: {} }
+    paths:
+      main:
+        trigger: { input: [a, b] }
+        sync: { policy: approximate, max_interval: 50ms }
+        output: [out]
+topics:
+  ta: { type: t, sub: [fuse/a], rate: 100Hz, external: pub }
+  tb: { type: t, sub: [fuse/b], rate: 2Hz, external: pub }

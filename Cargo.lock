@@ -412,6 +412,7 @@ dependencies = [
  "codespan-reporting",
  "petgraph",
  "ros-launch-manifest-types",
+ "serde",
  "serde_json",
  "thiserror",
  "z3",

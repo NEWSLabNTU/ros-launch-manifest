@@ -1,0 +1,22 @@
+# Register K5 and composition-proofs.md theorem 5: each hop within the
+# chain's bound, but together past it (1/20 + 1/15 > 1/10).
+version: 1
+nodes:
+  filter:
+    sub: { raw: {} }
+    pub: { filtered: {} }
+    paths: { main: { trigger: { input: [raw] }, output: [filtered], max_latency: 10ms } }
+  tracker:
+    sub: { filtered: {} }
+    pub: { tracks: {} }
+    paths: { main: { trigger: { input: [filtered] }, output: [tracks], max_latency: 20ms } }
+topics:
+  /sensor/raw: { type: sensor_msgs/msg/PointCloud2, sub: [filter/raw] }
+  filtered: { type: std_msgs/msg/String, pub: [filter/filtered], sub: [tracker/filtered], drop: 1 / 20 }
+  tracks: { type: std_msgs/msg/String, pub: [tracker/tracks], drop: 1 / 15 }
+event_chains:
+  e2e:
+    trigger: { input: [/sensor/raw] }
+    output: [tracks]
+    max_latency: 100ms
+    drop: 1 / 10

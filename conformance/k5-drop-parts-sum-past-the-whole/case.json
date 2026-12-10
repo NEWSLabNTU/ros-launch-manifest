@@ -1,0 +1,2 @@
+{ "register": "K5", "rules": ["drop-tightness"],
+  "expect": [{ "rule": "drop-tightness", "path": "event_chains.e2e.drop" }] }
