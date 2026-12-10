@@ -6,6 +6,24 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.38 - (unreleased)
+
+Parser fixes for the five bugs the L1 grammar fuzzers found
+(`docs/design/lexical.md`, "Fixed in v0.3.38").
+
+- **D1.** A rate literal with a non-ASCII character inside (`5µHz`, a
+  no-break space before `Hz`) is refused instead of panicking.
+- **D2.** A rate literal that is not finite (`inf Hz`, `NaN kHz`,
+  `infinity Hz`, `1e999 Hz`) is refused.
+- **D3.** The `rlm:` header refuses a sign in a version part (`v+1.2.3`).
+- **D4.** A value expression refuses a unit power past 2147483647 (it used
+  to saturate) and a unit or `*`/`/` whose dimension exponent does not fit
+  (it used to overflow).
+- **D5.** rlx refuses a unit, a dimension product or an integer power whose
+  dimension exponent does not fit (`5 Wh^2147483647` overflowed
+  `Dim::powi`). `Dim` gains `checked_times`, `checked_per` and
+  `checked_powi`; `times`, `per` and `powi` saturate.
+
 ## v0.3.37 - 2026-12-10
 
 The first conformance fixes of `docs/design/contract-semantics.md`'s register,

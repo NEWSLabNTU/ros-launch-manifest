@@ -375,7 +375,12 @@ fn parse_rate(s: &str) -> Got<f64> {
 }
 
 fn rate_ref(s: &str) -> Option<f64> {
-    let b: Vec<char> = s.trim_matches(uws).chars().collect();
+    let t = s.trim_matches(uws);
+    // Inside the surrounding whitespace, ASCII only (section 3.2).
+    if !t.is_ascii() {
+        return None;
+    }
+    let b: Vec<char> = t.chars().collect();
     let end = scan_number(&b, 0, true, true)?;
     let num: String = b[..end].iter().collect();
     let rest: String = b[end..].iter().collect();
@@ -384,16 +389,7 @@ fn rate_ref(s: &str) -> Option<f64> {
         "kHz" => 1e3,
         _ => return None,
     };
-    Some(num.parse::<f64>().ok()? * scale)
-}
-
-/// D1 and D2 of lexical.md.
-fn rate_deviation(input: &str, got: &Got<f64>) -> Option<&'static str> {
-    match got {
-        Got::Panicked(_) if !input.is_ascii() => Some("D1 rate-literal-panics-on-non-ascii"),
-        Got::Accepted(v) if !v.is_finite() => Some("D2 rate-literal-reads-inf-nan"),
-        _ => None,
-    }
+    Some(num.parse::<f64>().ok()? * scale).filter(|v| v.is_finite())
 }
 
 #[test]
@@ -406,6 +402,10 @@ fn rate_literal() {
     ];
     let seeds = [
         "5\u{a0}Hz",
+        "5\u{b5}Hz",
+        "\u{a0}5Hz\u{a0}",
+        "1e999 Hz",
+        "infinity Hz",
         "inf Hz",
         "NaN kHz",
         "1e3Hz",
@@ -415,7 +415,7 @@ fn rate_literal() {
         "Hz",
     ];
     for s in seeds {
-        t.check(s, rate_ref(s), parse_rate(s), |_, g| rate_deviation(s, g));
+        t.check(s, rate_ref(s), parse_rate(s), |_, _| None);
     }
     for _ in 0..CASES / 3 {
         let exp = if rng.chance(1, 4) {
@@ -433,24 +433,21 @@ fn rate_literal() {
             rng.pick(WS),
             rng.pick(&["", "", "+", "-"]),
             gen_decimal(&mut rng),
-            rng.pick(WS),
+            rng.pick(WS_ASCII),
             rng.pick(&["Hz", "kHz"]),
             rng.pick(WS),
         );
         let want = rate_ref(&s);
         assert!(want.is_some(), "generator left the grammar: {s:?}");
         let got = parse_rate(&s);
-        t.check(&s, want, got, |_, g| rate_deviation(&s, g));
+        t.check(&s, want, got, |_, _| None);
         for _ in 0..MUTANTS {
             let m = mutate(&mut rng, &s, &alphabet);
             let got = parse_rate(&m);
-            t.check(&m, rate_ref(&m), got, |_, g| rate_deviation(&m, g));
+            t.check(&m, rate_ref(&m), got, |_, _| None);
         }
     }
-    t.finish(&[
-        "D1 rate-literal-panics-on-non-ascii",
-        "D2 rate-literal-reads-inf-nan",
-    ]);
+    t.finish(&[]);
 }
 
 // ---------------------------------------------------------------------------
@@ -582,11 +579,8 @@ fn versions() {
         Ok(None) => Got::Refused,
         Err(p) => Got::Panicked(p),
     };
-    let header_dev = |s: &str, g: &Got<(u64, u64, u64)>| {
-        (matches!(g, Got::Accepted(_)) && s.contains('+')).then_some("D3 header-version-reads-plus")
-    };
     for s in ["v+1.2.3", ">= v0.3.36", "0.3.36", "v 1.2.3"] {
-        h.check(s, header_ref(s), header(s), |_, g| header_dev(s, g));
+        h.check(s, header_ref(s), header(s), |_, _| None);
     }
     for _ in 0..CASES {
         let v = format!(
@@ -603,10 +597,10 @@ fn versions() {
             rng.pick(WS)
         );
         assert!(header_ref(&s).is_some(), "{s:?}");
-        h.check(&s, header_ref(&s), header(&s), |_, g| header_dev(&s, g));
+        h.check(&s, header_ref(&s), header(&s), |_, _| None);
         for _ in 0..MUTANTS {
             let m = mutate(&mut rng, &s, &alphabet);
-            h.check(&m, header_ref(&m), header(&m), |_, g| header_dev(&m, g));
+            h.check(&m, header_ref(&m), header(&m), |_, _| None);
         }
 
         let parts = 1 + rng.below(3);
@@ -627,7 +621,7 @@ fn versions() {
             r.check(&m, req_ref(&m), req(&m), |_, _| None);
         }
     }
-    h.finish(&["D3 header-version-reads-plus"]);
+    h.finish(&[]);
     r.finish(&[]);
 }
 
@@ -1466,23 +1460,6 @@ fn gen_factor(rng: &mut Rng, depth: usize) -> Gen {
     }
 }
 
-/// D4 of lexical.md: a unit power past the 32-bit exponent saturates, and
-/// a dimension exponent that overflows panics.
-fn value_deviation(input: &str, got: &Got<String>) -> Option<&'static str> {
-    let huge_power = input.split('^').skip(1).any(|p| {
-        let p = p.trim_start().trim_start_matches('-').trim_start();
-        let n: String = p
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E'))
-            .collect();
-        n.parse::<f64>().is_ok_and(|v| v >= 2.0f64.powi(30))
-    });
-    match got {
-        Got::Panicked(_) | Got::Accepted(_) if huge_power => Some("D4 unit-power-overflow"),
-        _ => None,
-    }
-}
-
 #[test]
 fn value_expressions() {
     let mut rng = Rng::new(0x7A1E);
@@ -1508,7 +1485,7 @@ fn value_expressions() {
         "$(env HOME)",
     ];
     for s in seeds {
-        t.check(s, value_ref::parse(s), run(s), |_, g| value_deviation(s, g));
+        t.check(s, value_ref::parse(s), run(s), |_, _| None);
     }
     for _ in 0..CASES {
         let (g, _) = gen_value(&mut rng, 3);
@@ -1519,17 +1496,13 @@ fn value_expressions() {
             "reference vs generator: {:?}",
             g.text
         );
-        t.check(&g.text, want, run(&g.text), |_, gt| {
-            value_deviation(&g.text, gt)
-        });
+        t.check(&g.text, want, run(&g.text), |_, _| None);
         for _ in 0..MUTANTS {
             let m = mutate(&mut rng, &g.text, &alphabet);
-            t.check(&m, value_ref::parse(&m), run(&m), |_, gt| {
-                value_deviation(&m, gt)
-            });
+            t.check(&m, value_ref::parse(&m), run(&m), |_, _| None);
         }
     }
-    t.finish(&["D4 unit-power-overflow"]);
+    t.finish(&[]);
 }
 
 // ---------------------------------------------------------------------------

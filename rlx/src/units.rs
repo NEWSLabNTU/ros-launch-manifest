@@ -147,14 +147,15 @@ pub fn symbols() -> impl Iterator<Item = &'static str> {
 }
 
 /// Dimension and scale of a unit product (`km/h`, `m/s^2`), or `None` when
-/// a factor is not a unit symbol. The parser guarantees every factor of a
-/// quantity's unit is one.
+/// a factor is not a unit symbol or a dimension exponent does not fit an
+/// `i32`. The parser refuses both in a quantity's unit, so a parsed one
+/// always has a product.
 pub fn product(p: &crate::ast::Product) -> Option<(Dim, f64)> {
     let mut dim = Dim::SCALAR;
     let mut scale = 1.0;
     for f in &p.factors {
         let u = lookup(&f.name.name)?;
-        dim = dim.times(Dim(u.dim).powi(f.power));
+        dim = dim.checked_times(Dim(u.dim).checked_powi(f.power)?)?;
         scale *= u.scale.powi(f.power);
     }
     Some((dim, scale))

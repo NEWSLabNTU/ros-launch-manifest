@@ -109,7 +109,7 @@ and-expr     = atom , { "and" , atom } ;
 atom         = "(" , or-expr , ")" | word , [ ( "==" | "!=" ) , word ] ;   (* word: quoted, or bare *)
 ```
 
-`unit-symbol` is one symbol of rlx's unit table (`rlx/src/units.rs`); a reference's unit rule is 4.1's. A predicate (`when:`, a mode's `commands`) is a YAML map `{ field: <dotted path>, <op>: <constant> }` with exactly one `op` of `equals, not_equals, lt, le, gt, ge`; the constant is typed by YAML, an upper-case name is a message constant, and a constant containing `$(` is a value expression of any dimension. Predicates are not combined: capabilities group them (`all_of`, `{ of, when }`), and a transition's `guard.holds` names a capability. The rlx extension language's grammar is lexical.md section 6. Where the code disagrees with itself (four number spellings, two readings of a condition, a rate literal that panics on a non-ASCII space), lexical.md section 7 lists the register entries.
+`unit-symbol` is one symbol of rlx's unit table (`rlx/src/units.rs`); a reference's unit rule is 4.1's. A predicate (`when:`, a mode's `commands`) is a YAML map `{ field: <dotted path>, <op>: <constant> }` with exactly one `op` of `equals, not_equals, lt, le, gt, ge`; the constant is typed by YAML, an upper-case name is a message constant, and a constant containing `$(` is a value expression of any dimension. Predicates are not combined: capabilities group them (`all_of`, `{ of, when }`), and a transition's `guard.holds` names a capability. The rlx extension language's grammar is lexical.md section 6. Where the code disagrees with itself (four number spellings, two readings of a condition), lexical.md section 7 lists the register entries.
 
 **L2, structural.** The companion schema defines a regular tree grammar G (contexts, keys, forms); a contract is structurally valid iff its YAML tree is in L(G). The schema is also where each key's dimension (`quantity: <dim>`) and kind (2.1) are stated, once. Everything below is stated over the syntax tree, never over raw YAML.
 
@@ -263,7 +263,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | Stage | Work | Exit criterion |
 |---|---|---|
 | F0 | Confirm or amend the definitions marked *proposed* in 4.3 | Done 2026-12-10: all three confirmed as written; K11's split decided (section 7) |
-| F1 | [lexical.md](lexical.md) and the fuzzer | Done 2026-12-10: the fuzzer agrees with the parser, but for the recorded deviations D1 to D5 |
+| F1 | [lexical.md](lexical.md) and the fuzzer | Done 2026-12-10: the fuzzer agrees with the parser; the five parser bugs it found are fixed in v0.3.38 |
 | F1a | Audit every implementation of 5.1 against the definitions, key by key; file each disagreement; start the suite from K1 to K12 | Every live key has an audit entry; every register entry has a failing case or a recorded deviation |
 | F2 | `static.md`; the oracle for the relational class | Done: [static.md](static.md), Datalog in `oracle/`; the differential test agrees on the corpus, the conformance cases and 3000 seeded manifests |
 | F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Partly: every rule of both repositories classified ([static.md](static.md) 5); arithmetic rules covered by conformance cases as they are filed; the resolver's relational rules await a public merged-index shape |

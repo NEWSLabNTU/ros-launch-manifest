@@ -168,6 +168,16 @@ fn rate_no_unit(ctx: &str, key: &str, shown: &str) -> ParseError {
 /// unit table: a bare number and a unit of another dimension are refused.
 pub(crate) fn parse_rate_literal(text: &str) -> Result<f64, String> {
     let t = text.trim();
+    // ASCII only inside (D1 of docs/design/lexical.md): the split below
+    // works on bytes, and a non-ASCII character before the unit used to
+    // put it inside that character and panic.
+    if let Some(c) = t.chars().find(|c| !c.is_ascii()) {
+        return Err(format!(
+            "`{t}` contains `{c}` (U+{:04X}); a rate is written in ASCII, such as `100Hz` or \
+             `100 Hz`",
+            u32::from(c)
+        ));
+    }
     let split = t
         .rfind(|c: char| !c.is_ascii_alphabetic())
         .map_or(0, |i| i + 1);
@@ -175,6 +185,13 @@ pub(crate) fn parse_rate_literal(text: &str) -> Result<f64, String> {
     let value: f64 = num.parse().map_err(|_| {
         format!("`{t}` is not a frequency; write a number with a unit, such as `100Hz`")
     })?;
+    // Rust's float syntax also reads `inf`, `infinity` and `nan` (D2 of
+    // docs/design/lexical.md), and `1e999` overflows to infinity.
+    if !value.is_finite() {
+        return Err(format!(
+            "`{t}` is not a finite rate; write a number with a unit, such as `100Hz`"
+        ));
+    }
     if unit.is_empty() {
         return Err(format!("`{t}` has no unit -- write `{t}Hz` (or kHz)"));
     }
@@ -333,7 +350,13 @@ pub fn parse_grammar_version(raw: &str) -> Option<(u64, u64, u64)> {
     let v = raw.trim();
     let v = v.strip_prefix(">=").unwrap_or(v).trim_start();
     let v = v.strip_prefix('v').unwrap_or(v);
-    let mut it = v.split('.').map(|p| p.parse::<u64>().ok());
+    // Digits only: `parse::<u64>` alone also reads a leading `+` (D3 of
+    // docs/design/lexical.md).
+    let mut it = v.split('.').map(|p| {
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse::<u64>().ok())
+            .flatten()
+    });
     let (Some(Some(a)), Some(Some(b)), Some(Some(c)), None) =
         (it.next(), it.next(), it.next(), it.next())
     else {
@@ -5281,7 +5304,9 @@ hazards:
 
     /// `GRAMMAR_VERSION` is the release this crate is: equal to the newest
     /// released heading of `CHANGELOG.md`, or its successor while an
-    /// `## Unreleased` section is on top.
+    /// `## Unreleased` section is on top. A `## vX.Y.Z - (unreleased)`
+    /// heading names the next release before it is tagged; the version is
+    /// bumped at tag time, so it may still be the previous one.
     #[test]
     fn the_grammar_version_is_the_release() {
         let log = std::fs::read_to_string(
@@ -5289,17 +5314,31 @@ hazards:
         )
         .expect("CHANGELOG.md");
         let headings: Vec<&str> = log.lines().filter(|l| l.starts_with("## ")).collect();
+        let version_of = |h: &str| {
+            h.strip_prefix("## v")
+                .and_then(|h| h.split_whitespace().next())
+                .and_then(super::parse_grammar_version)
+        };
+        let pending = |h: &str| h.ends_with("(unreleased)");
         let released = headings
             .iter()
-            .find_map(|h| h.strip_prefix("## v"))
-            .and_then(|h| h.split_whitespace().next())
-            .and_then(super::parse_grammar_version)
+            .filter(|h| !pending(h))
+            .find_map(|h| version_of(h))
             .expect("a released heading");
         let ours = super::parse_grammar_version(crate::GRAMMAR_VERSION).unwrap();
-        if headings.first() == Some(&"## Unreleased") {
-            assert!(ours > released, "{ours:?} must be after {released:?}");
-        } else {
-            assert_eq!(ours, released, "GRAMMAR_VERSION must be the newest release");
+        match headings.first() {
+            Some(&"## Unreleased") => {
+                assert!(ours > released, "{ours:?} must be after {released:?}")
+            }
+            Some(h) if pending(h) => {
+                let next = version_of(h).expect("an unreleased heading names its version");
+                assert!(next > released, "{next:?} must be after {released:?}");
+                assert!(
+                    ours == released || ours == next,
+                    "GRAMMAR_VERSION must be {released:?} or the pending {next:?}"
+                );
+            }
+            _ => assert_eq!(ours, released, "GRAMMAR_VERSION must be the newest release"),
         }
     }
 

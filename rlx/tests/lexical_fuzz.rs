@@ -1051,12 +1051,6 @@ fn quantity_literal() {
         match (&want, &got) {
             (Some((v, d)), Ok(Ok(q))) if close(*v, q.si) && *d == q.dim.0 => t.accepted += 1,
             (None, Ok(Err(_))) => {}
-            // D5 of lexical.md: a dimension exponent overflows.
-            (None, Err(_)) if s.contains('^') => {
-                *t.deviations
-                    .entry("D5 rlx-unit-power-overflow")
-                    .or_default() += 1
-            }
             _ => t.fail(format!(
                 "{s:?}: grammar {want:?}, parser {:?}",
                 got.map(|r| r.map(|q| (q.si, q.dim.0)).map_err(|d| d.message))
@@ -1099,5 +1093,5 @@ fn quantity_literal() {
             check(&mut t, &m);
         }
     }
-    t.finish(&["D5 rlx-unit-power-overflow"]);
+    t.finish(&[]);
 }

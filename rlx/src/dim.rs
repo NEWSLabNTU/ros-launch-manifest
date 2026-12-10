@@ -39,10 +39,15 @@ impl Dim {
         self == Dim::SCALAR
     }
 
+    /// The product's dimension. Exponents saturate rather than overflow:
+    /// the parser and the type checker refuse a dimension whose exponent
+    /// does not fit (with [`Dim::checked_times`] and friends) before any
+    /// arithmetic reads one, so a saturated vector is never compared, and a
+    /// stray one cannot panic.
     pub fn times(self, o: Dim) -> Dim {
         let mut v = self.0;
         for (a, b) in v.iter_mut().zip(o.0) {
-            *a += b;
+            *a = a.saturating_add(b);
         }
         Dim(v)
     }
@@ -50,13 +55,40 @@ impl Dim {
     pub fn per(self, o: Dim) -> Dim {
         let mut v = self.0;
         for (a, b) in v.iter_mut().zip(o.0) {
-            *a -= b;
+            *a = a.saturating_sub(b);
         }
         Dim(v)
     }
 
     pub fn powi(self, n: i32) -> Dim {
-        Dim(self.0.map(|e| e * n))
+        Dim(self.0.map(|e| e.saturating_mul(n)))
+    }
+
+    /// [`Dim::times`], or `None` when an exponent does not fit an `i32`.
+    pub fn checked_times(self, o: Dim) -> Option<Dim> {
+        let mut v = self.0;
+        for (a, b) in v.iter_mut().zip(o.0) {
+            *a = a.checked_add(b)?;
+        }
+        Some(Dim(v))
+    }
+
+    /// [`Dim::per`], or `None` when an exponent does not fit an `i32`.
+    pub fn checked_per(self, o: Dim) -> Option<Dim> {
+        let mut v = self.0;
+        for (a, b) in v.iter_mut().zip(o.0) {
+            *a = a.checked_sub(b)?;
+        }
+        Some(Dim(v))
+    }
+
+    /// [`Dim::powi`], or `None` when an exponent does not fit an `i32`.
+    pub fn checked_powi(self, n: i32) -> Option<Dim> {
+        let mut v = self.0;
+        for a in v.iter_mut() {
+            *a = a.checked_mul(n)?;
+        }
+        Some(Dim(v))
     }
 
     /// Half of every exponent, when all are even.
@@ -173,6 +205,14 @@ mod tests {
         );
         assert_eq!(t.powi(-1).render_base(), "1/Time");
         assert_eq!(t.powi(2).sqrt(), Some(t));
+        // D5 of docs/design/lexical.md: an exponent that does not fit is
+        // refused by the checked forms and never panics in the others.
+        let wh = Dim([2, 1, -2, 0, 0, 0, 0]);
+        assert_eq!(wh.checked_powi(i32::MAX), None);
+        assert_eq!(wh.checked_powi(3), Some(wh.powi(3)));
+        assert_eq!(l.checked_times(Dim::base(0).powi(i32::MAX)), None);
+        assert_eq!(Dim([i32::MIN, 0, 0, 0, 0, 0, 0]).checked_per(l), None);
+        assert_eq!(wh.powi(i32::MAX).0[0], i32::MAX);
         assert_eq!(t.sqrt(), None);
         assert_eq!(Dim::SCALAR.render_base(), "Scalar");
     }

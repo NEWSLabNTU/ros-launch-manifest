@@ -379,16 +379,24 @@ impl P {
                 false
             };
             match p.next() {
-                Some(Tok::Num(n)) if n.fract() == 0.0 && n > 0.0 => {
+                // A whole number that fits the exponent: `as i32` would
+                // saturate a larger one to a power nobody wrote (D4 of
+                // docs/design/lexical.md).
+                Some(Tok::Num(n)) if n.fract() == 0.0 && n > 0.0 && n <= i32::MAX as f64 => {
                     let n = n as i32;
                     text.push_str(&format!("^{}{n}", if neg { "-" } else { "" }));
                     Ok(if neg { -n } else { n })
                 }
-                _ => Err("a unit's power is a whole number (`m/s^2`)".to_string()),
+                _ => Err(
+                    "a unit's power is a whole number from 1 to 2147483647 (`m/s^2`)".to_string(),
+                ),
             }
         };
+        let overflow = |text: &str| {
+            format!("the unit `{text}` has a dimension exponent too large to represent")
+        };
         let pw = power(self, &mut text)?;
-        let mut dim = Dim(u.dim).powi(pw);
+        let mut dim = Dim(u.dim).checked_powi(pw).ok_or_else(|| overflow(&text))?;
         let mut scale = u.scale.powi(pw);
         while let (Some(Tok::Op(c @ ('/' | '*'))), Some(Tok::Ident(next))) =
             (self.toks.get(self.at), self.toks.get(self.at + 1))
@@ -404,7 +412,10 @@ impl P {
             if div {
                 p2 = -p2;
             }
-            dim = dim.times(Dim(u2.dim).powi(p2));
+            dim = Dim(u2.dim)
+                .checked_powi(p2)
+                .and_then(|d| dim.checked_times(d))
+                .ok_or_else(|| overflow(&text))?;
             scale *= u2.scale.powi(p2);
         }
         Ok(Some(UnitText { text, dim, scale }))
@@ -799,8 +810,19 @@ fn dim_of(e: &Expr, lets: &BTreeMap<String, Dim>) -> Result<Dim, String> {
         Expr::Bin { op, lhs, rhs } => {
             let (a, b) = (dim_of(lhs, lets)?, dim_of(rhs, lets)?);
             match op {
-                Op::Mul => a.times(b),
-                Op::Div => a.per(b),
+                Op::Mul | Op::Div => {
+                    let d = if *op == Op::Mul {
+                        a.checked_times(b)
+                    } else {
+                        a.checked_per(b)
+                    };
+                    d.ok_or_else(|| {
+                        format!(
+                            "`{}` makes a dimension exponent too large to represent",
+                            op.symbol()
+                        )
+                    })?
+                }
                 Op::Add | Op::Sub => {
                     if a != b {
                         return Err(format!(

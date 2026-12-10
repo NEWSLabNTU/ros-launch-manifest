@@ -681,10 +681,24 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok(Product {
+        let product = Product {
             factors,
             span: start.to(self.prev_span()),
-        })
+        };
+        // Every factor is a unit symbol, so the only way to have no product
+        // is an exponent that does not fit (`Wh^2147483647`). Refused here,
+        // so every later reader of a quantity's unit has its dimension.
+        if units::product(&product).is_none() {
+            return Err(Diagnostic::new(
+                code::PARSE,
+                product.span,
+                format!(
+                    "the unit `{}` has a dimension exponent too large to represent",
+                    product.render()
+                ),
+            ));
+        }
+        Ok(product)
     }
 
     /// `unit <unit>` in a key type, where a unit is required.

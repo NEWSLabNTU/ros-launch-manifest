@@ -442,13 +442,31 @@ impl Cx {
                 None
             };
             out = match (out, base) {
-                (Some(acc), Some(b)) => Some(acc.times(b.powi(f.power))),
+                (Some(acc), Some(b)) => {
+                    match b.checked_powi(f.power).and_then(|p| acc.checked_times(p)) {
+                        Some(d) => Some(d),
+                        None => {
+                            self.dimension_overflow(f.span);
+                            None
+                        }
+                    }
+                }
                 _ => None,
             };
         }
         stack.pop();
         state.insert(d.name.name.clone(), out);
         out
+    }
+
+    /// A dimension whose exponent does not fit an `i32` (D5 of
+    /// `docs/design/lexical.md`): refused rather than wrapped.
+    fn dimension_overflow(&mut self, span: Span) {
+        self.err(
+            code::DIMENSION,
+            span,
+            "this power makes a dimension exponent too large to represent",
+        );
     }
 
     fn unknown_dimension(&mut self, name: &Ident) {
@@ -478,7 +496,15 @@ impl Cx {
                 self.unknown_dimension(&f.name);
             }
             out = match (out, base) {
-                (Some(acc), Some(b)) => Some(acc.times(b.powi(f.power))),
+                (Some(acc), Some(b)) => {
+                    match b.checked_powi(f.power).and_then(|p| acc.checked_times(p)) {
+                        Some(d) => Some(d),
+                        None => {
+                            self.dimension_overflow(f.span);
+                            None
+                        }
+                    }
+                }
                 _ => None,
             };
         }
@@ -1269,7 +1295,11 @@ impl Cx {
                     return Ty::Err;
                 };
                 if let Some(n) = int_literal(rhs) {
-                    return Ty::Q(d.powi(n));
+                    let Some(p) = d.checked_powi(n) else {
+                        self.dimension_overflow(e.span);
+                        return Ty::Err;
+                    };
+                    return Ty::Q(p);
                 }
                 let x = self.infer(rhs, loc, None);
                 let Some(xd) = self.expect_q(x, rhs.span, "an exponent") else {

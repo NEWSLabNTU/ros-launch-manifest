@@ -108,11 +108,11 @@ The number is split from the unit at the first character that is not a digit, `.
 `types/src/parse.rs`, `parse_rate_literal`. Read by every rate key (`rate`, `min_rate`, `max_rate`, a timer's `rate`, `arrival_curve.rate`) whose scalar does not contain `$(`; a YAML integer or real there is refused, so a rate always carries its unit.
 
 ```ebnf
-rate         = ows , float , ows , rate-unit , ows ;
+rate         = ows , float , { aws } , rate-unit , ows ;
 rate-unit    = "Hz" | "kHz" ;        (* the Frequency symbols of 2.2 *)
 ```
 
-The code splits at the last character that is not an ASCII letter. That reading is the grammar above for every string except two, both Disagreements: a non-ASCII character just before the unit panics (D1), and Rust's float syntax also admits `inf`, `infinity` and `nan` (D2).
+Constraint: finite. Inside the surrounding whitespace the text is ASCII, so a no-break space between the number and the unit is refused (the duration literal accepts one: D6). The code splits at the last character that is not an ASCII letter, which for ASCII text is the grammar above.
 
 ### 3.3 Ratio: the `N / W` shorthand
 
@@ -136,8 +136,6 @@ requirement    = ows , ( ">=" | "^" | "~" ) , ows , partial , ows
                | ows , "=" , ows , version , ows ;
 partial        = digits , [ "." , digits , [ "." , digits ] ] ;   (* each part fits u64 *)
 ```
-
-The header's code also reads a `+` before each part (D3).
 
 ### 3.5 Launch-configuration substitution in strings
 
@@ -338,7 +336,7 @@ interval     = ( "(" | "[" ) , expr , "," , expr , ( ")" | "]" ) ;
 path         = IDENT , { "." , IDENT } ;
 dim          = ( IDENT , [ pow ] | "1" , "/" , IDENT , [ pow ] ) , { ( "*" | "/" ) , IDENT , [ pow ] } ;
 unit         = unit-symbol , [ pow ] , { ( "*" | "/" ) , unit-symbol , [ pow ] } ;
-pow          = "^" , [ "-" ] , digits ;          (* Constraint: fits i32 *)
+pow          = "^" , [ "-" ] , digits ;          (* Constraint: fits i32, and so does every exponent of the dimension it builds *)
 cmp          = "<" | "<=" | ">" | ">=" | "==" | "!=" ;
 ```
 
@@ -400,20 +398,25 @@ q                = "-" , q | "(" , q , ")" | NUMBER , unit ;
 
 ## 7. Disagreements
 
-Each entry is a register entry for contract-semantics.md section 5.3. D1 to D5 are recorded deviations: the fuzzers expect them, by name, and fail if one stops happening, so a fix removes the entry here and in the test in the same commit. D6 to D10 are observations the lexical grammar cannot decide, because they are about range (L3) or about which of two languages is meant.
+Each entry is a register entry for contract-semantics.md section 5.3, an observation the lexical grammar cannot decide, because it is about range (L3) or about which of two languages is meant. A disagreement the parser fixes moves to the list after the table, and its case in the fuzzers passes as conforming.
 
 | # | Language | Failing input | The code | The grammar |
 |---|---|---|---|---|
-| D1 | Rate literal (3.2) | `5 Hz` with a no-break space (U+00A0) before `Hz`; `5µHz` | `parse_rate_literal` slices at the byte after the last non-letter, inside a two-byte character, and panics | `5 Hz` is 5 Hz (`ows` is Unicode); `5µHz` is refused |
-| D2 | Rate literal (3.2) | `inf Hz`, `NaN kHz`, `infinity Hz` | Rust's float syntax reads them, so a rate is infinite or NaN | `float` has no words; refused |
-| D3 | Grammar header (3.4) | `rlm: v+1.2.3` | `parse::<u64>` reads a leading `+` | digits only; refused, as `use:` already refuses `^+1` |
-| D4 | Value expression (4.2) | `5 m^3000000000`; `5 m^2147483647*m` | A power past 2^31 is cast with `as i32` and saturates to 2147483647; a dimension exponent that overflows panics in `Dim::times` (debug builds; it wraps in release) | refused: the power must fit, and so must the dimension it builds |
-| D5 | rlx quantity (6.5) | `5 Wh^2147483647` | The power fits i32, the dimension exponent (2 · 2147483647) does not: `Dim::powi` panics (debug) in `units::product` | refused |
 | D6 | All quantities | `1e3ms` refused but `1e3Hz` accepted; `.5 ms` accepted, `.5 m` refused by rlx; `µs` read only by the duration literal (a reference's unit and rlx refuse it); a unit power `^2.0` accepted in a value expression, refused by rlx | Four number grammars (2.1) and three unit sets (3.1, 3.2, 2.2) | Decide one number and one unit grammar for every quantity. `rlx/src/parser.rs` says "a contract writes a quantity exactly as an extension does", which holds today only for extension keys |
 | D7 | Duration and rate literals | `max_latency: -5ms`, `rate: -5Hz`, `rate: 0Hz` | Accepted as literals; the same value through a reference is `value-range`. A few keys check the sign themselves (a timer's `period`) | One range per key, whichever spelling: an L3 rule over both |
 | D8 | Ratio (3.3) | `drop: 5 / 3` | Accepted, while `drop: { max: 5, in: 3 }` is refused (`max` more than its window) | Refused in both spellings |
 | D9 | Conditions (3.6) | `if: $(var a) == on or $(var b) == on and $(var c) == on` | `check/src/rules/satisfiability.rs` (`translate_condition`) splits at a top-level ` and ` before ` or `, so it reads `(a or b) and c` where `cond::evaluate` reads `a or (b and c)`; it also needs spaces around `==`/`!=`, has no parentheses, and reads the text before substitution | The satisfiability rule reads 3.6's language, on the same text the evaluator reads |
 | D10 | Launch-configuration names | `$(var use-lidar)`, `$(var a.b)` | A value expression's `pname` takes `.` and not `-`; a QoS enum's `qos-arg` takes `-` and not `.`; string substitution takes anything but `)`, and only after exactly `$(var ` (one ASCII space) | One name grammar for a launch configuration in every position |
+
+### Fixed in v0.3.38
+
+Found by the F1 fuzzers and fixed in the parser; the fuzzers' cases for them now pass as conforming.
+
+- **D1, rate literal (3.2).** `parse_rate_literal` panicked on a non-ASCII character just before the unit (`5` and `Hz` with a no-break space between, `5µHz`): it sliced at the byte after the last non-letter, inside a two-byte character. A non-ASCII character inside a rate is now refused, naming it.
+- **D2, rate literal (3.2).** Rust's float syntax let `inf Hz`, `NaN kHz` and `infinity Hz` through as infinite or NaN rates, and `1e999 Hz` overflowed to infinity. A rate that is not finite is refused.
+- **D3, grammar header (3.4).** `rlm: v+1.2.3` read as 1.2.3, since `parse::<u64>` takes a leading `+`. Each part is now digits only, as `use:` already required.
+- **D4, value expression (4.2).** `5 m^3000000000` was cast with `as i32` to a power of 2147483647, and `5 m^2147483647*m` overflowed a dimension exponent in `Dim::times` (a panic in debug builds, a wrap in release). A power past 2147483647 and a unit whose dimension exponent does not fit are refused, and so is a `*` or `/` whose result does not fit.
+- **D5, rlx (6.2 to 6.5).** `5 Wh^2147483647` overflowed in `Dim::powi`. The parser refuses a unit whose dimension exponent does not fit, the type checker a dimension product or a power with an integer exponent that does not, and `Dim` has checked forms (`checked_times`, `checked_per`, `checked_powi`); its plain operations saturate, so a stray one cannot panic.
 
 ## 8. Corrections made with this document
 
