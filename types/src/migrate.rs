@@ -376,8 +376,8 @@ pub const REWRITES: &[Rewrite] = &[
         unit: "107 C",
         since: "0.3.34",
         from: "sub.<e>.fault_reaction.mechanism; <bound>.supervise.mechanism / early / resume; paths.<p>.miss.action",
-        to: "the target's platform file: `realization: { nodes: { <node>: { fault_reaction, supervise, deadline_policy } }, event_chains: { <chain>: { supervise, deadline_policy } } }` (by hand)",
-        when: "never written: reported only, with the platform-file entry to write, since the contract does not say which target's platform file it belongs in",
+        to: "the target's platform file: `realization: { nodes: { <node>: { fault_reaction, supervise, deadline_policy } }, event_chains: { <chain>: { supervise, deadline_policy } } }`",
+        when: "deleted from the contract (refused there since v0.3.36); the entry is returned for each target's platform file, which `migrate --platform <file>` writes and otherwise is printed, since the contract does not say which targets there are",
         find: contract_realization,
     },
     Rewrite {
@@ -424,6 +424,10 @@ pub struct Migration {
     /// Places a rewrite applies but cannot edit safely (a key spelled in a
     /// way the textual edit does not handle). Rewrite these by hand.
     pub skipped: Vec<String>,
+    /// What the edits moved out of the contract and into each target's
+    /// platform file: write them with [`merge_platform_entries`], or print
+    /// them ([`PlatformEntry::as_flow`]).
+    pub platform: Vec<PlatformEntry>,
 }
 
 impl Migration {
@@ -448,6 +452,8 @@ pub struct Doc<'a> {
     /// item's last segment is its index).
     nodes: HashMap<Vec<String>, usize>,
     skipped: std::cell::RefCell<Vec<String>>,
+    /// Entries moved out of the contract for the target's platform file.
+    platform: std::cell::RefCell<Vec<PlatformEntry>>,
 }
 
 impl Doc<'_> {
@@ -2609,23 +2615,27 @@ fn contract_reservation(doc: &Doc) -> Vec<Edit> {
 /// play_launch phase 107 C: a detection mechanism, a supervision's
 /// mechanism, `early` and `resume`, and a miss's `action` are how a target
 /// realizes the contract, which belongs in that target's platform file.
-/// Reported with the entry to write, never written.
+///
+/// The contract refuses them since v0.3.36, so each is deleted here, and the
+/// entry it becomes is returned in [`Migration::platform`] for the caller to
+/// write into each target's platform file ([`merge_platform_entries`]), or
+/// to print: the contract does not say which targets there are. A target
+/// whose platform file states none of them is reported by the checker as
+/// `realization-unstated`, so a deletion nobody carries over is not silent.
 fn contract_realization(doc: &Doc) -> Vec<Edit> {
     const ID: &str = "contract-realization";
-    fn scalar(y: &Yaml) -> String {
-        match y {
-            Yaml::String(s) | Yaml::Real(s) => s.clone(),
-            Yaml::Integer(i) => i.to_string(),
-            Yaml::Boolean(b) => b.to_string(),
-            _ => "<as written>".to_string(),
-        }
-    }
-    /// The platform-file entry for a key at `path` (relative to one
-    /// manifest level), or `None` when the key is not a realization.
-    fn entry(path: &[String], value: &Yaml) -> Option<String> {
+    /// Where the key at `path` (relative to one manifest level) goes in a
+    /// platform file, or `None` when it is not a realization.
+    fn target(path: &[String]) -> Option<Vec<String>> {
         let p: Vec<&str> = path.iter().map(String::as_str).collect();
         let n = p.len();
         let last = *p.last()?;
+        let v = |xs: &[&str]| -> Vec<String> {
+            std::iter::once("realization")
+                .chain(xs.iter().copied())
+                .map(str::to_string)
+                .collect()
+        };
         // `.. nodes.<n>.sub.<e>.fault_reaction.mechanism`
         if n >= 6
             && last == "mechanism"
@@ -2633,58 +2643,43 @@ fn contract_realization(doc: &Doc) -> Vec<Edit> {
             && p[n - 6] == "nodes"
             && p[n - 4] == "sub"
         {
-            return Some(format!(
-                "realization: {{ nodes: {{ {}: {{ fault_reaction: {{ {}: {{ mechanism: {} }} }} }} }} }}",
+            return Some(v(&[
+                "nodes",
                 p[n - 5],
+                "fault_reaction",
                 p[n - 3],
-                scalar(value)
-            ));
+                "mechanism",
+            ]));
         }
         // `.. miss.action` under a path
         if last == "action" && n >= 2 && p[n - 2] == "miss" {
             if n >= 6 && p[n - 6] == "nodes" && p[n - 4] == "paths" {
-                return Some(format!(
-                    "realization: {{ nodes: {{ {}: {{ deadline_policy: {{ {}: {} }} }} }} }}",
-                    p[n - 5],
-                    p[n - 3],
-                    scalar(value)
-                ));
+                return Some(v(&["nodes", p[n - 5], "deadline_policy", p[n - 3]]));
             }
             if n == 4 && matches!(p[0], "event_chains" | "paths") {
-                return Some(format!(
-                    "realization: {{ event_chains: {{ {}: {{ deadline_policy: {} }} }} }}",
-                    p[1],
-                    scalar(value)
-                ));
+                return Some(v(&["event_chains", p[1], "deadline_policy"]));
             }
             return None;
         }
         // `.. <bound>.supervise.{mechanism,early,resume}`
         if matches!(last, "mechanism" | "early" | "resume") && n >= 2 && p[n - 2] == "supervise" {
-            let value = if last == "mechanism" {
-                scalar(value)
-            } else {
-                "<as written>".to_string()
-            };
             let bound = &p[..n - 2];
+            let key = bound.get(2..).map(|b| b.join("."))?;
             if bound.len() >= 4 && bound[0] == "nodes" && bound[2] == "paths" {
-                return Some(format!(
-                    "realization: {{ nodes: {{ {}: {{ supervise: {{ {}: {{ {last}: {value} }} }} }} }} }}",
-                    bound[1],
-                    bound[2..].join(".")
-                ));
+                return Some(v(&["nodes", bound[1], "supervise", &key, last]));
             }
             if bound.len() >= 3 && matches!(bound[0], "event_chains" | "paths") {
-                return Some(format!(
-                    "realization: {{ event_chains: {{ {}: {{ supervise: {{ {}: {{ {last}: {value} }} }} }} }} }}",
-                    bound[1],
-                    bound[2..].join(".")
-                ));
+                return Some(v(&["event_chains", bound[1], "supervise", &key, last]));
             }
         }
         None
     }
-    fn walk(doc: &Doc, level: &[String], path: &mut Vec<String>, y: &Yaml) {
+    fn walk(
+        level: &[String],
+        path: &mut Vec<String>,
+        y: &Yaml,
+        found: &mut Vec<(Vec<String>, Vec<String>, Yaml)>,
+    ) {
         let Some(h) = y.as_hash() else { return };
         for (k, v) in h {
             let Some(key) = key_str(k) else { continue };
@@ -2693,26 +2688,330 @@ fn contract_realization(doc: &Doc) -> Vec<Edit> {
                 continue;
             }
             path.push(key);
-            if let Some(e) = entry(path, v) {
+            if let Some(at) = target(path) {
                 let mut full = level.to_vec();
                 full.extend(path.iter().cloned());
-                doc.skip(
-                    ID,
-                    &full.join("."),
-                    &format!(
-                        "how a target realizes the contract is its platform file's: write \
-                         `{e}` in each target's platform file by hand, then delete it here"
-                    ),
-                );
+                found.push((full, at, v.clone()));
+            } else {
+                walk(level, path, v, found);
             }
-            walk(doc, level, path, v);
             path.pop();
         }
     }
+    let mut found = Vec::new();
     for (level, y) in manifest_levels(doc) {
-        walk(doc, &level, &mut Vec::new(), &y);
+        walk(&level, &mut Vec::new(), &y, &mut found);
     }
-    Vec::new()
+    if found.is_empty() {
+        return Vec::new();
+    }
+    // Group the deletions by the mapping that holds them: a flow mapping is
+    // rewritten whole (two deletions in one would overlap), and a mapping
+    // left empty is deleted with its key.
+    let mut by_parent: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    for (full, _, _) in &found {
+        let parent = full[..full.len() - 1].to_vec();
+        let child = full[full.len() - 1].clone();
+        match by_parent.iter_mut().find(|(p, _)| *p == parent) {
+            Some((_, cs)) => cs.push(child),
+            None => by_parent.push((parent, vec![child])),
+        }
+    }
+    let mut edits = Vec::new();
+    let mut ok: HashSet<Vec<String>> = HashSet::new();
+    for (parent, gone) in &by_parent {
+        let node = yaml_at(&doc.yaml, parent);
+        let Some(h) = node.and_then(Yaml::as_hash) else {
+            continue;
+        };
+        let keep: Vec<String> = h
+            .keys()
+            .filter_map(key_str)
+            .filter(|k| !gone.contains(k))
+            .collect();
+        let dotted = |c: &str| {
+            let mut p = parent.clone();
+            p.push(c.to_string());
+            p.join(".")
+        };
+        let mut done = |edit: Option<Edit>| match edit {
+            Some(e) => {
+                edits.push(e);
+                for c in gone {
+                    let mut p = parent.clone();
+                    p.push(c.clone());
+                    ok.insert(p);
+                }
+            }
+            None => {
+                for c in gone {
+                    doc.skip(
+                        ID,
+                        &dotted(c),
+                        "its mapping's layout is not one migrate edits",
+                    );
+                }
+            }
+        };
+        if keep.is_empty() {
+            // The mapping holds nothing else: delete it with its key.
+            done(
+                doc.entry_range(parent)
+                    .map(|r| doc.edit(ID, &parent.join("."), r, String::new())),
+            );
+            continue;
+        }
+        let first_child = {
+            let mut p = parent.clone();
+            p.push(gone[0].clone());
+            p
+        };
+        if doc.flow.contains(&first_child) {
+            // Rewrite the flow mapping from the source text of what stays.
+            let Some(pr) = doc.key(parent) else {
+                done(None);
+                continue;
+            };
+            let vs = doc.value_start(&pr);
+            let ve = doc.inline_value_end(vs, doc.flow.contains(parent));
+            let mut parts = Vec::new();
+            for k in &keep {
+                let mut p = parent.clone();
+                p.push(k.clone());
+                let Some(kr) = doc.key(&p) else {
+                    parts.clear();
+                    break;
+                };
+                let end = doc.inline_value_end(doc.value_start(&kr), true);
+                parts.push(doc.src[kr.start..end].to_string());
+            }
+            if parts.len() != keep.len() {
+                done(None);
+                continue;
+            }
+            done(Some(doc.edit(
+                ID,
+                &parent.join("."),
+                vs..ve,
+                format!("{{ {} }}", parts.join(", ")),
+            )));
+        } else {
+            // A block mapping: each entry's own lines.
+            let mut these = Vec::new();
+            for c in gone {
+                let mut p = parent.clone();
+                p.push(c.clone());
+                match doc.entry_range(&p) {
+                    Some(r) => these.push(doc.edit(ID, &p.join("."), r, String::new())),
+                    None => {
+                        these.clear();
+                        break;
+                    }
+                }
+            }
+            if these.len() == gone.len() {
+                for c in gone {
+                    let mut p = parent.clone();
+                    p.push(c.clone());
+                    ok.insert(p);
+                }
+                edits.extend(these);
+            } else {
+                done(None);
+            }
+        }
+    }
+    for (full, at, value) in found {
+        if ok.contains(&full) {
+            doc.platform.borrow_mut().push(PlatformEntry {
+                rewrite: ID,
+                contract_path: full.join("."),
+                at,
+                value,
+            });
+        }
+    }
+    edits
+}
+
+/// The node at `path` under `y` (mapping keys only).
+fn yaml_at<'y>(y: &'y Yaml, path: &[String]) -> Option<&'y Yaml> {
+    let mut cur = y;
+    for seg in path {
+        let h = cur.as_hash()?;
+        cur = h
+            .iter()
+            .find(|(k, _)| key_str(k).as_deref() == Some(seg))
+            .map(|(_, v)| v)?;
+    }
+    Some(cur)
+}
+
+/// One entry a rewrite moved out of a contract and into the target's
+/// platform file (`contract-realization`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlatformEntry {
+    pub rewrite: &'static str,
+    /// Where it was in the contract.
+    pub contract_path: String,
+    /// Where it goes in a platform file, from the root
+    /// (`realization.nodes.<n>.fault_reaction.<e>.mechanism`).
+    pub at: Vec<String>,
+    /// Its value as the contract wrote it.
+    pub value: Yaml,
+}
+
+impl PlatformEntry {
+    /// The entry as one line of YAML a user can paste:
+    /// `realization: { nodes: { h: { ... } } }`.
+    pub fn as_flow(&self) -> String {
+        let mut out = flow_yaml(&self.value);
+        for seg in self.at.iter().rev() {
+            out = format!("{{ {}: {out} }}", flow_scalar(seg));
+        }
+        out.trim_start_matches("{ ")
+            .strip_suffix(" }")
+            .unwrap_or(&out)
+            .to_string()
+    }
+}
+
+/// A YAML value as flow text.
+fn flow_yaml(y: &Yaml) -> String {
+    match y {
+        Yaml::String(s) => flow_scalar(s),
+        Yaml::Real(s) => s.clone(),
+        Yaml::Integer(i) => i.to_string(),
+        Yaml::Boolean(b) => b.to_string(),
+        Yaml::Null => "null".to_string(),
+        Yaml::Array(a) => format!(
+            "[{}]",
+            a.iter().map(flow_yaml).collect::<Vec<_>>().join(", ")
+        ),
+        Yaml::Hash(h) => format!(
+            "{{ {} }}",
+            h.iter()
+                .map(|(k, v)| format!("{}: {}", flow_yaml(k), flow_yaml(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => "null".to_string(),
+    }
+}
+
+/// Write `entries` into a platform file's text: each goes under its
+/// `realization:` path. An entry already there with the same value is left
+/// as it is; one there with a different value is a conflict, and then
+/// nothing is written (`Err` names each). The `realization:` section is
+/// rendered again in block style, so a comment inside it is not kept, and
+/// the rest of the file is untouched. Returns the new text and whether it
+/// changed.
+pub fn merge_platform_entries(
+    platform_src: &str,
+    entries: &[PlatformEntry],
+) -> Result<(String, bool), MigrateError> {
+    let docs = YamlLoader::load_from_str(platform_src)
+        .map_err(|e| MigrateError(format!("the platform file is not YAML: {e}")))?;
+    let root = docs.into_iter().next().unwrap_or(Yaml::Null);
+    if !matches!(root, Yaml::Hash(_) | Yaml::Null) {
+        return Err(MigrateError("the platform file is not a mapping".into()));
+    }
+    let mut section = root["realization"].clone();
+    if section.is_badvalue() || section.is_null() {
+        section = Yaml::Hash(Default::default());
+    }
+    let before = section.clone();
+    let mut conflicts = Vec::new();
+    for e in entries {
+        let Some(("realization", rest)) = e.at.split_first().map(|(h, t)| (h.as_str(), t)) else {
+            continue;
+        };
+        let mut cur = &mut section;
+        for (i, seg) in rest.iter().enumerate() {
+            let Yaml::Hash(h) = cur else {
+                conflicts.push(format!(
+                    "{}: not a mapping in the platform file",
+                    e.at.join(".")
+                ));
+                break;
+            };
+            let k = Yaml::String(seg.clone());
+            if i + 1 == rest.len() {
+                match h.get(&k) {
+                    Some(old) if flow_yaml(old) != flow_yaml(&e.value) => conflicts.push(format!(
+                        "{} is {} in the platform file and {} in the contract",
+                        e.at.join("."),
+                        flow_yaml(old),
+                        flow_yaml(&e.value)
+                    )),
+                    Some(_) => {}
+                    None => {
+                        h.insert(k, e.value.clone());
+                    }
+                }
+                break;
+            }
+            cur = h.entry(k).or_insert_with(|| Yaml::Hash(Default::default()));
+        }
+    }
+    if !conflicts.is_empty() {
+        return Err(MigrateError(format!(
+            "nothing written: {}",
+            conflicts.join("; ")
+        )));
+    }
+    if section == before {
+        return Ok((platform_src.to_string(), false));
+    }
+    let mut block = String::from("realization:\n");
+    block_yaml(&section, 1, &mut block);
+    let idx = key_index(platform_src);
+    let doc = Doc {
+        src: platform_src,
+        yaml: root,
+        keys: idx.keys,
+        flow: idx.flow,
+        nodes: idx.nodes,
+        skipped: Default::default(),
+        platform: Default::default(),
+    };
+    let path = vec!["realization".to_string()];
+    let out = match doc.key(&path) {
+        Some(r) if doc.starts_line(&r) => {
+            let start = doc.line_start(r.start);
+            let end = doc.block_end(&r);
+            format!("{}{block}{}", &platform_src[..start], &platform_src[end..])
+        }
+        Some(_) => {
+            return Err(MigrateError(
+                "the platform file's `realization:` is not a top-level block key".into(),
+            ));
+        }
+        None => {
+            let mut s = platform_src.to_string();
+            if !s.is_empty() && !s.ends_with('\n') {
+                s.push('\n');
+            }
+            s.push_str(&block);
+            s
+        }
+    };
+    Ok((out, true))
+}
+
+/// A mapping as block YAML at `depth` (two spaces each), leaves in flow.
+fn block_yaml(y: &Yaml, depth: usize, out: &mut String) {
+    let Yaml::Hash(h) = y else { return };
+    let pad = "  ".repeat(depth);
+    for (k, v) in h {
+        match v {
+            Yaml::Hash(inner) if !inner.is_empty() => {
+                out.push_str(&format!("{pad}{}:\n", flow_yaml(k)));
+                block_yaml(v, depth + 1, out);
+            }
+            _ => out.push_str(&format!("{pad}{}: {}\n", flow_yaml(k), flow_yaml(v))),
+        }
+    }
 }
 
 /// Register K11/K12 (v0.3.37): an observation is a fact of the target the
@@ -3658,8 +3957,40 @@ pub fn migrate_str(src: &str) -> Result<Migration, MigrateError> {
         flow: idx.flow,
         nodes: idx.nodes,
         skipped: Default::default(),
+        platform: Default::default(),
     };
     let mut edits: Vec<Edit> = REWRITES.iter().flat_map(|r| (r.find)(&doc)).collect();
+    // A realization moved out of the contract carries its value into the
+    // platform file, so it must carry the current spelling: one that
+    // overlaps another rewrite (an old key inside `early:`) waits for the
+    // next pass, and its entries with it.
+    let (moves, rest): (Vec<Edit>, Vec<Edit>) = edits
+        .into_iter()
+        .partition(|e| e.rewrite == "contract-realization");
+    let mut deferred: Vec<String> = Vec::new();
+    edits = rest;
+    for m in moves {
+        if edits
+            .iter()
+            .any(|e| e.range.start < m.range.end && m.range.start < e.range.end)
+        {
+            doc.skip(
+                "contract-realization",
+                &m.path,
+                "moved on the next pass, once the rewrite inside it is applied",
+            );
+            deferred.push(m.path.clone());
+        } else {
+            edits.push(m);
+        }
+    }
+    if !deferred.is_empty() {
+        doc.platform.borrow_mut().retain(|p| {
+            !deferred
+                .iter()
+                .any(|d| p.contract_path == *d || p.contract_path.starts_with(&format!("{d}.")))
+        });
+    }
     edits.sort_by_key(|e| (e.range.start, e.range.end));
     for w in edits.windows(2) {
         if w[0].range.end > w[1].range.start
@@ -3690,10 +4021,12 @@ pub fn migrate_str(src: &str) -> Result<Migration, MigrateError> {
         )));
     }
     let skipped = doc.skipped.into_inner();
+    let platform = doc.platform.into_inner();
     Ok(Migration {
         output,
         edits,
         skipped,
+        platform,
     })
 }
 
@@ -4463,13 +4796,24 @@ nodes:
             m.output
         );
         // `early` itself is the platform file's (refused in a contract since
-        // v0.3.36): reported with the entry to write, never moved.
+        // v0.3.36): it waits for the rename inside it, then moves on the
+        // next pass carrying the current spelling.
         assert!(
             m.skipped.iter().any(|s| s.contains("early")),
             "{:?}",
             m.skipped
         );
-        assert!(!migrate_str(&m.output).unwrap().changed());
+        assert!(m.platform.is_empty(), "{:?}", m.platform);
+        let next = migrate_str(&m.output).unwrap();
+        assert!(!next.output.contains("early"), "{}", next.output);
+        let flows: Vec<String> = next.platform.iter().map(|e| e.as_flow()).collect();
+        assert_eq!(
+            flows,
+            [
+                "realization: { nodes: { op: { supervise: { paths.stop.safe_state.settle: { early: { within: 1s, decrease: 0.15 m/s } } } } } }"
+            ]
+        );
+        assert!(!migrate_str(&next.output).unwrap().changed());
     }
 
     /// rlm v0.3.24: an inline scale that is a reference profile's becomes
@@ -5247,32 +5591,80 @@ nodes:
         }
     }
 
-    /// Phase 107 C: every realization key is reported with the
-    /// platform-file entry to write, and nothing is written.
+    /// Phase 107 C, nano-ros #6232: every realization key is deleted from
+    /// the contract, so it parses again, and returned as the platform-file
+    /// entry to write.
     #[test]
-    fn contract_realization_is_reported() {
+    fn contract_realization_is_moved_out() {
         let src = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop, mechanism: diagnostics } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop, mechanism: timer } }\n        miss: { max: 1, in: 10, action: skip_next }\nevent_chains:\n  e2e:\n    trigger: { input: [a] }\n    output: [b]\n    max_latency: 9ms\n    miss: { action: abort }\n";
         let m = run(src);
-        assert!(!m.changed(), "{:?}", m.edits);
-        let mine: Vec<&String> = m
-            .skipped
-            .iter()
-            .filter(|s| s.starts_with("contract-realization:"))
-            .collect();
-        assert_eq!(mine.len(), 4, "{:?}", m.skipped);
-        let all = mine
-            .iter()
-            .map(|s| s.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+        assert_eq!(
+            m.output,
+            "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n        miss: { max: 1, in: 10 }\nevent_chains:\n  e2e:\n    trigger: { input: [a] }\n    output: [b]\n    max_latency: 9ms\n"
+        );
+        assert!(
+            m.skipped
+                .iter()
+                .all(|s| !s.starts_with("contract-realization:")),
+            "{:?}",
+            m.skipped
+        );
+        let flows: Vec<String> = m.platform.iter().map(|e| e.as_flow()).collect();
         for want in [
-            "fault_reaction: { scan: { mechanism: diagnostics } }",
-            "supervise: { paths.stop.max_latency: { mechanism: timer } }",
-            "deadline_policy: { stop: skip_next }",
-            "event_chains: { e2e: { deadline_policy: abort } }",
+            "realization: { nodes: { h: { fault_reaction: { scan: { mechanism: diagnostics } } } } }",
+            "realization: { nodes: { h: { supervise: { paths.stop.max_latency: { mechanism: timer } } } } }",
+            "realization: { nodes: { h: { deadline_policy: { stop: skip_next } } } }",
+            "realization: { event_chains: { e2e: { deadline_policy: abort } } }",
         ] {
-            assert!(all.contains(want), "{want} not in {all}");
+            assert!(flows.iter().any(|f| f == want), "{want} not in {flows:?}");
         }
+        assert!(!run(&m.output).changed());
+        // The contract the user was stuck with parses again.
+        assert!(crate::parse_manifest_str(src).is_err());
+        crate::parse_manifest_str(&m.output).unwrap();
+    }
+
+    /// A block mapping keeps the lines of what stays; two realization keys
+    /// in one flow mapping are removed in one edit.
+    #[test]
+    fn contract_realization_block_and_shared_flow() {
+        let src = "version: 1\nnodes:\n  h:\n    sub:\n      scan:\n        fault_reaction:\n          on: omission\n          reaction: stop\n          mechanism: diagnostics   # gone\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop, mechanism: timer, early: { after: 2ms } } }\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "version: 1\nnodes:\n  h:\n    sub:\n      scan:\n        fault_reaction:\n          on: omission\n          reaction: stop\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n"
+        );
+        assert_eq!(m.platform.len(), 3, "{:?}", m.platform);
+    }
+
+    /// The entries merge into a platform file: appended when it has no
+    /// `realization:`, merged into one it has, refused on a conflict.
+    #[test]
+    fn platform_entries_merge_into_a_platform_file() {
+        let src = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop, mechanism: diagnostics } }\n";
+        let m = run(src);
+        let (out, changed) =
+            merge_platform_entries("priority_assignment: manual\n", &m.platform).unwrap();
+        assert!(changed);
+        assert_eq!(
+            out,
+            "priority_assignment: manual\nrealization:\n  nodes:\n    h:\n      fault_reaction:\n        scan:\n          mechanism: diagnostics\n"
+        );
+        // Again: nothing to add.
+        let (again, changed) = merge_platform_entries(&out, &m.platform).unwrap();
+        assert!(!changed);
+        assert_eq!(again, out);
+        // Merged beside what the section holds, the rest of the file kept.
+        let have = "# board\nrealization:\n  nodes:\n    g: { deadline_policy: { p: abort } }\noverrides: {}\n";
+        let (out, _) = merge_platform_entries(have, &m.platform).unwrap();
+        assert_eq!(
+            out,
+            "# board\nrealization:\n  nodes:\n    g:\n      deadline_policy:\n        p: abort\n    h:\n      fault_reaction:\n        scan:\n          mechanism: diagnostics\noverrides: {}\n"
+        );
+        // A different value is a conflict, and nothing is written.
+        let other = "realization: \n  nodes:\n    h:\n      fault_reaction:\n        scan:\n          mechanism: watchdog\n";
+        let e = merge_platform_entries(other, &m.platform).unwrap_err();
+        assert!(e.0.contains("watchdog"), "{e}");
     }
 
     /// Phase 98: an acknowledgement of a renamed rule follows the rename,

@@ -6,6 +6,27 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.41 - 2026-12-10
+
+`migrate` moves a realization key out of the contract instead of leaving
+it there (nano-ros #6232). GRAMMAR_VERSION 0.3.41 (no grammar change);
+workspace version 0.25.0 (API: `migrate::Migration` has a new field,
+`platform`; `migrate::PlatformEntry` and `migrate::merge_platform_entries`
+are new).
+
+- **`contract-realization` deletes what it reports.** A detection
+  mechanism (`fault_reaction.mechanism`), a supervision's `mechanism`,
+  `early` and `resume`, and a miss's `action` are refused in a contract
+  since v0.3.36, yet `migrate` only reported them, so a migrated contract
+  still did not parse. Each is now deleted (a mapping it leaves empty goes
+  with it) and returned in `Migration::platform` as the entry for each
+  target's platform file. `merge_platform_entries` writes them under the
+  platform file's `realization:`: it keeps an entry already stated with
+  the same value and refuses, writing nothing, on a different one. A
+  caller that knows no platform file prints them
+  (`PlatformEntry::as_flow`); a target that states none is reported by
+  the checker as `realization-unstated`.
+
 ## v0.3.40 - 2026-12-10
 
 Stage F1a of `docs/design/contract-semantics.md` (the key-by-key audit) and

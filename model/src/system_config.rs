@@ -697,6 +697,7 @@ pub fn migrate_system_toml_str(src: &str) -> Result<Migration, MigrateError> {
         output,
         edits,
         skipped,
+        platform: Vec::new(),
     })
 }
 
