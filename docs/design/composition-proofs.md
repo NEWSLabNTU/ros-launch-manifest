@@ -1,0 +1,179 @@
+# Composition rules, proved against the definitions
+
+Status: stage F5 of [contract-semantics.md](contract-semantics.md). Each rule
+`contract-theory.md` uses to compose a quantity along a route is stated here as
+a theorem over the definitions of contract-semantics.md section 4.3, with its
+assumptions and a written proof (open question 1 there: written proofs first,
+mechanised only where these prove fragile). A rule is **proved** when the
+derivation's number is an upper bound the definition guarantees under the
+stated assumptions, **conservative** when it is an upper bound but not the
+least one, and **not composable** when no sound rule over the declared bounds
+exists.
+
+Notation follows section 4.3: σ is a timed trace; `pub(T, m, t)`,
+`recv(N, E, m, t)`; a node path P has trigger inputs, outputs, and its bound
+`max_latency` L(P), the take-to-publish response time of one activation
+(queueing in the executor included). A hop's transport bound is T(e), the
+`max_transport` of the link the subscriber names (0 for none). A timer path has
+nominal period P and release jitter J, a target fact (2.3 rule 6).
+
+## Summary
+
+| Rule (contract-theory.md) | Status | Theorem |
+|---|---|---|
+| Series latency: sum of hop and path bounds | Proved | 1 |
+| Timer boundary: period plus jitter | Proved | 2 |
+| Fork-join with `sync:`: max over branches | Proved | 3 |
+| Fan-in without `sync:`: max over branches | Conservative | 3 |
+| Rate propagation: sum without `sync:`, min with it | Proved (long-run rates) | 4 |
+| Drop along a series route: sum of `max` over a common window | Proved, 1:1 forwarding | 5 |
+| Drop at a resampling node (timer, `sync:`) | Not composable | 5 |
+| `max_consecutive` along a route | Not composable | 5 |
+| Data age along a route | Proved | 6 |
+| FTTI: fdti + frti ≤ ftti | Definition | 7 |
+| Appendix A (Bernoulli, Poisson) | Estimator, non-normative | none |
+
+## Assumptions
+
+- **A1 (bounds hold).** Every hop and path on the route satisfies its own
+  bound in σ: each take of a message on hop e is within T(e) of its publish,
+  each activation of P publishes within L(P) of its take.
+- **A2 (no loss of the message composed).** Latency and age compose for a
+  message that is delivered. Loss is `drop`'s subject, composed separately
+  (theorem 5); a lost message has no latency, and the next one that is
+  delivered starts its own.
+- **A3 (causality).** A node's output "reflects" an input change iff the
+  activation that publishes it took a message carrying the change, directly
+  or through a sampled cache read.
+
+## Theorem 1: series latency
+
+*Statement.* For an event-triggered route N₀ →e₁→ N₁ → … →e_k→ N_k, an input
+change at t₀ that N₀'s path P₀ takes is reflected in N_k's output by
+t₀ + L(P₀) + Σᵢ (T(eᵢ) + L(Pᵢ)).
+
+*Proof.* By induction on k. For k = 0, A1 gives the publish within L(P₀) of
+the take. Suppose N_{k−1} publishes the reflecting message m at
+t ≤ t₀ + L(P₀) + Σ_{i<k} (T(eᵢ) + L(Pᵢ)). By A1 and A2, N_k takes m by
+t + T(e_k); its path P_k is triggered by that take (event-triggered route), so
+it publishes within L(P_k). By A3 that output reflects the change. ∎
+
+The derivation's per-path attribution (phase 67) charges L of the path that
+produced the traversed output, which is what the theorem uses; the node-wide
+maximum it charged before is an upper bound and was conservative.
+
+## Theorem 2: a timer boundary
+
+*Statement.* If N's path P is timer-triggered with period P and release jitter
+J, and reads its input from a sampled cache, then a value written into the
+cache at t is reflected in an output of P by t + P + J + L(P).
+
+*Proof.* Nominal releases are at kP + φ; the actual release of tick k lies in
+[kP + φ, kP + φ + J] (definition of J). Let k be the least index with
+kP + φ ≥ t; then kP + φ < t + P, so tick k is released by t + P + J. Tick k
+reads the cache after t, so it reads the value (or a newer one, which also
+reflects the change under A3), and publishes within L(P) (A1). If some
+earlier tick k−1 is released late, after t, it reads the value sooner, which
+only shortens the bound. ∎
+
+Without a stated J the bound is unverified (2.3 rule 3), never taken as J = 0.
+
+## Theorem 3: fork-join and fan-in
+
+*Statement.* Let a change at t₀ reach node N over branches b₁ … b_n, each
+bounded by B_j (theorems 1 and 2). (a) If N's path has `sync:`, its output
+reflects the change by t₀ + max_j B_j + L(P). (b) Without `sync:`, the first
+output reflecting the change is by t₀ + min_j B_j + L(P); the derivation's
+max_j B_j + L(P) is an upper bound of it.
+
+*Proof.* (a) A synchronised path emits once per matched set, so the first
+output containing every branch's reflecting message is no earlier than the
+last arrival, and by A1 no later than max_j B_j + L(P) after t₀. (b) Without
+`sync:` each arrival triggers the path, so the earliest arrival, by
+min_j B_j, triggers an output that reflects the change; min ≤ max. ∎
+
+The fan-in case is therefore *conservative*: correct, not tight. It is kept
+because the requirement is per route (contract-semantics 4.3), and a route
+names one branch.
+
+## Theorem 4: rate propagation
+
+*Statement.* Over any interval [0, τ), the number of activations of an
+input-triggered path without `sync:` is the sum of the messages it takes on
+its inputs; with `sync:` it is at most the minimum over its inputs. Hence the
+long-run rates are the sum and the minimum of the input rates (where they
+exist), and several publishers on one topic add.
+
+*Proof.* Without `sync:`, a subscription callback runs once per message taken
+on each topic it is registered for, so activations = Σ takes. With `sync:` an
+output requires one message from each input in a matched set and consumes
+them, so activations ≤ min takes. Several independent publishers each
+contribute their own publishes to the topic's count. Dividing by τ and taking
+the limit gives the rates. ∎
+
+A `once`, `aperiodic` or cyclic contributor has no rate the contract
+determines; any such contributor makes the derivation `Unknown`, never 0
+(`types::consequence`).
+
+## Theorem 5: drop along a route
+
+Definition (4.3): a stream satisfies `drop { max: N, in: W }` iff in every W
+consecutive messages at most N are lost.
+
+*Statement (series, 1:1 forwarding).* Let hops e₁ … e_k carry one message
+stream end to end, each node forwarding every message it takes exactly once
+(an input-triggered path with one input and no `sync:`). If each hop satisfies
+`{ max: Nᵢ, in: W }` with a common W, the route satisfies
+`{ max: Σᵢ Nᵢ, in: W }` measured in source messages.
+
+*Proof.* Take any W consecutive source messages. Hop e₁ sees all of them and
+loses at most N₁. Hop eᵢ sees a subsequence of them, which is a set of at most
+W consecutive messages of the stream eᵢ carries (forwarding keeps order and
+drops only what an earlier hop lost), so by its bound it loses at most Nᵢ of
+them. A source message is lost end to end iff some hop lost it; by the union
+bound at most Σᵢ Nᵢ are. ∎
+
+*Not composable.* (i) At a resampling node (a timer reading a cache, or a
+`sync:` path) output messages do not correspond to input messages, so a loss
+upstream is not a loss downstream and the window does not transfer; the
+chain's `drop` is then the downstream topic's own. (ii) `max_consecutive`:
+runs at different hops can interleave, so no bound on the route's longest run
+follows from the hops' K alone beyond the window bound above (a run of length
+r in one window implies r ≤ Σ Nᵢ). `drop-tightness` therefore compares only
+`max`/`in` (contract-theory.md), and a route's `max_consecutive` is judged at
+run time only.
+
+## Theorem 6: data age
+
+Definition (4.3): `max_age` at subscriber (N, E) bounds t − stamp(m) for every
+take recv(N, E, m, t).
+
+*Statement.* Along a route whose stamps are carried (a node republishes the
+stamp it took), age at the last subscriber is at most the source's age at
+publish plus Σ over hops of T(eᵢ) and over intermediate paths of their
+traversal bound (L for an event-triggered path; P + J + L for a timer path,
+theorem 2), plus, for each sampled hop, the producer's longest gap between two
+publishes, 1/f + tol (`min_rate`, 4.3).
+
+*Proof.* The stamp is fixed at the source, so age grows exactly by the time
+between the source publish and the take. Theorems 1 and 2 bound that time for
+the message that carries the stamp. At a sampled hop the cache may hold a
+value published up to one inter-publish gap before the read, which the
+`min_rate` definition bounds by 1/f + tol. Summing gives the bound. ∎
+
+## Theorem 7: fault tolerance time
+
+`hazards.ftti` is defined (4.3) as fdti + frti ≤ ftti, with fdti the fastest
+reacting detector's bound and frti the reaction walk (theorems 1 and 2 over
+reaction edges) plus the safe state's settle. There is nothing to prove beyond
+theorems 1 and 2: the checker's `fault-reaction-time` is that inequality.
+
+## What this changes
+
+- `contract-theory.md` cites these theorems; Appendix A is marked
+  non-normative (register K1, K3).
+- A rule marked *conservative* stays; a future tighter rule must prove itself
+  here first.
+- `drop-tightness`'s scope check is sound only under theorem 5's 1:1
+  forwarding; on a route through a resampling node it compares numbers that
+  do not compose, and should skip that route (register K5's clause set).

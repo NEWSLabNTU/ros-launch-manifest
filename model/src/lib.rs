@@ -2430,15 +2430,12 @@ pub struct TopicContract {
     pub sources: BTreeMap<String, ValueSource>,
 }
 
-/// Drop budget, resolved to a fraction (the manifest's `N / W` form is
-/// normalized by the resolver).
+/// Drop budget: `drop: { max, in, max_consecutive }` as the window bound
+/// contract-semantics.md 4.3 defines. A model older than v0.3.37 carried a
+/// `max_drop_rate` fraction instead; it is ignored on read, and the window is
+/// then absent (unmonitored).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DropContract {
-    /// `max / window` as a fraction in `[0, 1]`, kept for readers of older
-    /// models. Not the bound's meaning: `drop` is a window bound
-    /// (contract-semantics.md 4.3), read from `max` and `window`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_drop_rate: Option<f64>,
     /// At most this many lost in every window of `window` consecutive
     /// messages (`drop: { max, in }`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

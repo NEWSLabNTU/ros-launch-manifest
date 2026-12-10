@@ -239,6 +239,23 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K11 | `links.<n>.max_transport` | One key holds both the designed bound (kind `Requirement`) and the measured value (`source: { measured }`, required by `link-unsourced`); once measured the intent is gone, and a link measured at 12 ms where 5 ms was designed reads as a 12 ms bound with no finding | 2.4 (2), 4.3 `links.<n>` |
 | K12 | Target facts written in the contract | A timer's `jitter` (measured release jitter), and any bound in map form with `source: { measured }` (a link's transport, a path's `max_latency`, a `max_age`) hold for the board they were measured on, yet the contract is read for every target; a nano-ros image for another board inherits them as if they were its own | 2.1 value kinds, 2.3 rule 6 |
 
+### 5.4 Register status
+
+| # | Status |
+|---|---|
+| K1 | Fixed (play_launch, rlm v0.3.37): the run-time monitor judges the window bound per subscription; `contract-theory.md` Appendix A marked non-normative |
+| K2 | Fixed (play_launch): `drop-consecutive-runtime` |
+| K3 | Closed: Appendix A is an estimator, non-normative; the sound composition is [composition-proofs.md](composition-proofs.md) theorem 5 |
+| K4 | Fixed (v0.3.37): `types::consequence::sampling_cost_ms`, called by `derive` and the resolver |
+| K5 | `drop-tightness`: one clause set, `check::rules::drop_tightness::judge_route` (v0.3.38), with theorem 5's sum clause. `consistency` stays the consumer's alone (rlm registers no rule of that id), so there is no split left |
+| K6 | Closed with K9: the tolerance is a target fact; without one the bound is unverified |
+| K7 | Conforms; kept as suite cases |
+| K8 | Closed: 4.3 defines it; composition-proofs.md theorems 1 to 3 prove the derivation sound |
+| K9 | Fixed (play_launch): a gap bound, `1 / min_rate` plus the producing timer's jitter, on every publish and on silence |
+| K10 | Fixed (v0.3.37): `types::consequence::effective_topic_rate` |
+| K11 | Fixed (v0.3.37): `measured.links` in the platform file, `judge_links_on_target` |
+| K12 | Fixed (v0.3.37): `measured:` in the platform file; a contract's observations deprecated, reported by `migrate` |
+
 ## 6. Plan
 
 | Stage | Work | Exit criterion |
@@ -249,7 +266,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | F2 | `static.md`; the oracle for the relational class | Differential test green on the corpus |
 | F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Every rule of both repositories classified; each relational or arithmetic one covered |
 | F4 | `dynamic.md`; trace-property tests for every monitor | Every key of 4.3 has a test |
-| F5 | Prove or correct the composition rules of `contract-theory.md` against 4.3 | Each rule cites its proof or is marked conservative |
+| F5 | Prove or correct the composition rules of `contract-theory.md` against 4.3 | Done: [composition-proofs.md](composition-proofs.md) |
 | F6 | Close the register; turn the suite on in play_launch and nano-ros CI | No open entry without a recorded deviation and a target release |
 
 F0 comes first because the `drop` and `max_latency` definitions decide what F4 and F5 prove.

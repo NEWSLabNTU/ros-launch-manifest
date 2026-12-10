@@ -352,13 +352,16 @@ the route on the global graph, across scopes. Only `max` / `in` is
 compared: consecutive runs reset at periodic nodes, so `max_consecutive`
 does not compose this way.
 
-**Runtime monitoring** handles composition — it depends on actual
-transport conditions (burstiness, congestion) that cannot be proven
-statically. The runtime rule engine checks the observed delivery ratio
-against `drop.max`; `max_consecutive` checking and burstiness
-detection are designed but not yet implemented. See
-[Burstiness](#burstiness) for the detection metrics and Appendix A for
-the underlying theory.
+**What `drop` means** is defined once, in
+[design/contract-semantics.md](design/contract-semantics.md) section 4.3: in
+every window of `in` consecutive messages at most `max` are lost, and no run
+of more than `max_consecutive` is lost. It is a deterministic weakly-hard
+bound, not a probability. Runtime monitoring judges exactly that, per
+subscriber and per window (play_launch's `drop-rate-runtime` and
+`drop-consecutive-runtime`). The ratio $d = n/w$ used above is the bound's
+long-run consequence, which is all the static rate check needs. See
+[Burstiness](#burstiness) for the detection metrics and Appendix A for the
+estimators.
 
 ### Composition Summary
 
@@ -526,9 +529,11 @@ event chain.
 **Rate-drop check**: if T1 has `rate: 10` and subscriber B has
 `min_rate: 9`: effective delivery = $10 \times (1 - 0.03) = 9.7$ Hz ≥ 9. Passes.
 
-**Runtime monitoring** observes actual E2E drop rates and checks them
-against the scope's $d_s = 0.10$ and its `max_consecutive` (if
-declared). See [Burstiness](#burstiness) and Appendix A for the theory.
+**Runtime monitoring** judges each topic's own bound per subscriber: at
+most `max` lost in every window of `in`, and no run over
+`max_consecutive`. An event chain's end-to-end `drop` is not monitored at
+run time yet. See [Burstiness](#burstiness), and Appendix A for the
+(non-normative) estimators.
 
 ### Partial Decomposition
 
@@ -975,12 +980,14 @@ for the detailed metric formulas.
 
 ## Appendix A: Drop Composition Theory
 
-The formulas below describe the theoretical relationships between
-per-topic drop rates and chain-level behavior. They are the design
-basis for **runtime** drop analysis and alerting (not yet implemented —
-the current runtime engine checks the observed delivery ratio only) and
-are not used by the static checker, which only validates local
-consistency.
+**Non-normative.** This appendix models loss as independent Bernoulli
+trials. That is an *estimator*: it says whether a link is likely to meet a
+`drop` bound when no run lengths have been measured. It is not what `drop`
+means, which is the deterministic window bound of
+[design/contract-semantics.md](design/contract-semantics.md) section 4.3,
+and no checker or monitor reads these formulas (register K1 and K3 there).
+A composition rule over window bounds, if one is adopted, is stated and
+proved there (stage F5), not here.
 
 ### A.1 Delivery Rate Composition
 

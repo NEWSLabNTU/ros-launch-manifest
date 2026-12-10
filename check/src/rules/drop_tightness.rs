@@ -15,7 +15,7 @@
 use super::ValidationRule;
 use crate::{CheckContext, graph::DataflowGraph};
 use petgraph::{Direction, graph::NodeIndex};
-use ros_launch_manifest_types::{Manifest, OptBound};
+use ros_launch_manifest_types::{DropCount, Manifest, OptBound};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 pub struct DropTightnessRule;
@@ -34,31 +34,71 @@ impl ValidationRule for DropTightnessRule {
                 ros_launch_manifest_types::EffectiveTrigger::Input(eps) => eps,
                 _ => Vec::new(),
             };
-            for topic in route_topics(manifest, graph, &inputs, &path.output) {
-                let Some(part) = manifest.topics[&topic]
-                    .drop
-                    .as_ref()
-                    .and_then(|d| d.max_count.count_per())
-                else {
-                    continue;
-                };
-                if part.drop_rate() > whole.drop_rate() {
-                    ctx.warning(
-                        self.id(),
-                        &format!("event_chains.{path_name}.drop"),
-                        format!(
-                            "event chain '{path_name}' permits a loss of {whole} ({:.2}%) end to \
-                             end, but topic '{topic}' on its route permits {part} ({:.2}%) on \
-                             one hop: a part looser than the whole. Tighten \
-                             `topics.{topic}.drop` or loosen the event chain's",
-                            whole.drop_rate() * 100.0,
-                            part.drop_rate() * 100.0
-                        ),
-                    );
-                }
+            let parts: Vec<(String, DropCount)> =
+                route_topics(manifest, graph, &inputs, &path.output)
+                    .into_iter()
+                    .filter_map(|topic| {
+                        let part = manifest.topics[&topic]
+                            .drop
+                            .as_ref()
+                            .and_then(|d| d.max_count.count_per())?
+                            .clone();
+                        Some((topic, part))
+                    })
+                    .collect();
+            for finding in judge_route(whole, &parts) {
+                ctx.warning(
+                    self.id(),
+                    &format!("event_chains.{path_name}.drop"),
+                    format!("event chain '{path_name}' {finding}"),
+                );
             }
         }
     }
+}
+
+/// The one clause set of `drop-tightness` (register K5), which rlm's
+/// per-manifest rule and a consumer's merged-graph rule both call.
+/// `whole` is an event chain's end-to-end `drop`, `parts` the `drop` of each
+/// topic on its route. Returns one message tail per finding, to follow
+/// "event chain '<name>' ".
+///
+/// Two clauses, from composition-proofs.md theorem 5 (the union bound over a
+/// common window, sound for a route that forwards each message once):
+/// - a part looser than the whole: one hop alone may lose more than the
+///   whole chain permits;
+/// - otherwise, parts whose rates sum past the whole: the hops together may.
+///   The bound is then not guaranteed by its parts, though a run may still
+///   meet it.
+pub fn judge_route(whole: &DropCount, parts: &[(String, DropCount)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (topic, part) in parts {
+        if part.drop_rate() > whole.drop_rate() {
+            out.push(format!(
+                "permits a loss of {whole} ({:.2}%) end to end, but topic '{topic}' on its \
+                 route permits {part} ({:.2}%) on one hop: a part looser than the whole. \
+                 Tighten `topics.{topic}.drop` or loosen the event chain's",
+                whole.drop_rate() * 100.0,
+                part.drop_rate() * 100.0
+            ));
+        }
+    }
+    if out.is_empty() && parts.len() > 1 {
+        let sum: f64 = parts.iter().map(|(_, p)| p.drop_rate()).sum();
+        if sum > whole.drop_rate() + 1e-12 {
+            let names: Vec<&str> = parts.iter().map(|(t, _)| t.as_str()).collect();
+            out.push(format!(
+                "permits a loss of {whole} ({:.2}%) end to end, but the topics on its route \
+                 ({}) together permit {:.2}%: a message lost on any hop is lost end to end, \
+                 so their bounds do not guarantee the whole. Tighten their `drop:` or loosen \
+                 the event chain's",
+                whole.drop_rate() * 100.0,
+                names.join(", "),
+                sum * 100.0
+            ));
+        }
+    }
+    out
 }
 
 /// The key under `topics:` that `name` (a path's input or output) names:
@@ -130,4 +170,49 @@ fn route_topics(
         }
     }
     topics
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(n: u32, w: u32) -> DropCount {
+        DropCount { n, w }
+    }
+
+    #[test]
+    fn a_part_looser_than_the_whole_is_reported_alone() {
+        let f = judge_route(
+            &c(1, 10),
+            &[("/a".into(), c(2, 10)), ("/b".into(), c(1, 100))],
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("topic '/a'") && f[0].contains("part looser"),
+            "{f:?}"
+        );
+    }
+
+    /// composition-proofs.md theorem 5: each hop within the whole, but
+    /// together past it, is not guaranteed by its parts.
+    #[test]
+    fn parts_that_sum_past_the_whole_are_reported() {
+        let f = judge_route(
+            &c(1, 10),
+            &[("/a".into(), c(1, 20)), ("/b".into(), c(1, 15))],
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].contains("together permit 11.67%"), "{f:?}");
+    }
+
+    #[test]
+    fn parts_within_the_whole_together_are_clean() {
+        assert!(
+            judge_route(
+                &c(1, 10),
+                &[("/a".into(), c(1, 20)), ("/b".into(), c(1, 20))]
+            )
+            .is_empty()
+        );
+    }
 }
