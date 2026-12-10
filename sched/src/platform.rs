@@ -270,6 +270,11 @@ pub struct PlatformFile {
     /// Folded into a parsed contract by
     /// [`ros_launch_manifest_types::Manifest::apply_realization`].
     pub realization: Option<ros_launch_manifest_types::realization::Realization>,
+    /// `measured:` (since v0.3.37, contract-semantics.md section 7 decision
+    /// 4): what runs observed on this target -- link transport, timer
+    /// release jitter, path response and data age. Target facts, which a
+    /// contract does not carry because it is read for every target.
+    pub measured: ros_launch_manifest_types::measured::Measured,
 }
 
 /// `supervision:` as written in a platform file.
@@ -306,6 +311,8 @@ struct RawPlatformFile {
     /// are the contract's shapes).
     #[serde(default)]
     realization: Option<serde_yaml_ng::Value>,
+    #[serde(default)]
+    measured: ros_launch_manifest_types::measured::Measured,
 }
 
 fn is_posix(target: &str) -> bool {
@@ -524,6 +531,7 @@ pub fn parse_platform_file_yaml(input: &str) -> Result<PlatformFile, PlatformErr
         overrides,
         supervision,
         realization,
+        measured: raw.measured,
     })
 }
 

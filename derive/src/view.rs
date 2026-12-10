@@ -39,6 +39,8 @@ pub(crate) struct PathFacts {
     pub outputs: Vec<String>,
     pub max_latency_ms: Option<f64>,
     pub max_jitter_ms: Option<f64>,
+    /// A timer trigger's release jitter, ms, where a fact states one.
+    pub timer_jitter_ms: Option<f64>,
     pub miss: Option<MapperMiss>,
 }
 
@@ -128,19 +130,24 @@ impl NodeView {
         let Some(facts) = path.and_then(|name| self.paths.get(name)) else {
             return self.max_latency_ms();
         };
-        let exec = facts.max_latency_ms.unwrap_or(0.0);
-        match facts.timer_rate_hz() {
-            Some(rate_hz) => 1000.0 / rate_hz + exec,
-            None => exec,
-        }
+        facts.max_latency_ms.unwrap_or(0.0) + self.sampling_cost_ms(path)
     }
 
     /// The sampling half of [`NodeView::traversal_latency_ms`]: one period
-    /// for a timer path, 0 otherwise.
+    /// plus the timer's release jitter for a timer path, 0 otherwise. The
+    /// formula is `consequence::sampling_cost_ms`, shared with the resolver
+    /// (register K4).
     pub fn sampling_cost_ms(&self, path: Option<&str>) -> f64 {
         path.and_then(|name| self.paths.get(name))
-            .and_then(|p| p.timer_rate_hz())
-            .map_or(0.0, |rate_hz| 1000.0 / rate_hz)
+            .and_then(|p| {
+                p.timer_rate_hz().map(|rate_hz| {
+                    ros_launch_manifest_types::consequence::sampling_cost_ms(
+                        rate_hz,
+                        p.timer_jitter_ms,
+                    )
+                })
+            })
+            .unwrap_or(0.0)
     }
 }
 
@@ -332,6 +339,7 @@ fn path_facts(name: &str, pc: &PathContract) -> PathFacts {
         outputs: pc.output.clone(),
         max_latency_ms: pc.max_latency_ms,
         max_jitter_ms: pc.max_jitter_ms,
+        timer_jitter_ms: pc.timer_jitter_ms,
         miss: pc.miss.clone(),
     }
 }

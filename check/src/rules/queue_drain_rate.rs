@@ -27,6 +27,7 @@ impl ValidationRule for QueueDrainRateRule {
     }
 
     fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        let rates = crate::rates::topic_rates(manifest);
         for (node_name, node) in &manifest.nodes {
             let queue_subs: Vec<&str> = node
                 .subscribers
@@ -44,7 +45,7 @@ impl ValidationRule for QueueDrainRateRule {
                 .iter()
                 .filter_map(|ep| {
                     super::endpoint_topic::topic_for_sub(manifest, node_name, ep)
-                        .and_then(|(_, t)| t.rate_hz)
+                        .and_then(|(name, _)| rates.get(name).copied().flatten())
                 })
                 .sum();
             if producer_rate_sum <= 0.0 {

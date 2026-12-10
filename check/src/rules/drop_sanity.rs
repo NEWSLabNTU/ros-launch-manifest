@@ -45,8 +45,9 @@ impl ValidationRule for DropSanityRule {
 
         // (c) For each topic with rate_hz and drop, check that effective delivery
         // rate satisfies all subscribers' min_rate_hz
+        let rates = crate::rates::topic_rates(manifest);
         for (topic_name, topic) in &manifest.topics {
-            let topic_rate = match topic.rate_hz {
+            let topic_rate = match rates.get(topic_name).copied().flatten() {
                 Some(r) => r,
                 None => continue,
             };

@@ -6,6 +6,36 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.37 - 2026-12-10
+
+The first conformance fixes of `docs/design/contract-semantics.md`'s register,
+and the split of a target's facts out of the contract (section 7, decision
+4). GRAMMAR_VERSION 0.3.37; workspace version 0.21.0 (API: `PlatformFile`
+gains `measured`, `DropContract` gains `max` and `window`, the `links` rule
+is the function `judge_links_on_target`).
+
+- **One computation of each consequence (K4, K10).** `types::consequence`
+  holds the topic-rate derivation (`derive_topic_rates` over a `RateGraph`)
+  and the sampling cost (`sampling_cost_ms`, one period plus the timer's
+  release jitter). `derive`'s sampling cost now adds the jitter the model
+  carries, as the resolver's did. The per-manifest rules `sync-feasibility`,
+  `rate-hierarchy`, `drop-sanity` and `queue-drain-rate` read the rate the
+  manifest derives from its timers; a written `rate` is read only where
+  nothing derives one (`effective_topic_rate`).
+- **`measured:` in the platform file (K11, K12).** Link transport, timer
+  release jitter, path response and data age, as observed on that target
+  (`types::measured::Measured`). A contract's `source: { measured: { ... } }`
+  on any bound, and a timer's `jitter`, are `deprecated-spelling`; `migrate`
+  reports each (`contract-measured`) with the platform-file entry to write.
+- **Links judged per target.** `link-unsourced` (no measurement on this
+  target: unverified) and the new `link-measured-exceeds` (fact against
+  design) are emitted by `check::judge_links_on_target(manifest, target,
+  measured)`; the per-manifest checker no longer judges links. A contract's
+  deprecated observation still counts for one release.
+- **The model carries `drop`'s window** (`DropContract::{max, window}`), so a
+  run-time monitor can judge `drop: { max, in }` as a window bound;
+  `max_drop_rate` stays for older readers.
+
 ## v0.3.36 - 2026-12-06
 
 play_launch phase 107 at R+1 and R+2 in one release, by decision, as S3

@@ -1,0 +1,136 @@
+//! What runs measured on one target (contract-semantics.md 2.3 rule 6,
+//! section 7 decision 4, register K11 and K12).
+//!
+//! A measurement holds for the target it was taken on, while one contract is
+//! built for every target, so measurements live in the target's platform
+//! file under `measured:`, never in the contract. Each entry is the raw
+//! observation: no margin, since a margin is a design choice and belongs to
+//! the designed bound in the contract.
+//!
+//! ```yaml
+//! measured:
+//!   links:  { host_serial:    { max: 46.42ms, n: 4800, run: play_log/2026-12-10_10-00 } }
+//!   timers: { /ctrl/loop/tick: { jitter: 1.8ms, n: 9000, run: ... } }
+//!   paths:  { /ctrl/loop/tick: { max: 3.1ms, n: 9000, run: ... } }
+//!   ages:   { /ctrl/loop/cmd:  { max: 12ms, n: 9000, run: ... } }
+//! ```
+//!
+//! `timers`, `paths` and `ages` are keyed by `<node>/<path>` or
+//! `<node>/<endpoint>`: the node as a fully qualified name or a bare name,
+//! the same selectors `overrides:` takes; the part after the last `/` is the
+//! path or endpoint.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::duration::Duration;
+
+/// The largest value observed over `n` samples in the named runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observed {
+    pub max: Duration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+}
+
+/// A timer's release jitter observed over `n` ticks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservedJitter {
+    pub jitter: Duration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+}
+
+/// A platform file's `measured:` section.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Measured {
+    /// Link name -> publish-to-take time across it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub links: BTreeMap<String, Observed>,
+    /// `<node>/<path>` -> the timer path's release jitter.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub timers: BTreeMap<String, ObservedJitter>,
+    /// `<node>/<path>` -> take-to-publish response time.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paths: BTreeMap<String, Observed>,
+    /// `<node>/<subscriber>` -> data age at the take.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ages: BTreeMap<String, Observed>,
+}
+
+impl Measured {
+    pub fn is_empty(&self) -> bool {
+        self.links.is_empty()
+            && self.timers.is_empty()
+            && self.paths.is_empty()
+            && self.ages.is_empty()
+    }
+
+    /// Find a `<node>/<leaf>` entry by node FQN, accepting a key written with
+    /// the FQN or with the node's bare name (its last segment).
+    pub fn lookup<'a, T>(
+        map: &'a BTreeMap<String, T>,
+        node_fqn: &str,
+        leaf: &str,
+    ) -> Option<&'a T> {
+        if let Some(v) = map.get(&format!("{node_fqn}/{leaf}")) {
+            return Some(v);
+        }
+        let bare = node_fqn.rsplit('/').next().unwrap_or(node_fqn);
+        map.get(&format!("{bare}/{leaf}"))
+    }
+
+    pub fn timer_jitter_ms(&self, node_fqn: &str, path: &str) -> Option<f64> {
+        Self::lookup(&self.timers, node_fqn, path).map(|o| o.jitter.as_millis_f64())
+    }
+
+    pub fn link_max_ms(&self, link: &str) -> Option<f64> {
+        self.links.get(link).map(|o| o.max.as_millis_f64())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_looks_up_by_fqn_or_bare_name() {
+        let m: Measured = serde_yaml_ng_free_parse(
+            "links: { host_serial: { max: 46.42ms, n: 12, run: r1 } }\n\
+             timers: { loop/tick: { jitter: 2ms } }\n",
+        );
+        assert_eq!(m.link_max_ms("host_serial"), Some(46.42));
+        assert_eq!(m.timer_jitter_ms("/ctrl/loop", "tick"), Some(2.0));
+        assert_eq!(m.timer_jitter_ms("/ctrl/other", "tick"), None);
+    }
+
+    // The types crate has no YAML-to-serde bridge of its own; go through
+    // JSON, which the crate already depends on, by hand-converting.
+    fn serde_yaml_ng_free_parse(yaml: &str) -> Measured {
+        let doc = &yaml_rust2::YamlLoader::load_from_str(yaml).unwrap()[0];
+        serde_json::from_value(to_json(doc)).unwrap()
+    }
+
+    fn to_json(y: &yaml_rust2::Yaml) -> serde_json::Value {
+        use yaml_rust2::Yaml;
+        match y {
+            Yaml::Hash(h) => serde_json::Value::Object(
+                h.iter()
+                    .map(|(k, v)| (k.as_str().unwrap().to_string(), to_json(v)))
+                    .collect(),
+            ),
+            Yaml::Integer(i) => serde_json::json!(i),
+            Yaml::Real(r) => serde_json::json!(r.parse::<f64>().unwrap()),
+            Yaml::String(s) => serde_json::json!(s),
+            _ => serde_json::Value::Null,
+        }
+    }
+}

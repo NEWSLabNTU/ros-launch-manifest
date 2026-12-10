@@ -21,9 +21,10 @@ impl ValidationRule for RateHierarchyRule {
     }
 
     fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        let rates = crate::rates::topic_rates(manifest);
         for (topic_name, topic) in &manifest.topics {
             check_on_demand(self.id(), topic_name, topic, manifest, ctx);
-            let topic_rate = match topic.rate_hz {
+            let topic_rate = match rates.get(topic_name).copied().flatten() {
                 Some(r) => r,
                 None => continue,
             };

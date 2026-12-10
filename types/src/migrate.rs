@@ -381,6 +381,15 @@ pub const REWRITES: &[Rewrite] = &[
         find: contract_realization,
     },
     Rewrite {
+        id: "contract-measured",
+        unit: "K12",
+        since: "0.3.37",
+        from: "<bound>: { duration, source: { measured: { max, n, margin, run } } }; nodes.<n>.paths.<p>.trigger.timer.jitter",
+        to: "the target's platform file: `measured: { links | paths | ages | timers: { ... } }` (by hand); the bound keeps its number as the designed value",
+        when: "never written: reported with the platform-file entry, since the contract does not say which target the run was on",
+        find: contract_measured,
+    },
+    Rewrite {
         id: "rule-id-renamed",
         unit: "98",
         since: "0.3.3",
@@ -2706,6 +2715,98 @@ fn contract_realization(doc: &Doc) -> Vec<Edit> {
     Vec::new()
 }
 
+/// Register K11/K12 (v0.3.37): an observation is a fact of the target the
+/// run was on, and a contract is read for every target. A bound's
+/// `source: { measured: ... }` and a timer's `jitter` are reported with the
+/// platform-file `measured:` entry to write; the bound keeps its number as
+/// the designed value. Never written: the contract does not name the target.
+fn contract_measured(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "contract-measured";
+    fn scalar(y: &Yaml) -> String {
+        match y {
+            Yaml::String(s) | Yaml::Real(s) => s.clone(),
+            Yaml::Integer(i) => i.to_string(),
+            _ => "<as written>".to_string(),
+        }
+    }
+    fn observed(m: &Yaml) -> String {
+        let mut parts = vec![format!("max: {}", scalar(&m["max"]))];
+        if !m["n"].is_badvalue() {
+            parts.push(format!("n: {}", scalar(&m["n"])));
+        }
+        if !m["run"].is_badvalue() {
+            parts.push(format!("run: {}", scalar(&m["run"])));
+        }
+        format!("{{ {} }}", parts.join(", "))
+    }
+    fn entry(p: &[&str], v: &Yaml) -> Option<String> {
+        let n = p.len();
+        let last = *p.last()?;
+        if last == "jitter" && n == 7 && p[0] == "nodes" && p[2] == "paths" && p[4] == "trigger" {
+            return Some(format!(
+                "measured: {{ timers: {{ {}/{}: {{ jitter: {} }} }} }}",
+                p[1],
+                p[3],
+                scalar(v)
+            ));
+        }
+        if last != "source" || v["measured"].is_badvalue() {
+            return None;
+        }
+        let m = &v["measured"];
+        let obs = if m["terms"].is_badvalue() {
+            observed(m)
+        } else {
+            "<one entry per term>".to_string()
+        };
+        let at = &p[..n - 1];
+        Some(match at {
+            ["links", l, "max_transport"] => format!("measured: {{ links: {{ {l}: {obs} }} }}"),
+            ["nodes", node, "paths", path, "max_latency"] => {
+                format!("measured: {{ paths: {{ {node}/{path}: {obs} }} }}")
+            }
+            ["nodes", node, "sub", ep, "max_age"] => {
+                format!("measured: {{ ages: {{ {node}/{ep}: {obs} }} }}")
+            }
+            _ => format!(
+                "a record of the runs beside the platform file (no `measured:` key holds `{}`)",
+                at.join(".")
+            ),
+        })
+    }
+    fn walk(doc: &Doc, level: &[String], path: &mut Vec<String>, y: &Yaml) {
+        let Some(h) = y.as_hash() else { return };
+        for (k, v) in h {
+            let Some(key) = key_str(k) else { continue };
+            if path.is_empty() && matches!(key.as_str(), "acknowledged" | "deviations" | "includes")
+            {
+                continue;
+            }
+            path.push(key);
+            let p: Vec<&str> = path.iter().map(String::as_str).collect();
+            if let Some(e) = entry(&p, v) {
+                let mut full = level.to_vec();
+                full.extend(path.iter().cloned());
+                doc.skip(
+                    ID,
+                    &full.join("."),
+                    &format!(
+                        "an observation is a fact of the target the run was on: write `{e}` \
+                         in that target's platform file by hand, then delete it here (a \
+                         bound keeps its number as the designed value)"
+                    ),
+                );
+            }
+            walk(doc, level, path, v);
+            path.pop();
+        }
+    }
+    for (level, y) in manifest_levels(doc) {
+        walk(doc, &level, &mut Vec::new(), &y);
+    }
+    Vec::new()
+}
+
 /// A link name derived from `base`, not yet taken in `taken`.
 fn fresh_link_name(base: &str, taken: &mut HashSet<String>) -> String {
     let base: String = base
@@ -4937,9 +5038,47 @@ nodes:
             "{:?}",
             m.edits
         );
-        assert_eq!(m.skipped.len(), 1, "{:?}", m.skipped);
-        assert!(m.skipped[0].contains("paths.kept"), "{:?}", m.skipped);
+        // The jitter is a target fact (K12), reported separately.
+        let timer: Vec<_> = m
+            .skipped
+            .iter()
+            .filter(|s| s.starts_with("timer-param-read"))
+            .collect();
+        assert_eq!(timer.len(), 1, "{:?}", m.skipped);
+        assert!(timer[0].contains("paths.kept"), "{:?}", m.skipped);
+        assert!(
+            m.skipped.iter().any(|s| s.starts_with("contract-measured")
+                && s.contains("measured: { timers: { n/tick: { jitter: 2ms } } }")),
+            "{:?}",
+            m.skipped
+        );
         assert!(!run(&m.output).changed());
+    }
+
+    /// Register K11/K12: a bound's observations and a timer's jitter are
+    /// reported with the platform-file `measured:` entry, never written.
+    #[test]
+    fn contract_measured_is_reported_with_the_platform_entry() {
+        let src = "version: 1\nlinks:\n  ser:\n    max_transport: { duration: 56ms, source: { measured: { max: 46.42ms, n: 12, margin: 0.2, run: r1 } } }\nnodes:\n  n:\n    sub:\n      a: { max_age: { duration: 30ms, source: { measured: { max: 25ms, margin: 0.2 } } } }\n";
+        let m = run(src);
+        assert_eq!(m.output, src, "nothing is written");
+        let got: Vec<_> = m
+            .skipped
+            .iter()
+            .filter(|s| s.starts_with("contract-measured"))
+            .collect();
+        assert_eq!(got.len(), 2, "{:?}", m.skipped);
+        assert!(
+            got.iter()
+                .any(|s| s
+                    .contains("measured: { links: { ser: { max: 46.42ms, n: 12, run: r1 } } }")),
+            "{got:?}"
+        );
+        assert!(
+            got.iter()
+                .any(|s| s.contains("measured: { ages: { n/a: { max: 25ms } } }")),
+            "{got:?}"
+        );
     }
 
     /// play_launch phase 107 B: an input's `min_interarrival` moves under

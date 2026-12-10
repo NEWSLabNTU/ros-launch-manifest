@@ -2672,7 +2672,9 @@ fn test_registry_has_no_placeholder_rules() {
         !ids.iter().any(|id| id == "consistency"),
         "the no-op `consistency` rule must not be registered: {ids:?}"
     );
-    assert_eq!(ids.len(), 20, "registered rules: {ids:?}");
+    // 19 since v0.3.37: links are judged per target
+    // (`judge_links_on_target`), not per manifest.
+    assert_eq!(ids.len(), 19, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();
@@ -2713,8 +2715,8 @@ services:
     );
 }
 
-/// v0.3.4 (play_launch phase 97): a link with no `source:` is
-/// `link-unsourced`; a subscriber that names a sourced link is not. A
+/// v0.3.4 (play_launch phase 97): a link with no measurement is
+/// `link-unsourced`; a subscriber that names a measured link is not. A
 /// subscriber's own `max_transport` (the info `transport-inline` from
 /// v0.3.4, `deprecated-spelling` at v0.3.16) is refused since v0.3.17.
 #[test]
@@ -2735,10 +2737,17 @@ nodes:
 topics:
   /t: { type: T, pub: [p/out], sub: [a/in, b/in] }
 "#;
+    // Since v0.3.37 a link is judged per target (register K11): the
+    // per-manifest checker has none and says nothing; on a target with no
+    // measurement the bound is unverified, and the deprecated contract-side
+    // observation still counts for one release.
     let d = all_diags(yaml);
-    let unsourced: Vec<_> = d.iter().filter(|l| l.contains("link-unsourced")).collect();
-    assert_eq!(unsourced.len(), 1, "{d:?}");
-    assert!(unsourced[0].contains("'bare'"), "{d:?}");
+    assert!(!d.iter().any(|l| l.contains("link-unsourced")), "{d:?}");
+    let m = ros_launch_manifest_types::parse_manifest_str(yaml).unwrap();
+    let t = ros_launch_manifest_check::judge_links_on_target(&m, "posix", &Default::default());
+    assert_eq!(t.len(), 1, "{t:?}");
+    assert_eq!(t[0].rule_id, "link-unsourced");
+    assert!(t[0].message.contains("'bare'"), "{t:?}");
     let inline = yaml.replace(
         "  b:\n    sub: { in: { link: bare } }\n",
         "  b:\n    sub: { in: { link: bare } }\n  c:\n    sub: { in: { max_transport: 3ms } }\n",

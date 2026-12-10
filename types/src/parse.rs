@@ -1465,6 +1465,14 @@ fn parse_source(v: &Yaml, ctx: &str) -> Result<BudgetSource, ParseError> {
             }
             let mctx = &format_path(ctx, "source.measured");
             reject_unknown_keys(body, mctx, Context::Measured)?;
+            note_deprecated(
+                format_path(ctx, "source"),
+                "source: { measured: { ... } }",
+                "the number alone here, the observations under `measured:` in the target's platform file",
+                "observations hold for the target they were taken on, and a contract is read \
+                 for every target; the bound keeps its value as the designed one \
+                 (contract-semantics.md, register K11 and K12)",
+            );
             let margin = yaml_f64(body, "margin", mctx)?.ok_or_else(|| {
                 field_err(
                     mctx,
@@ -4229,6 +4237,16 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
                         1000.0 / rate_hz
                     ),
                 ));
+            }
+            if jitter.is_some() {
+                note_deprecated(
+                    format_path(ctx, "trigger.timer.jitter"),
+                    "trigger.timer.jitter",
+                    "measured.timers.<node>/<path>.jitter",
+                    "a timer's release jitter is a fact of the target it runs on, and a \
+                     contract is read for every target: state it in that target's platform \
+                     file under `measured:` (contract-semantics.md, register K12)",
+                );
             }
             Ok(Some(Trigger::Timer { rate_hz, jitter }))
         }

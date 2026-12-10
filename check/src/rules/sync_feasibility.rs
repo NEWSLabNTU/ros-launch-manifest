@@ -8,10 +8,10 @@
 //! slowest input's period — otherwise the collect-until-timeout window
 //! always expires before the slowest input can contribute.
 //!
-//! Only checkable when at least one input endpoint's topic declares
-//! `rate_hz` — with no declared rates, there is nothing to compare
-//! against (silently skipped, not an error: rate declaration is
-//! optional).
+//! Each input's rate is the one the manifest derives from its timers
+//! (`crate::rates`); a written `rate` is read only where nothing derives
+//! one (register K10: a written consequence is never an input). With no
+//! rate for any input there is nothing to compare against.
 
 use super::ValidationRule;
 use crate::{CheckContext, graph::DataflowGraph};
@@ -25,6 +25,7 @@ impl ValidationRule for SyncFeasibilityRule {
     }
 
     fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        let topic_rates = crate::rates::topic_rates(manifest);
         for (node_name, node) in &manifest.nodes {
             for (path_name, path) in &node.paths {
                 let Some(sync) = &path.sync else {
@@ -38,7 +39,7 @@ impl ValidationRule for SyncFeasibilityRule {
                     .iter()
                     .filter_map(|ep| {
                         super::endpoint_topic::topic_for_sub(manifest, node_name, ep)
-                            .and_then(|(_, t)| t.rate_hz)
+                            .and_then(|(name, _)| topic_rates.get(name).copied().flatten())
                     })
                     .collect();
                 let Some(slowest_rate) = rates
@@ -107,6 +108,47 @@ mod tests {
         let mut ctx = CheckContext::new();
         SyncFeasibilityRule.check(&manifest, &graph, &mut ctx);
         ctx.diagnostics
+    }
+
+    /// Register K10: the rate comes from the timers, not the written copy.
+    /// The written rates here are wrong on purpose (100 Hz, so a 50 ms window
+    /// would pass); the 2 Hz timer the manifest derives makes it fail.
+    #[test]
+    fn reads_the_derived_rate_not_the_written_one() {
+        let yaml = r#"
+version: 1
+nodes:
+  x:
+    pub:
+      a: {}
+      b: {}
+    paths:
+      fast: { trigger: { timer: { rate: 10Hz } }, output: [a] }
+      slow: { trigger: { timer: { rate: 2Hz } }, output: [b] }
+  fuse:
+    sub:
+      a: {}
+      b: {}
+    pub:
+      out: {}
+    paths:
+      main:
+        trigger: { input: [a, b] }
+        sync:
+          policy: approximate
+          max_interval: 50ms
+        output: [out]
+topics:
+  ta: { type: t, pub: [x/a], sub: [fuse/a], rate: 100Hz }
+  tb: { type: t, pub: [x/b], sub: [fuse/b], rate: 100Hz }
+"#;
+        let warnings = run(yaml);
+        assert_eq!(warnings.len(), 1, "got: {warnings:?}");
+        assert!(
+            warnings[0].message.contains("2Hz"),
+            "{}",
+            warnings[0].message
+        );
     }
 
     #[test]

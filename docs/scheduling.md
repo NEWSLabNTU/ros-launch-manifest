@@ -173,6 +173,31 @@ realization:
       deadline_policy: abort
 ```
 
+Since v0.3.37 a platform file also states what runs measured on its target
+(contract-semantics.md section 7, decision 4). A measurement holds for the
+target it was taken on while one contract is built for every target, so the
+contract keeps the designed bound and the platform file the observation, raw
+and without a margin:
+
+<!-- yaml-check: skip — a fragment of a platform file, which needs its `target:` and scheduling keys -->
+```yaml
+measured:
+  links:                              # links.<name> in the contract
+    host_serial: { max: 46.42ms, n: 4800, run: play_log/2026-12-10_10-00 }
+  timers:                             # <node>/<path>: a timer path's release jitter
+    /control/loop/tick: { jitter: 1.8ms, n: 9000 }
+  paths:                              # <node>/<path>: take to publish
+    /control/loop/tick: { max: 3.1ms, n: 9000 }
+  ages:                               # <node>/<subscriber>: data age at the take
+    /control/loop/odom: { max: 12ms, n: 9000 }
+```
+
+A node is named by FQN or bare name, as in `overrides:`. A consumer judges
+each link on the target (`link-unsourced` where the target measures nothing,
+`link-measured-exceeds` where the measurement is over the designed bound)
+and reads a timer's jitter from here, which replaces a contract's own
+(deprecated) `trigger.timer.jitter`.
+
 `early` and `resume` are read by the contract grammar's own rules
 (`parse_realization_str`), so a value refused in a contract is refused here
 with the same message. A contract wrote these as `fault_reaction.mechanism`,

@@ -2434,9 +2434,18 @@ pub struct TopicContract {
 /// normalized by the resolver).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DropContract {
-    /// Long-run drop fraction in `[0, 1]`.
+    /// `max / window` as a fraction in `[0, 1]`, kept for readers of older
+    /// models. Not the bound's meaning: `drop` is a window bound
+    /// (contract-semantics.md 4.3), read from `max` and `window`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_drop_rate: Option<f64>,
+    /// At most this many lost in every window of `window` consecutive
+    /// messages (`drop: { max, in }`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    /// The window, in messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
     /// Never lose more than this many in a row (runtime-only check).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_consecutive: Option<u32>,

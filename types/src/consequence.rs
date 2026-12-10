@@ -1,0 +1,283 @@
+//! Consequences computed once (contract-semantics.md 4.1, register K4 and
+//! K10).
+//!
+//! A consequence is a value derived from the requirements, the design and
+//! the facts; a contract may write one only as an assertion, which is
+//! compared with the derivation and never read as an input. Two checkers
+//! need these numbers: rlm's per-manifest rules and play_launch's resolver
+//! over the merged graph. Each used to carry its own copy (two sampling-cost
+//! formulas that disagreed on a timer's jitter; a rate derivation in the
+//! resolver only, while rlm's rules read the written rate). Both now call
+//! this module, each describing its graph through [`RateGraph`].
+
+use std::collections::{BTreeMap, HashSet};
+
+use crate::EffectiveTrigger;
+
+/// A topic's publication rate as the graph determines it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DerivedRate {
+    Hz(f64),
+    /// The graph does not determine the rate; the reason is shown to the
+    /// user. Never read as zero.
+    Unknown(&'static str),
+}
+
+impl DerivedRate {
+    pub fn hz(&self) -> Option<f64> {
+        match self {
+            DerivedRate::Hz(hz) => Some(*hz),
+            DerivedRate::Unknown(_) => None,
+        }
+    }
+}
+
+/// The dataflow facts a rate derivation reads. Endpoints are `(node,
+/// endpoint)` pairs; the node key is whatever the implementer uses (a
+/// manifest-local name or a fully qualified name), consistently.
+pub trait RateGraph {
+    /// Every topic the derivation should cover.
+    fn topics(&self) -> Vec<String>;
+    /// The publishers of `topic`; `None` when there is no such topic.
+    fn publishers(&self, topic: &str) -> Option<Vec<(String, String)>>;
+    /// The paths of `node` whose output names `endpoint`; `None` when the
+    /// node has no declaration.
+    fn paths_producing(&self, node: &str, endpoint: &str) -> Option<Vec<String>>;
+    /// A path's trigger and whether it declares `sync:`.
+    fn path(&self, node: &str, path: &str) -> Option<(EffectiveTrigger, bool)>;
+    /// The topic a subscriber endpoint reads.
+    fn sub_topic(&self, node: &str, endpoint: &str) -> Option<String>;
+}
+
+/// Every topic's publication rate, propagated from the timer paths that
+/// start each chain.
+///
+/// - A timer path publishes at its own rate; nothing else creates messages.
+/// - An input-triggered path without `sync:` fires once per message on each
+///   of its inputs, so their rates ADD; with `sync:` it emits one output per
+///   matched set and takes the MIN.
+/// - Several paths or publishers on one topic add: they publish
+///   independently.
+/// - `once`, `aperiodic`, an unclassified path, an undeclared publisher or a
+///   cycle make the rate unknown, and any unknown contributor makes the sum
+///   unknown: a partial sum would be a lower bound presented as a rate.
+pub fn derive_topic_rates(graph: &impl RateGraph) -> BTreeMap<String, DerivedRate> {
+    let mut memo: BTreeMap<String, DerivedRate> = BTreeMap::new();
+    let mut in_progress: HashSet<String> = HashSet::new();
+    for topic in graph.topics() {
+        let r = topic_rate(&topic, graph, &mut memo, &mut in_progress);
+        memo.insert(topic, r);
+    }
+    memo
+}
+
+fn topic_rate(
+    topic: &str,
+    graph: &impl RateGraph,
+    memo: &mut BTreeMap<String, DerivedRate>,
+    in_progress: &mut HashSet<String>,
+) -> DerivedRate {
+    if let Some(cached) = memo.get(topic) {
+        return cached.clone();
+    }
+    if !in_progress.insert(topic.to_string()) {
+        return DerivedRate::Unknown("a cycle in the dataflow graph");
+    }
+    let result = (|| {
+        let Some(publishers) = graph.publishers(topic) else {
+            return DerivedRate::Unknown("no such topic");
+        };
+        if publishers.is_empty() {
+            return DerivedRate::Unknown("no declared publisher");
+        }
+        let mut total = 0.0;
+        for (node, endpoint) in &publishers {
+            let Some(producing) = graph.paths_producing(node, endpoint) else {
+                return DerivedRate::Unknown("a publisher with no node declaration");
+            };
+            if producing.is_empty() {
+                return DerivedRate::Unknown("a publisher endpoint no declared path produces");
+            }
+            for path in producing {
+                match path_rate(node, &path, graph, memo, in_progress) {
+                    DerivedRate::Hz(hz) => total += hz,
+                    unknown => return unknown,
+                }
+            }
+        }
+        DerivedRate::Hz(total)
+    })();
+    in_progress.remove(topic);
+    result
+}
+
+fn path_rate(
+    node: &str,
+    path: &str,
+    graph: &impl RateGraph,
+    memo: &mut BTreeMap<String, DerivedRate>,
+    in_progress: &mut HashSet<String>,
+) -> DerivedRate {
+    let Some((trigger, synchronized)) = graph.path(node, path) else {
+        return DerivedRate::Unknown("a path that is not declared");
+    };
+    match trigger {
+        EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => DerivedRate::Hz(rate_hz),
+        EffectiveTrigger::Timer { .. } => {
+            DerivedRate::Unknown("a timer declaring a non-positive rate")
+        }
+        EffectiveTrigger::Input(endpoints) => {
+            let mut acc: Option<f64> = None;
+            for ep in &endpoints {
+                let Some(t) = graph.sub_topic(node, ep) else {
+                    return DerivedRate::Unknown("a trigger endpoint bound to no topic");
+                };
+                match topic_rate(&t, graph, memo, in_progress) {
+                    DerivedRate::Hz(hz) => {
+                        acc = Some(match acc {
+                            None => hz,
+                            Some(a) if synchronized => a.min(hz),
+                            Some(a) => a + hz,
+                        })
+                    }
+                    unknown => return unknown,
+                }
+            }
+            match acc {
+                Some(hz) => DerivedRate::Hz(hz),
+                None => DerivedRate::Unknown("an input trigger with no endpoints"),
+            }
+        }
+        EffectiveTrigger::Once => DerivedRate::Unknown("a `once` trigger — it fires exactly once"),
+        EffectiveTrigger::Aperiodic => {
+            DerivedRate::Unknown("an `aperiodic` trigger — the contract says nothing about when")
+        }
+        EffectiveTrigger::Unclassified => DerivedRate::Unknown("a path with no declared trigger"),
+    }
+}
+
+/// The rate a rule reads for a topic. The derived rate wins; a written
+/// `rate` is an input only where the graph cannot derive one (an external
+/// publisher, an aperiodic source), and there it is the author's assumption
+/// about something outside the contract. Where both exist the written one
+/// is an assertion, judged by `derivable-rate` / `rate-mismatch`, never read.
+pub fn effective_topic_rate(derived: Option<&DerivedRate>, written: Option<f64>) -> Option<f64> {
+    match derived {
+        Some(DerivedRate::Hz(hz)) => Some(*hz),
+        _ => written,
+    }
+}
+
+/// The sampling cost of a timer boundary: the wait for the next tick, one
+/// period plus the timer's release jitter where a fact states one. Both are
+/// waits on a clock that no priority assignment removes.
+pub fn sampling_cost_ms(rate_hz: f64, jitter_ms: Option<f64>) -> f64 {
+    if rate_hz <= 0.0 {
+        return 0.0;
+    }
+    1000.0 / rate_hz + jitter_ms.unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct G {
+        topics: BTreeMap<String, Vec<(String, String)>>,
+        produces: BTreeMap<(String, String), Vec<String>>,
+        paths: BTreeMap<(String, String), (EffectiveTrigger, bool)>,
+        subs: BTreeMap<(String, String), String>,
+    }
+    impl RateGraph for G {
+        fn topics(&self) -> Vec<String> {
+            self.topics.keys().cloned().collect()
+        }
+        fn publishers(&self, t: &str) -> Option<Vec<(String, String)>> {
+            self.topics.get(t).cloned()
+        }
+        fn paths_producing(&self, n: &str, e: &str) -> Option<Vec<String>> {
+            Some(
+                self.produces
+                    .get(&(n.into(), e.into()))
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        }
+        fn path(&self, n: &str, p: &str) -> Option<(EffectiveTrigger, bool)> {
+            self.paths.get(&(n.into(), p.into())).cloned()
+        }
+        fn sub_topic(&self, n: &str, e: &str) -> Option<String> {
+            self.subs.get(&(n.into(), e.into())).cloned()
+        }
+    }
+
+    fn fan_in(sync: bool) -> G {
+        let mut g = G::default();
+        for (src, hz) in [("a", 10.0), ("b", 20.0)] {
+            g.topics
+                .insert(format!("/{src}"), vec![(src.into(), "out".into())]);
+            g.produces
+                .insert((src.into(), "out".into()), vec!["tick".into()]);
+            g.paths.insert(
+                (src.into(), "tick".into()),
+                (EffectiveTrigger::Timer { rate_hz: hz }, false),
+            );
+            g.subs.insert(("f".into(), src.into()), format!("/{src}"));
+        }
+        g.topics
+            .insert("/f".into(), vec![("f".into(), "out".into())]);
+        g.produces
+            .insert(("f".into(), "out".into()), vec!["p".into()]);
+        g.paths.insert(
+            ("f".into(), "p".into()),
+            (EffectiveTrigger::Input(vec!["a".into(), "b".into()]), sync),
+        );
+        g
+    }
+
+    #[test]
+    fn fan_in_adds_without_sync_and_takes_min_with_it() {
+        assert_eq!(
+            derive_topic_rates(&fan_in(false))["/f"],
+            DerivedRate::Hz(30.0)
+        );
+        assert_eq!(
+            derive_topic_rates(&fan_in(true))["/f"],
+            DerivedRate::Hz(10.0)
+        );
+    }
+
+    #[test]
+    fn unknown_contributor_makes_the_sum_unknown() {
+        let mut g = fan_in(false);
+        g.paths.insert(
+            ("b".into(), "tick".into()),
+            (EffectiveTrigger::Aperiodic, false),
+        );
+        assert!(matches!(
+            derive_topic_rates(&g)["/f"],
+            DerivedRate::Unknown(_)
+        ));
+    }
+
+    #[test]
+    fn written_rate_is_read_only_where_nothing_is_derived() {
+        assert_eq!(
+            effective_topic_rate(Some(&DerivedRate::Hz(10.0)), Some(99.0)),
+            Some(10.0)
+        );
+        assert_eq!(
+            effective_topic_rate(Some(&DerivedRate::Unknown("x")), Some(5.0)),
+            Some(5.0)
+        );
+        assert_eq!(effective_topic_rate(None, None), None);
+    }
+
+    #[test]
+    fn sampling_cost_is_period_plus_jitter() {
+        assert_eq!(sampling_cost_ms(20.0, None), 50.0);
+        assert_eq!(sampling_cost_ms(20.0, Some(2.0)), 52.0);
+        assert_eq!(sampling_cost_ms(0.0, Some(2.0)), 0.0);
+    }
+}
