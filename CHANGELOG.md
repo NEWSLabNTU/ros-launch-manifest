@@ -6,10 +6,36 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.38 - (unreleased)
+## v0.3.38 - 2026-12-10
 
-Parser fixes for the five bugs the L1 grammar fuzzers found
-(`docs/design/lexical.md`, "Fixed in v0.3.38").
+Register fixes K5 and K10 completed, the conformance suite and the
+relational oracle, and the parser fixes the L1 grammar fuzzers found
+(`docs/design/lexical.md`, "Fixed in v0.3.38"). GRAMMAR_VERSION 0.3.38;
+workspace version 0.22.0 (API: `DropContract::max_drop_rate` is removed;
+`check::judge_drop_route` and `check::conformance` are new).
+
+- **`rate-hierarchy` reads only an assumed rate (K10).** Its publisher
+  clause is judged against a written topic rate only where the manifest
+  derives none (`check::rates::assumed_rates`): a publisher's `min_rate`
+  below the rate its own timer produces is a loose bound, not an error. A
+  derived rate is a consumer's to judge (`min-rate-mismatch`,
+  `derived-rate-hierarchy` in play_launch).
+- **`drop-tightness` is one clause set (K5).** `check::judge_drop_route`
+  holds both clauses (a part looser than the whole; the parts' union bound
+  past the whole), for the per-manifest rule and for a consumer's merged
+  graph.
+- **The model's `max_drop_rate` is removed.** `drop` is the window bound
+  `max` of `window` plus `max_consecutive`; an old model's field is ignored
+  on read.
+- **Conformance suite.** `conformance/<case>/{contract.yaml, case.json}`,
+  run by `check::conformance::run_all()`: a consumer runs it at its pinned
+  tag. Eight cases, register K5, K10 and K11.
+- **Relational oracle (stage F2).** The test-only crate `oracle` states the
+  nine relational rules as Datalog; a differential test checks the checker
+  against it (`docs/design/static.md`, which also classifies every rule).
+- **Documents.** `docs/design/composition-proofs.md` (F5) and
+  `docs/design/dynamic.md` (F4: each monitored key's trace property; K13's
+  `max_jitter`, `arrival_curve` and the dwell ceiling now monitored).
 
 - **D1.** A rate literal with a non-ASCII character inside (`5µHz`, a
   no-break space before `Hz`) is refused instead of panicking.
