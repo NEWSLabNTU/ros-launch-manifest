@@ -30,14 +30,14 @@ trace that satisfies the formula and one that breaks it.
 |---|---|---|---|
 | `sub.max_age` | `□ (take_s(m) → now − stamp(m) ≤ max_age)` | `max-age-runtime` | `max_age_runtime_fires_when_stamp_too_old` |
 | `paths.max_latency` (event chain) | `□ (pub_in(m) → ◇_[0, max_latency] pub_out(m'))`, m' reflecting m (same stamp carried) | `max-latency-runtime` | existing scope-path tests |
-| `paths.max_jitter` | over the chain's latencies ℓ₁, ℓ₂, …: `max ℓ − min ℓ ≤ max_jitter` | unmonitored | none: register entry K13 |
+| `paths.max_jitter` | over the chain's latencies ℓ₁, ℓ₂, …: `max ℓ − min ℓ ≤ max_jitter` | `max-jitter-runtime` | `f4_max_jitter_on_an_event_chain` |
 | `pub.min_rate: f` | `□ (pub_p → ◇_[0, 1/f + tol] pub_p) ∧ □ ◆_[0, 1/f + tol] pub_p` once p has published | `rate-hierarchy-runtime`, `rate-unverified` without tol | `f4_min_rate_gap_bound`, `f4_min_rate_catches_a_late_stall_the_mean_hides`, `f4_min_rate_without_jitter_is_unverified_not_violated` |
 | `sub.min_rate` | as above at the take, with tol adding the link's transport variation | unmonitored (the publisher side is) | none: K13 |
-| `arrival_curve { rate, burst, min_interarrival }` | `∀ s ≤ t: #arrivals[s, t] ≤ burst + rate·(t − s)`, consecutive arrivals ≥ `min_interarrival` apart | unmonitored | none: K13 |
+| `arrival_curve { rate, burst, min_interarrival }` | `∀ s ≤ t: #arrivals[s, t] ≤ burst + rate·(t − s)`, consecutive arrivals ≥ `min_interarrival` apart. For this affine curve the first clause is exactly a token bucket (capacity `burst`, refill `rate`, one token per arrival, starting full), which is how it is monitored, in constant memory | `arrival-curve-runtime`, judged by the most permissive curve among a topic's subscribers (a take is not mapped to a declared subscriber) | `f4_min_interarrival_at_the_subscriber`; `timing::tests` for the curve |
 | `drop { max: N, in: W }` | over each subscription's settled sequence of delivered/lost: every W consecutive hold ≤ N lost | `drop-rate-runtime`, `drop-unmonitored` without stamps | `f4_drop_window_bound` |
 | `drop.max_consecutive: K` | no run of more than K consecutive lost | `drop-consecutive-runtime` | `f4_drop_consecutive_bound` |
 | `miss { max, in, max_consecutive }` | the `drop` formulas over a path's deadline misses | `deadline-runtime` (DDS deadline events) for single misses; the window is unmonitored | none: K13 |
-| `modes.dwell { min, max }` | `□ (enter(M) → ¬leave(M) U_[min, ∞) ⊤) ∧ □ (enter(M) → ◇_[0, max] leave(M))` | levels observer (`mode-availability`) enters and leaves levels; dwell bounds unmonitored | none: K13 |
+| `modes.dwell { min, max }` | `□ (enter(M) → ◇_[0, max] leave(M))` is monitored; the floor `□ (enter(M) → ¬leave(M) U_[min, ∞) ⊤)` holds only while the level stays available and no `advance` fires, which the observer cannot distinguish from a legitimate early exit, so it is static-only (`dwell-*` rules) | `dwell-runtime` (the ceiling) | `timing::tests::dwell_has_a_floor_and_a_ceiling` |
 | `transitions[].guard.holds` | `□ (move(M, M') → holds(guard))` | levels observer | levels tests |
 | `hazards.ftti` | `□ (fault(h) → ◇_[0, ftti] safe(h))` with fdti + frti ≤ ftti | `hazard-detected`, `hazard-reaction`, `hazard-recovered` | `hazard_silence_is_detected_and_the_provenance_free_sink_publish_is_the_reaction` |
 | `fault_reaction.within` | `□ (violation → ◇_[0, within] react)` | `hazard-reaction` | as above |
@@ -56,8 +56,10 @@ trace that satisfies the formula and one that breaks it.
 
 ## Unmonitored keys (register K13)
 
-`paths.max_jitter`, `sub.min_rate`, `arrival_curve`, the window of `miss`, and
-`modes.dwell` have a definition and no run-time monitor in play_launch. Each is
-judged statically where a static rule exists (`jitter-range`, `rate-hierarchy`,
-`dwell-*`). K13 is closed key by key, by a monitor with a trace test here, or
-by a recorded decision that the key is static-only, as links' L5 was.
+Monitored since: `paths.max_jitter`, `arrival_curve` and `min_interarrival`,
+and `modes.dwell`'s ceiling. Decided static-only: `modes.dwell`'s floor (a
+level ends early legitimately on `advance` or a loss of availability). Still
+open: `sub.min_rate` (its tolerance needs the link's transport variation, a
+target fact the platform file's `measured.links` gives only as a maximum) and
+`miss`'s window (the realizer reports single deadline misses through DDS,
+not the releases a window counts).

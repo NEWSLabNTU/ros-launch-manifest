@@ -8,6 +8,16 @@
 //! queue overrun, since the OVER-fast publisher is the one that overruns a
 //! subscriber. A subscriber's `max_rate_hz` is the rate it can drain; a topic
 //! faster than that backs up regardless of scheduling.
+//!
+//! The topic rate is a written one, and only where the manifest derives no
+//! rate (register K10): there it is the author's assumption about a source
+//! the manifest does not describe, and the hierarchy is the check that it
+//! is consistent. Where the timers derive the rate, the written copy is an
+//! assertion a consumer judges (`rate-mismatch`), and the derived rate is
+//! judged against the endpoints by the consumer's `min-rate-mismatch` and
+//! `derived-rate-hierarchy`. A publisher's `min_rate` below the rate its own
+//! timer produces is a loose bound, not an error, so this rule must not
+//! read a derived rate.
 
 use super::ValidationRule;
 use crate::{CheckContext, graph::DataflowGraph};
@@ -21,10 +31,10 @@ impl ValidationRule for RateHierarchyRule {
     }
 
     fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
-        let rates = crate::rates::topic_rates(manifest);
+        let rates = crate::rates::assumed_rates(manifest);
         for (topic_name, topic) in &manifest.topics {
             check_on_demand(self.id(), topic_name, topic, manifest, ctx);
-            let topic_rate = match rates.get(topic_name).copied().flatten() {
+            let topic_rate = match rates.get(topic_name).copied() {
                 Some(r) => r,
                 None => continue,
             };

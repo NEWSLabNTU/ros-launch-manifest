@@ -69,3 +69,19 @@ pub fn topic_rates(manifest: &Manifest) -> BTreeMap<String, Option<f64>> {
         })
         .collect()
 }
+
+/// The written `rate` of each topic the manifest does NOT derive a rate for:
+/// the author's assumption about a source the manifest does not describe
+/// (an external publisher, an aperiodic source). Where the manifest derives
+/// the rate, the written one is an assertion (`derivable-rate` /
+/// `rate-mismatch` in a consumer), never an input, and the topic is absent
+/// here.
+pub fn assumed_rates(manifest: &Manifest) -> BTreeMap<String, f64> {
+    let derived = derived_rates(manifest);
+    manifest
+        .topics
+        .iter()
+        .filter(|(name, _)| !matches!(derived.get(*name), Some(DerivedRate::Hz(_))))
+        .filter_map(|(name, t)| t.rate_hz.map(|r| (name.clone(), r)))
+        .collect()
+}

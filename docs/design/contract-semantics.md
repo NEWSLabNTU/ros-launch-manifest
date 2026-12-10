@@ -256,7 +256,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K10 | Fixed (v0.3.37): `types::consequence::effective_topic_rate` |
 | K11 | Fixed (v0.3.37): `measured.links` in the platform file, `judge_links_on_target` |
 | K12 | Fixed (v0.3.37): `measured:` in the platform file; a contract's observations deprecated, reported by `migrate` |
-| K13 | Open: see [dynamic.md](dynamic.md) |
+| K13 | Partly fixed (play_launch): `max_jitter`, `arrival_curve`, `dwell` ceiling monitored; dwell floor static-only by decision; `sub.min_rate` and `miss`'s window open ([dynamic.md](dynamic.md)) |
 
 ## 6. Plan
 
