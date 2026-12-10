@@ -30,15 +30,17 @@ A name in a contract is well-formed iff it denotes an entity in these relations 
 
 **Value kinds.** Every value a contract carries has one kind, which states where it comes from:
 
-| Kind | Source | Examples |
-|---|---|---|
-| Requirement | The user's goal | `max_latency`, `ftti`, `drop`, `max_age`, a subscriber's `min_rate`, a link's designed transport bound |
-| Design | A choice the user made to reach the goals | A timer's period, QoS, a budget, a priority assignment, a reservation, a mode's dwell, a publisher's `min_rate` |
-| Fact | Measurement, the platform, physics | Execution time, timer jitter, measured loss and transport, a link's clock, the CPUs, deceleration |
-| Consequence | Computed from the other three | A topic's rate, a route's cost, criticality from hazards |
-| Meta | About the file, not the system | `rlm:`, `use:` |
+| Kind | Source | Examples | Written in |
+|---|---|---|---|
+| Requirement | The user's goal | `max_latency`, `ftti`, `drop`, `max_age`, a subscriber's `min_rate`, a link's designed transport bound | The contract |
+| Design, system | A choice the user made to reach the goals, the same on every target | A timer's period, QoS, a mode's dwell, a publisher's `min_rate`, transitions | The contract |
+| Design, realization | A choice made for one target | A budget, a priority assignment, a reservation, CPUs, a supervision mechanism | The target's platform file (`realization:`, `overrides:`) |
+| Fact, target | Measurement or the platform of one target | Execution time, timer jitter, measured loss and transport, a link's clock, the CPUs, the RTOS tick | The target's platform file (`resources:`, `measured:`) |
+| Fact, plant | Physics of the controlled system | Deceleration, jerk | The contract, through an extension (section 7, question 5) |
+| Consequence | Computed from the others | A topic's rate, a route's cost, criticality from hazards | Nowhere: derived |
+| Meta | About the file, not the system | `rlm:`, `use:` | The contract |
 
-Requirement and Design together are the **designed constraints**.
+Requirement and Design together are the **designed constraints**. The contract is platform-agnostic: nano-ros builds one contract into images for Zephyr, FreeRTOS, NuttX and several boards, and play_launch runs it on Linux, so nothing in it may hold for one target only. What varies with the target lives in that target's platform file, which play_launch phase 107 already made the home of `realization:`.
 
 ### 2.2 Principles already decided
 
@@ -59,6 +61,7 @@ The user chooses the designed constraints and tunes them toward the goals; the f
 3. A fact is never overridden by a constraint, and no checker constant stands in for a missing fact. A missing fact makes the finding *unverified*; it is never filled with a default.
 4. Where a constraint and a fact are in different units (count against time, deterministic against statistical), the conversion uses facts, and it is refused when the facts it needs are missing.
 5. One kind per key, stated in the schema. Where one quantity has both a designed bound and a measured value, they are two keys, so a measurement never overwrites the intent.
+6. A verdict is per target. The checker judges the contract with ONE target's facts and realization, from that target's platform file, and every finding names the target. The same contract can fit one board and misfit another; without a platform file every finding that needs a target fact is *unverified*.
 
 Designed constraints are written first and facts arrive later, so the same contract is judged several times and its findings change as it moves along. Each finding has one of four classes, kept apart in the output, and says which facts it was judged with:
 
@@ -69,14 +72,16 @@ Designed constraints are written first and facts arrive later, so the same contr
 | Infeasible | No design choice within the facts reaches the goal | Change the goal, or change the system so the facts move |
 | Fact against design | A measured fact contradicts a designed value | Fix the implementation, or revise the designed value from the evidence |
 
-Example. The designer sets the transport bound of the link between the planner's host and the vehicle controller to 5 ms, because the control chain's 50 ms `max_latency` is budgeted with it. Early on the checker reports the bound *unverified* and the chain fitting with it. At evaluation a run measures the link at 12 ms in the worst case. The measurement is a Fact beside the Requirement, not over it, and the checker reports *fact against design* for the link and *design misfit* for the chain, 7 ms over. The designer chooses: a faster transport (change the facts), 7 ms found elsewhere in the chain (change the design), or a looser chain bound (change the goal).
+Each class is per target (rule 6): "design misfit on `nucleo_f767zi`" says nothing about `native_sim` or Linux.
+
+Example. The designer sets, in the contract, the transport bound of the link between the planner's host and the vehicle controller to 5 ms, because the control chain's 50 ms `max_latency` is budgeted with it. Early on the checker reports the bound *unverified* and the chain fitting with it. At evaluation a run on the vehicle's board measures the link at 12 ms in the worst case, recorded in that board's platform file. The measurement is a Fact beside the Requirement, not over it, and holds for that board only; and for that target the checker reports *fact against design* for the link and *design misfit* for the chain, 7 ms over. The designer chooses: a faster transport (change the facts), 7 ms found elsewhere in the chain (change the design), or a looser chain bound (change the goal).
 
 rlm works this way already in one place: `chain-sampling-feasibility` reports when a chain's timer crossings alone exceed its `max_latency`, naming the timers.
 
 ### 2.4 What this amends
 
 1. **contract-primitives.md** called "what the code does" a fact. A timer's period, QoS and a reservation are what the code was *designed* to do: they are Design. Fact keeps only what is measured or given by the platform and physics. The rule that consequences are derived is unchanged. Contract-values' read form is how a Design value's number is taken from the configuration; its check form is how a Requirement is held against a parameter.
-2. **links.md** made a best-effort link's measured bound the only thing the contract states. The measured bound stays a Fact, sourced and checked against runs as links.md decided; beside it the designer may state the transport the design was budgeted with, as a Requirement. Today `links.<n>.max_transport` holds both (K11); the split is `max_transport` for the designed bound and `measured:` for the fact (section 7, decision 4).
+2. **links.md** made a best-effort link's measured bound the only thing the contract states. The measured bound stays a Fact, sourced and checked against runs as links.md decided; beside it the designer may state the transport the design was budgeted with, as a Requirement. Today `links.<n>.max_transport` holds both (K11); the split puts the designed bound in the contract and the measurement in each target's platform file (section 7, decision 4).
 
 ## 3. Syntax: the lexical and structural layers
 
@@ -169,7 +174,7 @@ Each timing key has one definition, here and nowhere else. The static rule, the 
 | `sub.max_age` | Requirement | ∀ recv(N, E, m, t): t − stamp(m) ≤ max_age. Data age at one subscriber |
 | `paths.max_latency` (event chain) | Requirement | For every chain instance from an input change at t₀ to the first output reflecting it at t₁: t₁ − t₀ ≤ max_latency. Worst-case reaction time: what the derivation already computes, charging a full period per timer boundary. End-to-end data age is a different requirement; if wanted it is its own key (for example `paths.max_age`), not a second reading of this one |
 | `paths.max_jitter` | Requirement | max − min of the chain latencies over instances ≤ max_jitter |
-| `min_rate: f` | Design on `pub`, Requirement on `sub` | In every window of length 1/f + tol, at least one event. `tol` is a Fact: the producer timer's `trigger.timer.jitter` plus the link's transport variation and clock relation. Without those facts the check is unverified (2.3 rule 3), not judged with a default |
+| `min_rate: f` | Design on `pub`, Requirement on `sub` | In every window of length 1/f + tol, at least one event. `tol` is a Fact: the producer timer's `trigger.timer.jitter` plus the link's transport variation and clock relation, all from the target's platform file. Without those facts the check is unverified (2.3 rule 3), not judged with a default |
 | `arrival_curve { rate, burst, min_interarrival }` | Requirement | ∀ s ≤ t: count(s, t) ≤ burst + rate·(t − s), and consecutive arrivals at least `min_interarrival` apart. A network-calculus arrival curve |
 | `drop { max: N, in: W, max_consecutive: K }` | Requirement | In every window of W consecutive messages at most N are lost, and no run of more than K consecutive messages is lost: a deterministic weakly-hard bound, monitored per window and per run. W counts messages; a time window `in: 1 s` is converted with the stream's rate, ⌊rate · W⌋, and refused where no rate exists (an aperiodic stream states a time gap with `max_age` or `on_silence` instead). Measured loss is a Fact (`source: { measured }`, a loss rate and the longest run); a bound a link's measurement already breaks is *fact against design*. The Bernoulli and Poisson models in `contract-theory.md` estimate whether a link can meet the bound when no run lengths are measured; they are not its meaning |
 | `miss { max, in, max_consecutive }` on a path | Requirement | The `drop` definition over deadline misses of the path's activations |
@@ -179,7 +184,7 @@ Each timing key has one definition, here and nowhere else. The static rule, the 
 | `fault_reaction.within` | Requirement | ∀ violation at t: a reaction event follows by t + within |
 | `safe_state.settle` | Fact | From the reaction, the safe state is reached within settle (or the braking extension's derived time) |
 | `links.<n>.max_transport` | Requirement | Each message's publish-to-take time across the link ≤ max_transport |
-| `links.<n>.measured { max, n, run }` | Fact | The largest publish-to-take time observed over n messages in the named runs. No margin: a margin is a design choice and lives in `max_transport`. `max` > `max_transport` is *fact against design* |
+| platform file `measured.links.<n> { max, n, run }` | Fact, target | The largest publish-to-take time observed over n messages in the named runs on this target. No margin: a margin is a design choice and lives in `max_transport`. `max` > `max_transport` is *fact against design* on this target |
 
 ## 5. Normative: conformance and the register
 
@@ -226,14 +231,15 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K9 | `pub.min_rate` at run time | The runtime rate rule compares the MEAN rate since the first publish, after 0.5 s, with a strict `<` and no tolerance: a late stall that earlier traffic outweighs goes unreported | 4.3 `min_rate` |
 | K10 | Declared rates as input | rlm's `sync_feasibility` reads the declared `topics.rate` and skips without one; the resolver runs the same comparison on the derived rate | 4.1 kind: a written consequence is never an input |
 | K11 | `links.<n>.max_transport` | One key holds both the designed bound (kind `Requirement`) and the measured value (`source: { measured }`, required by `link-unsourced`); once measured the intent is gone, and a link measured at 12 ms where 5 ms was designed reads as a 12 ms bound with no finding | 2.4 (2), 4.3 `links.<n>` |
+| K12 | Target facts written in the contract | A timer's `jitter` (measured release jitter), and any bound in map form with `source: { measured }` (a link's transport, a path's `max_latency`, a `max_age`) hold for the board they were measured on, yet the contract is read for every target; a nano-ros image for another board inherits them as if they were its own | 2.1 value kinds, 2.3 rule 6 |
 
 ## 6. Plan
 
 | Stage | Work | Exit criterion |
 |---|---|---|
-| F0 | Confirm or amend the definitions marked *proposed* in 4.3 | Done 2026-12-10: all three confirmed as written; K11's spelling decided (section 7) |
+| F0 | Confirm or amend the definitions marked *proposed* in 4.3 | Done 2026-12-10: all three confirmed as written; K11's split decided (section 7) |
 | F1 | `lexical.md` and the fuzzer | The fuzzer agrees with the parser |
-| F1a | Audit every implementation of 5.1 against the definitions, key by key; file each disagreement; start the suite from K1 to K11 | Every live key has an audit entry; every register entry has a failing case or a recorded deviation |
+| F1a | Audit every implementation of 5.1 against the definitions, key by key; file each disagreement; start the suite from K1 to K12 | Every live key has an audit entry; every register entry has a failing case or a recorded deviation |
 | F2 | `static.md`; the oracle for the relational class | Differential test green on the corpus |
 | F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Every rule of both repositories classified; each relational or arithmetic one covered |
 | F4 | `dynamic.md`; trace-property tests for every monitor | Every key of 4.3 has a test |
@@ -250,18 +256,24 @@ F0 comes first because the `drop` and `max_latency` definitions decide what F4 a
 Decided 2026-12-10:
 
 3. No consumer reads `drop` probabilistically. Neither nano-ros nor either safety-island repository reads a contract's `drop` at all, so the 4.3 definition holds and the Bernoulli and Poisson models stay estimators.
-4. K11 is split into two keys, under the usual R / R+1 schedule:
+4. K11 is split: the designed bound stays in the contract, the measurement goes to each target's platform file (2.3 rule 6). The split and the homes are decided; the platform file's spelling below is *proposed*.
 
    ```yaml
+   # contract: the same for every target
    links:
      planner_to_controller:
-       max_transport: 5ms                            # Requirement: the bound the chain is budgeted with
-       measured: { max: 12ms, n: 4800, run: <run> }  # Fact: what runs observed, no margin
+       max_transport: 5ms                       # Requirement
+
+   # rt_demo.system.nucleo_f767zi.yaml: one target
+   measured:
+     links:
+       planner_to_controller: { max: 12ms, n: 4800, run: <run> }   # Fact, this board only
    ```
 
    - `max_transport` is the designed bound. Its `source:` keeps `requirement`, `derived`, `analysed` and `allocated`; `source: { measured: … }` on it is deprecated at R and refused at R+1, and `budget-rule` no longer applies to a link.
-   - `measured: { max, n, run }` is the Fact. `play_launch measure` writes it, never `max_transport`.
-   - `link-unsourced` keeps its id and now fires on a best-effort link with no `measured:`: the bound is *unverified*, the finding class of 2.3.
-   - A new rule, `link-measured-exceeds` (a warning), reports *fact against design* when `measured.max` > `max_transport`. The chain rules charge `max_transport` where it is stated and `measured.max` where only the fact is.
-   - `migrate` rewrites `max_transport: { duration: D, source: { measured: { max: M, n: N, run: R, margin } } }` to `max_transport: D` plus `measured: { max: M, n: N, run: R }`. D already carries the margin, so dropping the margin loses nothing.
-   - The same shape, a bound whose `source:` is a measurement, exists on other `{ duration, source }` bounds (a budget's `source: { measured }`). F1a audits each one against 2.3's one-kind-per-key rule; K11 decides links only.
+   - The platform file's `measured.links.<n>: { max, n, run }` is the Fact for that target. `play_launch measure` writes it into the platform file for the target the run was on, never into the contract. A link whose transport a target's configuration guarantees (TSN, a fixed CAN schedule, one process) states that in the same file instead of a measurement.
+   - `link-unsourced` keeps its id and fires, per target, on a best-effort link that target's file neither measures nor bounds by configuration: the bound is *unverified* there.
+   - A new rule, `link-measured-exceeds` (a warning), reports *fact against design* on a target whose `measured.max` > `max_transport`. The chain rules charge `max_transport` where it is stated and the target's `measured.max` where only the fact is.
+   - `migrate` moves `max_transport: { duration: D, source: { measured: { max: M, n: N, run: R, margin } } }` to `max_transport: D` in the contract and prints the `measured:` entry for the user to place in the platform file of the target the run was on, since a contract does not know which target that was.
+   - K12 applies the same rule to every other target fact a contract carries today (a timer's `jitter`, any bound's `source: { measured }`); F1a audits each.
+5. Plant facts (deceleration, jerk) vary with the vehicle, not the compute target, and stay in the contract through an extension for now. If one contract must serve two vehicles, they move to a per-vehicle file the same way; not proposed until a user has two.
