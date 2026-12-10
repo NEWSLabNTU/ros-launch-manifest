@@ -178,6 +178,28 @@ pub fn sampling_cost_ms(rate_hz: f64, jitter_ms: Option<f64>) -> f64 {
     1000.0 / rate_hz + jitter_ms.unwrap_or(0.0)
 }
 
+/// The tolerance a subscriber's `min_rate` is judged with at the take
+/// (contract-semantics.md 4.3, dynamic.md, register K13): the producing
+/// timers' release jitter, the largest over the topic's publishers, plus the
+/// link's transport variation. A target states transport only as its
+/// measured maximum, and transport is never negative, so that maximum bounds
+/// the variation: the bound is sound, and looser than the true one by the
+/// link's minimum transport. Any missing fact leaves the bound unverified
+/// (`None`), never filled with a default (2.3 rule 3).
+pub fn sub_rate_tolerance_ms(
+    publisher_jitter_ms: &[Option<f64>],
+    link_measured_max_ms: Option<f64>,
+) -> Option<f64> {
+    if publisher_jitter_ms.is_empty() {
+        return None;
+    }
+    let mut jitter = 0.0_f64;
+    for j in publisher_jitter_ms {
+        jitter = jitter.max((*j)?);
+    }
+    Some(jitter + link_measured_max_ms?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

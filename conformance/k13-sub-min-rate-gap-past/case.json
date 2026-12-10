@@ -1,0 +1,4 @@
+{ "register": "K13",
+  "target": {"name": "bench", "measured": {"timers": {"p/tick": {"jitter": "5ms"}}, "links": {"ser": {"max": "3ms"}}}},
+  "trace": {"sub_min_rate": "s/in", "take_at_ms": [0, 100, 209, 300]},
+  "verdict": "violated" }

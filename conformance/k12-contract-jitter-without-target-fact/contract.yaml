@@ -1,0 +1,10 @@
+# Register K12: a measured timer jitter is a fact of the target it was measured
+# on. The target's `measured.timers` is folded over the contract's own.
+# No measurement for this target: the contract's 1ms is what is read, and a
+# 104 ms gap is past 101.
+version: 1
+nodes:
+  p:
+    pub: { out: { min_rate: 10Hz } }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz, jitter: 1ms } }, output: [out] }

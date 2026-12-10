@@ -95,6 +95,43 @@ impl Measured {
     pub fn link_max_ms(&self, link: &str) -> Option<f64> {
         self.links.get(link).map(|o| o.max.as_millis_f64())
     }
+
+    /// Fold this target's measured timer jitter over a contract's timer
+    /// paths (register K12): where the target measured a timer, its jitter
+    /// is the one every rule and monitor reads; where it did not, the
+    /// contract's own (deprecated) `jitter` stays. `ns` is the namespace the
+    /// contract's nodes are qualified in, so an entry keyed by FQN or by
+    /// bare name both match.
+    ///
+    /// The one implementation: play_launch's loader and the conformance
+    /// suite's trace cases both call it.
+    pub fn fold_timers(&self, manifest: &mut crate::Manifest, ns: &str) {
+        use crate::{Trigger, field_table::Context, spelled};
+        for (node_name, node) in manifest.nodes.iter_mut() {
+            let fqn = qualify(ns, node_name);
+            for (path_name, path) in node.paths.iter_mut() {
+                let Some(Trigger::Timer { jitter, .. }) = &mut path.trigger else {
+                    continue;
+                };
+                if let Some(obs) = Self::lookup(&self.timers, &fqn, path_name) {
+                    *jitter = Some(spelled(Context::TriggerTimer, "jitter", obs.jitter));
+                }
+            }
+        }
+    }
+}
+
+/// A node's fully qualified name in namespace `ns`.
+fn qualify(ns: &str, name: &str) -> String {
+    if name.starts_with('/') {
+        return name.to_string();
+    }
+    let ns = ns.trim_end_matches('/');
+    if ns.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("{ns}/{name}")
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,3 @@
+{ "register": "K13",
+  "trace": {"miss": "e2e", "latency_ms": [10, 10, null, null, 10, 10]},
+  "verdict": "violated" }

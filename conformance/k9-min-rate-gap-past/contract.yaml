@@ -1,0 +1,9 @@
+# Register K9: `min_rate: 10Hz` is a gap bound, 1 / min_rate plus the producing
+# timer's release jitter on the target, judged on every gap and on silence.
+# A 106 ms gap is past 100 + 5 ms.
+version: 1
+nodes:
+  p:
+    pub: { out: { min_rate: 10Hz } }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }

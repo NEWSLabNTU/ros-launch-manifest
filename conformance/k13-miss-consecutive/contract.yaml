@@ -1,0 +1,22 @@
+# Register K13: `miss` is the `drop` definition over an event chain's
+# activations: an activation misses when no output carrying its stamp
+# follows within `max_latency`, late or never.
+# Two consecutive activations with no output break max_consecutive 1.
+version: 1
+nodes:
+  a: { pub: { out: {} } }
+  b:
+    sub: { in: {} }
+    pub: { out: {} }
+    paths:
+      p: { trigger: { input: [in] }, output: [out], max_latency: 5ms }
+  c: { sub: { in: {} } }
+topics:
+  /in: { type: std_msgs/msg/Header, pub: [a/out], sub: [b/in] }
+  /out: { type: std_msgs/msg/Header, pub: [b/out], sub: [c/in] }
+event_chains:
+  e2e:
+    trigger: { input: [/in] }
+    output: [/out]
+    max_latency: 20ms
+    miss: { max_consecutive: 1 }

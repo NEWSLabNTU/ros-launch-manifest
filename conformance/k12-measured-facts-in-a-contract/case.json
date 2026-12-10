@@ -1,0 +1,2 @@
+{ "register": "K12",
+  "deprecated": ["nodes.n.paths.tick.trigger.timer.jitter", "nodes.n.paths.p.max_latency.source"] }

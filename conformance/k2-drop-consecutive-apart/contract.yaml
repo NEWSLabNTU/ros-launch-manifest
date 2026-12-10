@@ -1,0 +1,8 @@
+# Register K2: `drop.max_consecutive` bounds a run of losses; it was read and judged by nothing.
+# Losses 4 and 6 are not consecutive: holds.
+version: 1
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: {} } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], drop: { max_consecutive: 1 } }

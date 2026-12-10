@@ -1,0 +1,17 @@
+# Register K13: a subscriber's `min_rate` is a gap bound at the take:
+# 1 / min_rate plus the producing timer's release jitter plus the link's
+# transport variation. A target states transport only as its measured
+# maximum, which bounds the variation (transport is never negative).
+# Jitter 5ms and transport 3ms measured: a 107 ms gap holds (bound 108 ms).
+version: 1
+links:
+  ser: { max_transport: 5ms }
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { min_rate: 10Hz, link: ser } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

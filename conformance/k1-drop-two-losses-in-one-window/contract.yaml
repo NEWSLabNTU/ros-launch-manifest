@@ -1,0 +1,9 @@
+# Register K1: `drop: { max: 1, in: 5 }` bounds every window of 5 consecutive messages.
+# Losses 5 and 8 fall in one window of 5. As a long-run ratio (2 of 20,
+# under 1 / 5) this passed; as the window bound it is defined as, it breaks.
+version: 1
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: {} } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], drop: { max: 1, in: 5 } }

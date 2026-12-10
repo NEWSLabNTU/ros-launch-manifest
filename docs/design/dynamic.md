@@ -32,11 +32,11 @@ trace that satisfies the formula and one that breaks it.
 | `paths.max_latency` (event chain) | `□ (pub_in(m) → ◇_[0, max_latency] pub_out(m'))`, m' reflecting m (same stamp carried) | `max-latency-runtime` | existing scope-path tests |
 | `paths.max_jitter` | over the chain's latencies ℓ₁, ℓ₂, …: `max ℓ − min ℓ ≤ max_jitter` | `max-jitter-runtime` | `f4_max_jitter_on_an_event_chain` |
 | `pub.min_rate: f` | `□ (pub_p → ◇_[0, 1/f + tol] pub_p) ∧ □ ◆_[0, 1/f + tol] pub_p` once p has published | `rate-hierarchy-runtime`, `rate-unverified` without tol | `f4_min_rate_gap_bound`, `f4_min_rate_catches_a_late_stall_the_mean_hides`, `f4_min_rate_without_jitter_is_unverified_not_violated` |
-| `sub.min_rate` | as above at the take, with tol adding the link's transport variation | unmonitored (the publisher side is) | none: K13 |
+| `sub.min_rate` | as above at the take: `□ (take_s → ◇_[0, 1/f + tol] take_s)` and the silence, with tol the producing timers' release jitter plus the link's transport variation, bounded by the target's measured transport (`consequence::sub_rate_tolerance_ms`) | `sub-rate-runtime`, `sub-rate-unverified` without either fact; a topic is judged by the most permissive bound among its declared subscribers (K15) | `conformance/k13-sub-min-rate-*` through `rlm_trace_conformance` |
 | `arrival_curve { rate, burst, min_interarrival }` | `∀ s ≤ t: #arrivals[s, t] ≤ burst + rate·(t − s)`, consecutive arrivals ≥ `min_interarrival` apart. For this affine curve the first clause is exactly a token bucket (capacity `burst`, refill `rate`, one token per arrival, starting full), which is how it is monitored, in constant memory | `arrival-curve-runtime`, judged by the most permissive curve among a topic's subscribers (a take is not mapped to a declared subscriber) | `f4_min_interarrival_at_the_subscriber`; `timing::tests` for the curve |
 | `drop { max: N, in: W }` | over each subscription's settled sequence of delivered/lost: every W consecutive hold ≤ N lost | `drop-rate-runtime`, `drop-unmonitored` without stamps | `f4_drop_window_bound` |
 | `drop.max_consecutive: K` | no run of more than K consecutive lost | `drop-consecutive-runtime` | `f4_drop_consecutive_bound` |
-| `miss { max, in, max_consecutive }` | the `drop` formulas over a path's deadline misses | `deadline-runtime` (DDS deadline events) for single misses; the window is unmonitored | none: K13 |
+| `miss { max, in, max_consecutive }` | the `drop` formulas over a path's activations, an activation missing when no response follows within the deadline | event chain: `miss-window-runtime`, `miss-consecutive-runtime` (an activation is a stamped input publish; it misses when no output carrying its stamp comes within `max_latency`; counted from the chain's first matched output); single misses `deadline-runtime`. Node path: static-only on Linux by decision | `conformance/k13-miss-*` through `rlm_trace_conformance` |
 | `modes.dwell { min, max }` | `□ (enter(M) → ◇_[0, max] leave(M))` is monitored; the floor `□ (enter(M) → ¬leave(M) U_[min, ∞) ⊤)` holds only while the level stays available and no `advance` fires, which the observer cannot distinguish from a legitimate early exit, so it is static-only (`dwell-*` rules) | `dwell-runtime` (the ceiling) | `timing::tests::dwell_has_a_floor_and_a_ceiling` |
 | `transitions[].guard.holds` | `□ (move(M, M') → holds(guard))` | levels observer | levels tests |
 | `hazards.ftti` | `□ (fault(h) → ◇_[0, ftti] safe(h))` with fdti + frti ≤ ftti | `hazard-detected`, `hazard-reaction`, `hazard-recovered` | `hazard_silence_is_detected_and_the_provenance_free_sink_publish_is_the_reaction` |
@@ -57,9 +57,24 @@ trace that satisfies the formula and one that breaks it.
 ## Unmonitored keys (register K13)
 
 Monitored since: `paths.max_jitter`, `arrival_curve` and `min_interarrival`,
-and `modes.dwell`'s ceiling. Decided static-only: `modes.dwell`'s floor (a
-level ends early legitimately on `advance` or a loss of availability). Still
-open: `sub.min_rate` (its tolerance needs the link's transport variation, a
-target fact the platform file's `measured.links` gives only as a maximum) and
-`miss`'s window (the realizer reports single deadline misses through DDS,
-not the releases a window counts).
+`modes.dwell`'s ceiling, and (v0.3.40) `sub.min_rate` and an event chain's
+`miss` window. Decided static-only: `modes.dwell`'s floor (a level ends early
+legitimately on `advance` or a loss of availability), and a node path's
+`miss` on Linux (rcl hooks see neither a timer's tick nor a take that
+publishes nothing, so an activation is not observable; nano-ros realizes it
+in the image). The audit ([audit.md](audit.md)) found keys this list missed:
+K21, K30 and K31.
+
+`sub.min_rate`'s tolerance uses the target's measured link transport as the
+bound on its variation. Transport is never negative, so the variation is at
+most the maximum; the bound is sound and looser than the true one by the
+link's minimum transport. Without either fact the bound is unverified.
+
+## Run-time conformance cases
+
+The trace tests above are play_launch's. Since v0.3.40 the suite carries
+run-time cases too (`conformance/`, a `trace` in `case.json`): rlm resolves
+the bound and its tolerance from the contract and the target, judges the
+trace with `check::conformance::judge_trace` (the formulas above as code),
+and a realizer feeds the same trace to its own monitor through
+`trace_cases()`. play_launch's adapter is `rlm_trace_conformance`.

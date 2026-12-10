@@ -1,0 +1,16 @@
+# Register K12: what a run measured holds for the target it ran on, and a
+# contract is read for every target. A timer's `jitter` and a bound's
+# `source: { measured }` still read this release, each with a deprecation
+# naming the target's platform file (`measured:`); the bound keeps its number
+# as the designed value.
+version: 1
+nodes:
+  n:
+    sub: { a: {} }
+    pub: { o: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz, jitter: 2ms } }, output: [o] }
+      p:
+        trigger: { input: [a] }
+        output: [o]
+        max_latency: { duration: 5ms, source: { measured: { max: 4ms, n: 1000, margin: 0.2 } } }

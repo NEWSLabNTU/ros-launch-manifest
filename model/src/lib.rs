@@ -1184,6 +1184,12 @@ pub struct LinkContract {
     /// Where a measured bound was observed (`source.measured.run`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    /// The resolve target's measured transport across the link, ms
+    /// (`measured.links.<n>.max` in its platform file): a fact of that
+    /// target, which the run-time `sub.min_rate` tolerance reads. Absent
+    /// when the target measured none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_max_ms: Option<f64>,
 }
 
 /// One mode after merge (phase 75).

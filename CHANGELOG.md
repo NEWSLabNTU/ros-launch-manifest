@@ -6,6 +6,43 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.40 - 2026-12-10
+
+Stage F1a of `docs/design/contract-semantics.md` (the key-by-key audit) and
+the last two run-time keys of register K13. GRAMMAR_VERSION 0.3.40 (no
+grammar change); workspace version 0.24.0 (API: `model::LinkContract` has a
+new field, `measured_max_ms`; `Measured::fold_timers`,
+`consequence::sub_rate_tolerance_ms` and the run-time half of
+`check::conformance` (`trace_cases`, `judge_trace`, `TraceCase`,
+`TraceCheck`, `Verdict`) are new).
+
+- **The audit.** `docs/design/audit.md` gives each of the 213 live keys,
+  and the platform file's `measured:`, `realization:` and `supervision:`,
+  its kind, its definition, every reader in rlm, play_launch and nano-ros,
+  a verdict and its covering test. It filed twenty register entries, K14
+  to K33, now open in section 5.3; among them nano-ros's mean-rate
+  `min_rate` monitor (K14), run-time checks that judge a topic rather than
+  an endpoint (K15), and a `drop-tightness` that compares ratios over
+  different windows (K18).
+- **Run-time conformance cases.** A case may carry a `trace` and the
+  `verdict` its key's definition gives (`holds`, `violated`,
+  `unverified`): a topic's `drop` (K1, K2), a publisher's `min_rate` (K9),
+  a target's measured jitter folded over a contract's (K12), a
+  subscriber's `min_rate` and an event chain's `miss` (K13). rlm judges
+  each with `judge_trace`; a realizer runs its monitor on the same traces
+  through `trace_cases()`. A static case may list `deprecated` paths
+  (K12's contract-written observations).
+- **`sub.min_rate` and `miss` have a run-time meaning a realizer can
+  monitor (K13).** A subscriber's `min_rate` is a gap bound at the take,
+  with tolerance `consequence::sub_rate_tolerance_ms`: the producing
+  timers' jitter plus the link's measured transport, which bounds its
+  variation. The model carries that measurement as
+  `LinkContract::measured_max_ms`. An event chain's `miss` counts an
+  activation as missed when no output carrying its stamp follows within
+  `max_latency`. A node path's `miss` is static-only on Linux by decision.
+- **One fold of a target's measured timers** (K12):
+  `Measured::fold_timers`, which play_launch's loader now calls.
+
 ## v0.3.39 - 2026-12-10
 
 The two lexical disagreements that needed a decision, D6 and D10 of
