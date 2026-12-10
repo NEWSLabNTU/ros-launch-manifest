@@ -1018,22 +1018,41 @@ fn evaluate_one(
 }
 
 /// The range a core key's value must lie in.
-fn range_check(r: &Resolved, want: Dim, key: &str, written: &str) -> Result<(), String> {
-    let why = if !r.si.is_finite() {
+/// Why a value of `si` SI units and dimension `dim`, written for a key of
+/// dimension `want`, lies outside the key's range: the one range check, for
+/// a value read from the launch tree and for a literal alike (D7 of
+/// `docs/design/lexical.md`).
+pub(crate) fn out_of_range(si: f64, dim: Dim, want: Dim) -> Option<&'static str> {
+    if !si.is_finite() {
         Some("is not finite")
     } else if want == ANY {
         // A predicate's value: any finite number.
         None
-    } else if r.dim == TIME && r.si < 0.0 {
+    } else if dim == TIME && si < 0.0 {
         Some("is negative")
-    } else if r.dim == FREQUENCY && r.si <= 0.0 {
+    } else if dim == FREQUENCY && si <= 0.0 {
         Some("is not a positive rate")
-    } else if r.dim.is_scalar() && (r.si < 0.0 || (r.si - r.si.round()).abs() > 1e-9) {
+    } else if dim.is_scalar() && (si < 0.0 || (si - si.round()).abs() > 1e-9) {
         Some("is not a whole count")
     } else {
         None
-    };
-    match why {
+    }
+}
+
+/// [`out_of_range`] for a literal at `key`: the `value-range` message the
+/// same value read from the launch tree gets, without the reads.
+pub(crate) fn literal_range(si: f64, dim: Dim, key: &str, written: &str) -> Result<(), String> {
+    match out_of_range(si, dim, dim) {
+        None => Ok(()),
+        Some(w) => Err(format!(
+            "value-range: `{key}: {written}` evaluates to {}, which {w}",
+            shown_si(si, dim)
+        )),
+    }
+}
+
+fn range_check(r: &Resolved, want: Dim, key: &str, written: &str) -> Result<(), String> {
+    match out_of_range(r.si, r.dim, want) {
         None => Ok(()),
         Some(w) => {
             let from: Vec<String> = r

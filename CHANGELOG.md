@@ -23,6 +23,10 @@ Parser fixes for the five bugs the L1 grammar fuzzers found
   dimension exponent does not fit (`5 Wh^2147483647` overflowed
   `Dim::powi`). `Dim` gains `checked_times`, `checked_per` and
   `checked_powi`; `times`, `per` and `powi` saturate.
+- **D7.** One range per key, whatever the spelling: a literal negative
+  duration (`max_latency: -5ms`) and a non-positive rate (`rate: 0Hz`) are
+  refused as `value-range`, through the check a value read from the launch
+  tree gets (`values::out_of_range`).
 - **D8.** `drop:`/`miss:` written `N / W` refuses `N` more than `W`, with the
   map form's message.
 - **D9.** The `satisfiability` rule reads `if:`/`unless:` with

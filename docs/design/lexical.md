@@ -99,7 +99,7 @@ duration     = ows , dur-number , ows , dur-unit , ows ;
 dur-unit     = "ns" | "us" | "µs" | "ms" | "s" ;     (* "µ" is U+00B5, the micro sign *)
 ```
 
-Constraint: |value · scale| < 2^63 ns. The value is rounded to whole nanoseconds. A bare number is refused (`MissingUnit`), and so is a YAML integer or real at a duration key (`yaml_duration`): `max_latency: 12` never reaches this grammar.
+Constraint: |value · scale| < 2^63 ns. The value is rounded to whole nanoseconds. At a key, the range is section 4.3's, as for a value read from the launch tree: a duration is not negative (`value-range`); `Duration::from_str` itself keeps the sign. A bare number is refused (`MissingUnit`), and so is a YAML integer or real at a duration key (`yaml_duration`): `max_latency: 12` never reaches this grammar.
 
 The number is split from the unit at the first character that is not a digit, `.`, `+` or `-`, so `1e3ms` reads `1` and the unit `e3ms`, which is refused.
 
@@ -112,7 +112,7 @@ rate         = ows , float , { aws } , rate-unit , ows ;
 rate-unit    = "Hz" | "kHz" ;        (* the Frequency symbols of 2.2 *)
 ```
 
-Constraint: finite. Inside the surrounding whitespace the text is ASCII, so a no-break space between the number and the unit is refused (the duration literal accepts one: D6). The code splits at the last character that is not an ASCII letter, which for ASCII text is the grammar above.
+Constraint: finite and positive, the range of section 4.3 (`value-range`). Inside the surrounding whitespace the text is ASCII, so a no-break space between the number and the unit is refused (the duration literal accepts one: D6). The code splits at the last character that is not an ASCII letter, which for ASCII text is the grammar above.
 
 ### 3.3 Ratio: the `N / W` shorthand
 
@@ -403,7 +403,6 @@ Each entry is a register entry for contract-semantics.md section 5.3, an observa
 | # | Language | Failing input | The code | The grammar |
 |---|---|---|---|---|
 | D6 | All quantities | `1e3ms` refused but `1e3Hz` accepted; `.5 ms` accepted, `.5 m` refused by rlx; `µs` read only by the duration literal (a reference's unit and rlx refuse it); a unit power `^2.0` accepted in a value expression, refused by rlx | Four number grammars (2.1) and three unit sets (3.1, 3.2, 2.2) | Decide one number and one unit grammar for every quantity. `rlx/src/parser.rs` says "a contract writes a quantity exactly as an extension does", which holds today only for extension keys |
-| D7 | Duration and rate literals | `max_latency: -5ms`, `rate: -5Hz`, `rate: 0Hz` | Accepted as literals; the same value through a reference is `value-range`. A few keys check the sign themselves (a timer's `period`) | One range per key, whichever spelling: an L3 rule over both |
 | D10 | Launch-configuration names | `$(var use-lidar)`, `$(var a.b)` | A value expression's `pname` takes `.` and not `-`; a QoS enum's `qos-arg` takes `-` and not `.`; string substitution takes anything but `)`, and only after exactly `$(var ` (one ASCII space) | One name grammar for a launch configuration in every position |
 
 ### Fixed in v0.3.38
@@ -415,6 +414,7 @@ Found by the F1 fuzzers and fixed in the parser; the fuzzers' cases for them now
 - **D3, grammar header (3.4).** `rlm: v+1.2.3` read as 1.2.3, since `parse::<u64>` takes a leading `+`. Each part is now digits only, as `use:` already required.
 - **D4, value expression (4.2).** `5 m^3000000000` was cast with `as i32` to a power of 2147483647, and `5 m^2147483647*m` overflowed a dimension exponent in `Dim::times` (a panic in debug builds, a wrap in release). A power past 2147483647 and a unit whose dimension exponent does not fit are refused, and so is a `*` or `/` whose result does not fit.
 - **D5, rlx (6.2 to 6.5).** `5 Wh^2147483647` overflowed in `Dim::powi`. The parser refuses a unit whose dimension exponent does not fit, the type checker a dimension product or a power with an integer exponent that does not, and `Dim` has checked forms (`checked_times`, `checked_per`, `checked_powi`); its plain operations saturate, so a stray one cannot panic.
+- **D7, duration and rate literals (3.1, 3.2).** `max_latency: -5ms`, `rate: -5Hz` and `rate: 0Hz` were read as literals, while the same values read through a reference were `value-range`. A literal at a duration key or a rate key now goes through the reference path's range check (`values::out_of_range`) as it is read, and is refused with the same `value-range` reason; the separate positivity checks of a timer's and an arrival curve's `rate` are gone, since that check covers them.
 - **D8, ratio (3.3).** `drop: 5 / 3` and `miss: 5 / 3` were read, while `{ max: 5, in: 3 }` was refused. The shorthand is refused with the map form's message.
 - **D9, conditions (3.6).** The `satisfiability` rule translated conditions with a parser of its own: it split at a top-level ` and ` before ` or `, so `$(var a) == on or $(var b) == on and $(var c) == on` read as `(a or b) and c` where `cond::evaluate` reads `a or (b and c)`; it needed spaces around `==` and `!=`, had no parentheses, and called a literal outside an argument's values an invalid reference. It now uses `cond::parse`, the evaluator's parser, and a literal no value can equal is a false comparison, as it is when evaluated.
 

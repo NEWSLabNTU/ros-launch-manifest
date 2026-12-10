@@ -146,7 +146,7 @@ fn yaml_hz(doc: &Yaml, key: &str, ctx: &str) -> Result<Option<f64>, ParseError> 
         Yaml::BadValue | Yaml::Null => Ok(None),
         Yaml::Integer(i) => Err(rate_no_unit(ctx, key, &i.to_string())),
         Yaml::Real(r) => Err(rate_no_unit(ctx, key, r)),
-        Yaml::String(t) => parse_rate_literal(t)
+        Yaml::String(t) => parse_rate_literal(t, key)
             .map(Some)
             .map_err(|m| field_err(ctx, key, &m)),
         other => Err(type_err(ctx, key, "a frequency such as `100Hz`", other)),
@@ -166,7 +166,7 @@ fn rate_no_unit(ctx: &str, key: &str, shown: &str) -> ParseError {
 
 /// A frequency literal (`100Hz`, `100 Hz`, `1.5kHz`) in Hz, through rlx's
 /// unit table: a bare number and a unit of another dimension are refused.
-pub(crate) fn parse_rate_literal(text: &str) -> Result<f64, String> {
+pub(crate) fn parse_rate_literal(text: &str, key: &str) -> Result<f64, String> {
     let t = text.trim();
     // ASCII only inside (D1 of docs/design/lexical.md): the split below
     // works on bytes, and a non-ASCII character before the unit used to
@@ -206,7 +206,10 @@ pub(crate) fn parse_rate_literal(text: &str) -> Result<f64, String> {
              `100Hz`)"
         ));
     }
-    Ok(value * u.scale)
+    let hz = value * u.scale;
+    // One range per key, whatever the spelling (D7).
+    values::literal_range(hz, values::FREQUENCY, key, t)?;
+    Ok(hz)
 }
 
 /// A count at `doc[key]`, a reference-bearing one included.
@@ -2582,7 +2585,8 @@ fn parse_mode_overrides(doc: &Yaml, ctx: &str) -> Result<Vec<ModeOverride>, Pars
             ));
         }
         if matches!(last, "min_rate" | "max_rate" | "rate") && !values::is_reference(&o.value) {
-            let hz = parse_rate_literal(&o.value).map_err(|m| field_err(ctx, &o.target, &m))?;
+            let hz = parse_rate_literal(&o.value, &o.target)
+                .map_err(|m| field_err(ctx, &o.target, &m))?;
             o.value = format!("{hz}");
         }
     }
@@ -2828,13 +2832,8 @@ fn parse_arrival_curve(doc: &Yaml, ctx: &str) -> Result<Option<ArrivalCurveDecl>
             "required: the sustained messages per second this subscriber absorbs",
         )
     })?;
-    if !rate_hz.is_finite() || rate_hz <= 0.0 {
-        return Err(field_err(
-            ctx,
-            "rate",
-            &format!("must be a finite rate > 0, got {rate_hz} Hz"),
-        ));
-    }
+    // A rate's range is the one check every rate key gets, literal or read
+    // (`values::out_of_range`, D7): refused before this point.
     let burst = burst.ok_or_else(|| {
         field_err(
             ctx,
@@ -4234,13 +4233,8 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
                     "requires `rate` (a frequency, `100Hz`) or `period` (a duration, `10ms`)",
                 )
             })?;
-            if rate_hz <= 0.0 {
-                return Err(field_err(
-                    ctx,
-                    &format!("trigger.timer.{rk}"),
-                    "must be > 0",
-                ));
-            }
+            // Positive: a literal rate is range-checked as it is read, a
+            // read one as it is evaluated, and a period is checked > 0 (D7).
             let jitter = yaml_bound(
                 v,
                 "jitter",
@@ -4864,10 +4858,17 @@ fn yaml_duration(doc: &Yaml, key: &str) -> Result<Option<Duration>, ParseError> 
         )
     };
     match &doc[key] {
-        Yaml::String(text) => text
-            .parse()
-            .map(Some)
-            .map_err(|e: crate::duration::DurationParseError| field_err("", key, &e.to_string())),
+        Yaml::String(text) => {
+            let d: Duration = text
+                .parse()
+                .map_err(|e: crate::duration::DurationParseError| {
+                    field_err("", key, &e.to_string())
+                })?;
+            // One range per key, whatever the spelling (D7).
+            values::literal_range(d.as_secs_f64(), values::TIME, key, text.trim())
+                .map_err(|m| field_err("", key, &m))?;
+            Ok(Some(d))
+        }
         Yaml::Integer(i) => Err(no_unit(i.to_string())),
         Yaml::Real(r) => Err(no_unit(r.clone())),
         _ => Ok(None),
@@ -5448,7 +5449,7 @@ hazards:
             ),
             (
                 "nodes:\n  n:\n    sub:\n      cmd: { arrival_curve: { rate: 0Hz, burst: 4 } }\n",
-                "finite rate > 0",
+                "value-range: `rate: 0Hz` evaluates to 0 Hz, which is not a positive rate",
             ),
             (
                 "nodes:\n  n:\n    sub:\n      cmd: { arrival_curve: { rate: 200Hz, burst: 4, cap: 9 } }\n",

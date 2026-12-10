@@ -342,7 +342,10 @@ nodes:
         output: [out]
 "#;
     let err = parse_manifest_str(yaml).unwrap_err();
-    assert!(err.to_string().contains("> 0"), "got: {err}");
+    assert!(
+        err.to_string().contains("which is not a positive rate"),
+        "got: {err}"
+    );
 
     let yaml_neg = r#"
 version: 1

@@ -392,6 +392,11 @@ fn rate_ref(s: &str) -> Option<f64> {
     Some(num.parse::<f64>().ok()? * scale).filter(|v| v.is_finite())
 }
 
+/// A rate key's range (D7, fixed): positive, as through a reference.
+fn rate_in_range(s: &str) -> Option<f64> {
+    rate_ref(s).filter(|v| *v > 0.0)
+}
+
 #[test]
 fn rate_literal() {
     let mut rng = Rng::new(0x4A7E);
@@ -415,7 +420,7 @@ fn rate_literal() {
         "Hz",
     ];
     for s in seeds {
-        t.check(s, rate_ref(s), parse_rate(s), |_, _| None);
+        t.check(s, rate_in_range(s), parse_rate(s), |_, _| None);
     }
     for _ in 0..CASES / 3 {
         let exp = if rng.chance(1, 4) {
@@ -437,14 +442,14 @@ fn rate_literal() {
             rng.pick(&["Hz", "kHz"]),
             rng.pick(WS),
         );
-        let want = rate_ref(&s);
-        assert!(want.is_some(), "generator left the grammar: {s:?}");
+        assert!(rate_ref(&s).is_some(), "generator left the grammar: {s:?}");
+        let want = rate_in_range(&s);
         let got = parse_rate(&s);
         t.check(&s, want, got, |_, _| None);
         for _ in 0..MUTANTS {
             let m = mutate(&mut rng, &s, &alphabet);
             let got = parse_rate(&m);
-            t.check(&m, rate_ref(&m), got, |_, _| None);
+            t.check(&m, rate_in_range(&m), got, |_, _| None);
         }
     }
     t.finish(&[]);
@@ -1617,5 +1622,57 @@ fn ratio_within_its_window() {
             assert!(parse(&format!("'{under} / {w}'")).is_ok(), "{under} / {w}");
             assert!(parse(&format!("{{ max: {under}, in: {w} }}")).is_ok());
         }
+    }
+}
+
+/// D7 of lexical.md, fixed: one range per key whatever the spelling. A
+/// literal and the same value read through `$(let)` are refused together,
+/// both as `value-range`, for a duration bound and for a rate.
+#[test]
+fn one_range_per_key() {
+    let mut rng = Rng::new(0xD7D7);
+    let verdicts = |key_yaml: &dyn Fn(&str) -> String, value: &str| {
+        let literal = parse_manifest_str(&key_yaml(&format!("'{value}'")));
+        let read = values::resolve_manifest_str(
+            &format!("let:\n  x: {value}\n{}", key_yaml("'$(let x)'")),
+            &values::NoLaunchTree,
+        )
+        .expect("the reference spelling parses");
+        let read_range = read.1.errors.iter().find(|e| e.code == "value-range");
+        let literal_range = literal
+            .as_ref()
+            .err()
+            .map(|e| e.to_string())
+            .filter(|e| e.contains("value-range: "));
+        // The same verdict, and the same reason after "which".
+        assert_eq!(
+            literal_range.is_some(),
+            read_range.is_some(),
+            "{value}: literal {literal:?}, read {:?}",
+            read.1.errors
+        );
+        if let (Some(l), Some(r)) = (&literal_range, read_range) {
+            let why = |m: &str| m[m.find("which").unwrap()..].to_string();
+            assert!(why(l).starts_with(&why(&r.message)), "{l} / {}", r.message);
+        }
+        if literal_range.is_none() {
+            assert!(literal.is_ok(), "{value}: {literal:?}");
+        }
+        literal_range.is_some()
+    };
+    let bound = |v: &str| format!("nodes:\n  n:\n    paths:\n      p:\n        max_latency: {v}\n");
+    let age = |v: &str| format!("nodes:\n  n:\n    sub:\n      s: {{ max_age: {v} }}\n");
+    let rate = |v: &str| format!("topics:\n  /a: {{ type: std_msgs/msg/Empty, rate: {v} }}\n");
+    for _ in 0..300 {
+        // No `+`: a value expression has no unary plus (D6).
+        let sign = *rng.pick(&["", "-"]);
+        let n = format!("{}{}", rng.digits(1, 3), rng.pick(&["", ".5"]));
+        let zero = n.trim_matches(|c| c == '0' || c == '.').is_empty();
+        let negative = sign == "-" && !zero;
+        let d = format!("{sign}{n} {}", rng.pick(&["ms", "s", "us"]));
+        assert_eq!(verdicts(&bound, &d), negative, "max_latency {d}");
+        assert_eq!(verdicts(&age, &d), negative, "max_age {d}");
+        let r = format!("{sign}{n} {}", rng.pick(&["Hz", "kHz"]));
+        assert_eq!(verdicts(&rate, &r), sign == "-" || zero, "rate {r}");
     }
 }
