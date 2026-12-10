@@ -167,33 +167,34 @@ fn rate_no_unit(ctx: &str, key: &str, shown: &str) -> ParseError {
 /// A frequency literal (`100Hz`, `100 Hz`, `1.5kHz`) in Hz, through rlx's
 /// unit table: a bare number and a unit of another dimension are refused.
 pub(crate) fn parse_rate_literal(text: &str, key: &str) -> Result<f64, String> {
+    use rlx::units::QuantityError;
     let t = text.trim();
-    // ASCII only inside (D1 of docs/design/lexical.md): the split below
-    // works on bytes, and a non-ASCII character before the unit used to
-    // put it inside that character and panic.
-    if let Some(c) = t.chars().find(|c| !c.is_ascii()) {
-        return Err(format!(
-            "`{t}` contains `{c}` (U+{:04X}); a rate is written in ASCII, such as `100Hz` or \
-             `100 Hz`",
-            u32::from(c)
-        ));
-    }
-    let split = t
-        .rfind(|c: char| !c.is_ascii_alphabetic())
-        .map_or(0, |i| i + 1);
-    let (num, unit) = (t[..split].trim(), &t[split..]);
-    let value: f64 = num.parse().map_err(|_| {
-        format!("`{t}` is not a frequency; write a number with a unit, such as `100Hz`")
-    })?;
-    // Rust's float syntax also reads `inf`, `infinity` and `nan` (D2 of
-    // docs/design/lexical.md), and `1e999` overflows to infinity.
+    // The one quantity grammar (D6 of docs/design/lexical.md): ASCII, a
+    // number, optional ASCII space, a unit.
+    let (value, unit) = match rlx::units::split_quantity(t) {
+        Ok(q) => q,
+        Err(QuantityError::NonAscii(c)) => {
+            return Err(format!("`{t}`: {}", rlx::units::non_ascii_hint(c)));
+        }
+        Err(QuantityError::NoUnit) => {
+            return Err(format!("`{t}` has no unit -- write `{t}Hz` (or kHz)"));
+        }
+        Err(QuantityError::BadUnit(unit)) => {
+            return Err(format!(
+                "`{unit}` is not a unit; a rate is written in Hz or kHz (`100Hz`)"
+            ));
+        }
+        Err(QuantityError::NoNumber) => {
+            return Err(format!(
+                "`{t}` is not a frequency; write a number with a unit, such as `100Hz`"
+            ));
+        }
+    };
+    // `1e999` overflows to infinity.
     if !value.is_finite() {
         return Err(format!(
             "`{t}` is not a finite rate; write a number with a unit, such as `100Hz`"
         ));
-    }
-    if unit.is_empty() {
-        return Err(format!("`{t}` has no unit -- write `{t}Hz` (or kHz)"));
     }
     let Some(u) = rlx::units::lookup(unit) else {
         return Err(format!(

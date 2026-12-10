@@ -1,7 +1,7 @@
 # The lexical layer (L1): the languages inside a contract's scalars
 
 Status: normative for L1 of [contract-semantics.md](contract-semantics.md) (stage F1).
-Grounded in ros-launch-manifest v0.3.36 (`GRAMMAR_VERSION` 0.3.36), rlm `3b0440d`.
+Grounded in ros-launch-manifest v0.3.36 (`GRAMMAR_VERSION` 0.3.36), rlm `3b0440d`; sections 2, 3.1, 3.2, 3.5, 4 and 6.2 updated for v0.3.39, which decided D6 and D10.
 Every grammar here was extracted from the code that reads the language, not from the draft in contract-semantics.md section 3; that draft is corrected to match (section 8). Where the code looks wrong, the grammar states the language the code should read and the difference is listed under Disagreements (section 7), each with a failing input.
 
 Held by two grammar fuzzers that run in `cargo test`: `types/tests/lexical_fuzz.rs` (sections 2 to 5) and `rlx/tests/lexical_fuzz.rs` (section 6). Section 9 describes them.
@@ -35,33 +35,19 @@ ows          = { uws } ;
 
 ## 2. Numbers and units
 
-### 2.1 Four number spellings
+### 2.1 One number spelling
 
-Four parsers read a number, and they do not agree (Disagreement D6). Each grammar below names the one it uses.
+Every quantity reads one number (D6, decided in v0.3.39): the YAML 1.2 core schema's float, without its sign. A contract is YAML, so this is the number its authors already write. `rlx::units::number_len` is the one implementation; the literals (3.1, 3.2), the value expressions (4) and rlx (6) all call it.
 
 ```ebnf
-(* Duration literal (section 3.1): Rust's f64 syntax restricted to these characters. *)
-dur-number   = [ "+" | "-" ] , ( digits , [ "." , { digit } ] | "." , digits ) ;
-
-(* Rate literal (3.2) and value expression (4): an exponent too. *)
 exponent     = ( "e" | "E" ) , [ "+" | "-" ] , digits ;
-float        = [ "+" | "-" ] , ( digits , [ "." , { digit } ] | "." , digits ) , [ exponent ] ;
-vnumber      = ( digits , [ "." , { digit } ] | "." , digits ) , [ exponent ] ;   (* no sign: a "-" is an operator *)
-
-(* rlx (section 6) and a contract quantity read by rlx: a digit on both sides of the point. *)
-NUMBER       = digits , [ "." , digits ] , [ exponent ] ;
+number       = ( digits , [ "." , { digit } ] | "." , digits ) , [ exponent ] ;
 
 (* A count (3.3) and the parts of a version (3.4). *)
 count        = [ "+" ] , digits ;          (* Constraint: fits u32 *)
 ```
 
-| Text | `dur-number` | `float` | `vnumber` | `NUMBER` |
-|---|---|---|---|---|
-| `5` | yes | yes | yes | yes |
-| `.5` | yes | yes | yes | no |
-| `5.` | yes | yes | yes | no (`5` then `.`) |
-| `1e3` | no (`e3…` is read as the unit) | yes | yes | yes |
-| `+5` | yes | yes | no | no |
+`5`, `.5`, `5.`, `1e3` and `2.5E-3` are numbers; `.` and `e3` are not. An exponent is read only when a digit follows the `e` (and its sign), so `5em` is `5` then `em`. A sign is not part of the number: a literal quantity (2.3) takes one before it, and in a value expression and in rlx a `-` is an operator.
 
 ### 2.2 Unit symbols
 
@@ -86,7 +72,18 @@ One unit table serves the value expressions and rlx (`rlx/src/units.rs`). Its sy
 unit-symbol  = ? one symbol of the table above ? ;
 ```
 
-The duration literal (3.1) does not use the table: it has its own four units and the micro sign.
+Micro is written `u` (`us`, `um`), as UCUM (the Unified Code for Units of Measure) writes it. The micro sign (U+00B5) and the Greek mu (U+03BC) are refused wherever a quantity is written, with that hint (`rlx::units::non_ascii_hint`). A unit's power is a whole number written as digits (`m/s^2`, `km^-1`), in rlx and in a value expression alike.
+
+### 2.3 Literal quantity
+
+`rlx::units::split_quantity`, the one reader of a quantity written without a reference: the duration literal (3.1) and the rate literal (3.2).
+
+```ebnf
+quantity     = ows , [ "+" | "-" ] , number , { aws } , unit-word , ows ;
+unit-word    = ascii-letter , { ascii-letter } ;     (* Constraint: a symbol the key accepts *)
+```
+
+Constraint: inside the surrounding `ows`, the text is ASCII, so a no-break space between the number and the unit is refused, as is `µs`. The space between them is optional: `12ms` and `12 ms` are one value.
 
 ## 3. Literals
 
@@ -95,24 +92,22 @@ The duration literal (3.1) does not use the table: it has its own four units and
 `types/src/duration.rs`, `Duration::from_str`. Read by every duration key whose scalar does not contain `$(`.
 
 ```ebnf
-duration     = ows , dur-number , ows , dur-unit , ows ;
-dur-unit     = "ns" | "us" | "µs" | "ms" | "s" ;     (* "µ" is U+00B5, the micro sign *)
+duration     = quantity ;          (* 2.3 *)
+dur-unit     = "ns" | "us" | "ms" | "s" | "min" | "h" ;     (* the Time symbols of 2.2 *)
 ```
 
-Constraint: |value · scale| < 2^63 ns. The value is rounded to whole nanoseconds. At a key, the range is section 4.3's, as for a value read from the launch tree: a duration is not negative (`value-range`); `Duration::from_str` itself keeps the sign. A bare number is refused (`MissingUnit`), and so is a YAML integer or real at a duration key (`yaml_duration`): `max_latency: 12` never reaches this grammar.
-
-The number is split from the unit at the first character that is not a digit, `.`, `+` or `-`, so `1e3ms` reads `1` and the unit `e3ms`, which is refused.
+Constraint: the unit is a `dur-unit`; |value · scale| < 2^63 ns. The value is rounded to whole nanoseconds. At a key, the range is section 4.3's, as for a value read from the launch tree: a duration is not negative (`value-range`); `Duration::from_str` itself keeps the sign. A bare number is refused (`MissingUnit`), and so is a YAML integer or real at a duration key (`yaml_duration`): `max_latency: 12` never reaches this grammar.
 
 ### 3.2 Rate literal
 
 `types/src/parse.rs`, `parse_rate_literal`. Read by every rate key (`rate`, `min_rate`, `max_rate`, a timer's `rate`, `arrival_curve.rate`) whose scalar does not contain `$(`; a YAML integer or real there is refused, so a rate always carries its unit.
 
 ```ebnf
-rate         = ows , float , { aws } , rate-unit , ows ;
+rate         = quantity ;          (* 2.3 *)
 rate-unit    = "Hz" | "kHz" ;        (* the Frequency symbols of 2.2 *)
 ```
 
-Constraint: finite and positive, the range of section 4.3 (`value-range`). Inside the surrounding whitespace the text is ASCII, so a no-break space between the number and the unit is refused (the duration literal accepts one: D6). The code splits at the last character that is not an ASCII letter, which for ASCII text is the grammar above.
+Constraint: the unit is a `rate-unit`; the value is finite and positive, the range of section 4.3 (`value-range`).
 
 ### 3.3 Ratio: the `N / W` shorthand
 
@@ -143,17 +138,20 @@ partial        = digits , [ "." , digits , [ "." , digits ] ] ;   (* each part f
 
 ```ebnf
 subst-text   = { literal-run , subst-ref } , literal-run ;
-subst-ref    = "$(var " , { char - ")" } , ")" ;          (* exactly one ASCII space after "var" *)
+subst-ref    = "$(var " , config-name , ")" ;          (* exactly one ASCII space after "var" *)
 literal-run  = { char } ;     (* Constraint: contains no "$(var " *)
+config-name  = name-char , { name-char } ;
+name-char    = char - ( uws | "'" | '"' | "\" | "$" | "(" | ")" ) ;
 ```
 
-The name is the text between `$(var ` and the first `)`, trimmed of `uws`; it must be a key of the argument map. A `$(var ` with no `)` after it is refused (`Malformed`), as is a name with no value (`Unresolved`). `$(var\tx)` is not a reference here, and stays in the text.
+`config-name` is the one name of a launch configuration in every position (D10, decided in v0.3.39): here, in a QoS enum, in a condition (3.6) and in a value expression's `var-ref` (4.2). It is what stock `launch` reads as the argument of `$(var …)` (`launch/frontend/grammar.lark`, `UNQUOTED_RSTRING`), so `use-lidar`, `a.b` and `ns/x` are names, and any name a launch file can use a contract can read. Stock's grammar excludes only the space; `config-name` excludes all whitespace, since a name with a tab in it cannot be told from a separator. `subst::is_config_name` is the one implementation.
+
+The name is the text between `$(var ` and the first `)`, untrimmed; it must be a `config-name` and a key of the argument map. A `$(var ` with no `)` after it, or with text between that is not a `config-name` (`$(var  x)`, `$(var x )`), is refused (`Malformed`), as is a name with no value (`Unresolved`). `$(var\tx)` is not a reference here, and stays in the text.
 
 A QoS enum (`reliability`, `durability`, `history`, `liveliness`) accepts a literal from the field's set or exactly one reference (`qos::classify`):
 
 ```ebnf
-qos-enum     = qos-literal | ows , "$(var " , ows , qos-arg , ows , ")" , ows ;
-qos-arg      = qos-char , { qos-char } ;      qos-char = ascii-letter | digit | "_" | "-" ;
+qos-enum     = qos-literal | ows , "$(var " , config-name , ")" , ows ;
 ```
 
 ### 3.6 Conditions (`if:` and `unless:`)
@@ -210,30 +208,30 @@ param-binding  = ( char - "." ) , { char - "." } , "." , char , { char } ;      
 ### 4.1 Tokens
 
 ```ebnf
-token        = vnumber | identifier | reference | op | "(" | ")" ;
+token        = number | identifier | reference | op | "(" | ")" ;
 identifier   = ( ascii-letter | "_" ) , { ascii-letter | digit | "_" } ;
 reference    = "$(" , { char - ")" } , ")" ;
 op           = "+" | "-" | "*" | "/" | "^" ;
 ```
 
-Tokens are separated by `{ aws }` and read by maximal munch: `5ms` is `5` then `ms`, `5e3m` is `5e3` then `m`, and `5em` is `5` then `em`. A run of digits and points with two points (`1.2.3`) is refused, never split. Any other character outside a reference is refused, a non-ASCII one included (a non-breaking space between tokens is refused). A reference runs from `$(` to the first `)`, and its inside is split into words at `uws`.
+Tokens are separated by `{ aws }` and read by maximal munch: `5ms` is `5` then `ms`, `5e3m` is `5e3` then `m`, and `5em` is `5` then `em`, and `1.2.3` is `1.2` then `.3`, two numbers with no operator between them, refused. Any other character outside a reference is refused, a non-ASCII one included (a non-breaking space between tokens is refused). A reference runs from `$(` to the first `)`, and its inside is split into words at `uws`.
 
 ### 4.2 Syntax
 
 ```ebnf
 value        = term , { ( "+" | "-" ) , term } ;
 term         = factor , { ( "*" | "/" ) , factor } ;
-factor       = [ "-" ] , vnumber , [ unit ]
+factor       = [ "-" ] , number , [ unit ]
              | param-ref , [ unit ]
              | var-ref , [ unit ]
              | let-ref
              | "(" , value , ")" ;
 unit         = unit-symbol , [ power ] , { ( "*" | "/" ) , unit-symbol , [ power ] } ;
-power        = "^" , [ "-" ] , vnumber ;      (* Constraint: a whole number, 1 <= n < 2^31; "2.0" and "2e0" are 2 *)
+power        = "^" , [ "-" ] , digits ;      (* Constraint: 1 <= n < 2^31; "2.0" and "2e0" are refused, as in rlx *)
 
 (* The words of a reference token, in order. *)
 param-ref    = "param" , [ node ] , pname ;
-var-ref      = "var" , pname , [ "@" , node ] ;      (* "@" and the node are one word: "$(var x @gate)" *)
+var-ref      = "var" , config-name , [ "@" , node ] ;      (* "@" and the node are one word: "$(var x @gate)" *)
 let-ref      = "let" , pname ;
 pname        = ( ascii-letter | "_" ) , { ascii-letter | digit | "_" | "." } ;
 node         = node-char , { node-char } ;
@@ -247,6 +245,7 @@ Meaning and the choices the grammar fixes:
 - A unit continues over `*` or `/` only into another unit symbol: in `5 m / 2` the unit is `m`, in `5 m / s` it is `m/s`. An identifier after a number or a `$(param)`/`$(var)` that is not a unit symbol is refused, and so is any identifier after a `$(let)` (its entry carries the unit).
 - A `$(param)` with one name reads the parameter on the node the key sits under; with a node word, on that contract node key, or on the fully qualified node when the word starts with `/`.
 - A reference of another kind (`$(env …)`, `$(find …)`) is refused: an environment differs per host.
+- A `$(var)` is written with exactly one space between its words, as stock `launch` reads a substitution's arguments: `$(var x)`, `$(var x @gate)`. `$(param)` and `$(let)` split their words at `uws`.
 
 ### 4.3 Static checks
 
@@ -290,7 +289,7 @@ A file is UTF-8, in NFC on every line, and contains anywhere, comments and strin
 whitespace   = " " | HT | LF ;                       (* any other space, ASCII or not, is refused *)
 comment      = "--" , { char - LF } ;
 STRING       = '"' , { ( char - ( '"' | "\" | LF ) ) | '\"' | "\\" } , '"' ;
-NUMBER       = digits , [ "." , digits ] , [ exponent ] ;     (* finite *)
+NUMBER       = number ;     (* 2.1; finite *)
 VERSION      = digits , "." , digits , "." , digits ;
 IDENT        = ident-start , { ident-continue } ;   (* Constraint: not a keyword; one script; see below *)
 ident-start  = ascii-letter | "_" | greek ;
@@ -398,12 +397,16 @@ q                = "-" , q | "(" , q , ")" | NUMBER , unit ;
 
 ## 7. Disagreements
 
-Each entry is a register entry for contract-semantics.md section 5.3, an observation the lexical grammar cannot decide, because it is about range (L3) or about which of two languages is meant. A disagreement the parser fixes moves to the list after the table, and its case in the fuzzers passes as conforming.
+Each entry is a register entry for contract-semantics.md section 5.3, an observation the lexical grammar cannot decide, because it is about range (L3) or about which of two languages is meant. A disagreement the parser fixes moves to the lists below, and its case in the fuzzers passes as conforming. An open one is a row of a table here: `#`, language, failing input, what the code reads, what the grammar says.
 
-| # | Language | Failing input | The code | The grammar |
-|---|---|---|---|---|
-| D6 | All quantities | `1e3ms` refused but `1e3Hz` accepted; `.5 ms` accepted, `.5 m` refused by rlx; `µs` read only by the duration literal (a reference's unit and rlx refuse it); a unit power `^2.0` accepted in a value expression, refused by rlx | Four number grammars (2.1) and three unit sets (3.1, 3.2, 2.2) | Decide one number and one unit grammar for every quantity. `rlx/src/parser.rs` says "a contract writes a quantity exactly as an extension does", which holds today only for extension keys |
-| D10 | Launch-configuration names | `$(var use-lidar)`, `$(var a.b)` | A value expression's `pname` takes `.` and not `-`; a QoS enum's `qos-arg` takes `-` and not `.`; string substitution takes anything but `)`, and only after exactly `$(var ` (one ASCII space) | One name grammar for a launch configuration in every position |
+No disagreement is open.
+
+### Decided in v0.3.39
+
+Two disagreements needed a decision rather than a fix; both were decided on 2026-12-10.
+
+- **D6, all quantities (2).** Four number grammars and three unit sets: `1e3ms` was refused where `1e3Hz` was read, `.5 m` was refused by rlx where `.5 ms` was read, `µs` was read only by the duration literal, a power `^2.0` was read in a value expression and refused by rlx, and a duration accepted a no-break space where a rate refused it. Now one number (2.1, the YAML 1.2 core float without its sign), one unit table (2.2, UCUM's ASCII spellings, so the micro sign is refused naming `u`; a duration takes `min` and `h` too), one literal form (2.3, with an optional ASCII space), and whole-number powers everywhere.
+- **D10, launch-configuration names (3.5).** A value expression's name took `.` and not `-`, a QoS enum's took `-` and not `.`, and string substitution took anything but `)`, trimmed. Now one `config-name`, stock `launch`'s argument less whitespace, after exactly `$(var `, in every position.
 
 ### Fixed in v0.3.38
 

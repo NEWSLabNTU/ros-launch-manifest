@@ -6,6 +6,30 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.39 - 2026-12-10
+
+The two lexical disagreements that needed a decision, D6 and D10 of
+`docs/design/lexical.md`, decided. GRAMMAR_VERSION 0.3.39; workspace
+version 0.23.0 (API: `DurationParseError::NonAscii` is new;
+`rlx::units::{number_len, split_quantity, QuantityError, non_ascii_hint}`
+and `subst::is_config_name` are new).
+
+- **One number and one unit grammar for every quantity (D6).** A number is
+  the YAML 1.2 core float without its sign (`5`, `.5`, `5.`, `1e3`), read
+  by `rlx::units::number_len` in the duration and rate literals, value
+  expressions and rlx. A literal is ASCII: number, optional ASCII space,
+  unit (`rlx::units::split_quantity`). So `1e3ms` and `.5 m` now read, a
+  duration takes `min` and `h`, and a duration with a no-break space before
+  its unit is refused as a rate's was. Micro is `u`, as UCUM writes it:
+  `µs` and `μs` are refused naming `us`. A unit's power is digits only, so
+  `m^2.0` is refused in a value expression as in rlx.
+- **One launch-configuration name (D10).** `$(var <name>)` takes stock
+  `launch`'s argument (any characters but whitespace, quotes, `\`, `$`
+  and parentheses), after exactly `$(var ` and with no padding, in string
+  substitution, a QoS value, a condition and a value expression
+  (`subst::is_config_name`). So `$(var use-lidar)` and `$(var a.b)` read
+  everywhere, and `$(var  x )` is refused everywhere.
+
 ## v0.3.38 - 2026-12-10
 
 Register fixes K5 and K10 completed, the conformance suite and the

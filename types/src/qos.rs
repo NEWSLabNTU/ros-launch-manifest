@@ -143,13 +143,9 @@ pub fn classify(value: &str) -> Written<'_> {
     }
     let v = value.trim();
     if let Some(inner) = v.strip_prefix("$(var ").and_then(|r| r.strip_suffix(')')) {
-        let name = inner.trim();
-        if !name.is_empty()
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return Written::Var(name);
+        // The one launch-configuration name rule (D10).
+        if crate::subst::is_config_name(inner) {
+            return Written::Var(inner);
         }
     }
     Written::Other
@@ -246,7 +242,11 @@ mod tests {
     fn classifies_references() {
         assert_eq!(classify("volatile"), Written::Literal("volatile"));
         assert_eq!(classify("$(var dur)"), Written::Var("dur"));
-        assert_eq!(classify(" $(var  dur ) "), Written::Var("dur"));
+        assert_eq!(classify(" $(var dur) "), Written::Var("dur"));
+        // One name rule (D10): stock `launch`'s, so `-` and `.` both, and
+        // exactly one space after `var`.
+        assert_eq!(classify("$(var use-x.y)"), Written::Var("use-x.y"));
+        assert_eq!(classify("$(var  dur )"), Written::Other);
         assert_eq!(classify("$(param dur)"), Written::Other);
         assert_eq!(classify("$(var dur @n)"), Written::Other);
         assert_eq!(classify("x$(var dur)"), Written::Other);

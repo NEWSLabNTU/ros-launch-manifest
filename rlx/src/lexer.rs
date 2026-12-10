@@ -236,7 +236,8 @@ impl Lexer<'_> {
                 self.string();
                 continue;
             }
-            if c.is_ascii_digit() {
+            if c.is_ascii_digit() || (c == '.' && self.peek2().is_some_and(|d| d.is_ascii_digit()))
+            {
                 self.number();
                 continue;
             }
@@ -407,43 +408,35 @@ impl Lexer<'_> {
         self.push(Tok::Str(value), start, false);
     }
 
-    fn digits(&mut self) {
-        while self.peek().is_some_and(|c| c.is_ascii_digit()) {
-            self.pos += 1;
-        }
-    }
-
-    /// `123`, `1.5`, `2e-3`, or a version `1.0.0`. A version is lexed here
-    /// because `1.0.0` would otherwise be the number `1.0` followed by `.0`.
+    /// A number (`123`, `1.5`, `.5`, `5.`, `2e-3`: `units::number_len`, the
+    /// one number grammar of every quantity, D6 of docs/design/lexical.md)
+    /// or a version `1.0.0`. A version is lexed here because `1.0.0` would
+    /// otherwise be the number `1.0` followed by `.0`.
     fn number(&mut self) {
         let start = self.pos;
-        self.digits();
-        let after_dot_digit =
-            |lx: &Self| lx.peek() == Some('.') && lx.peek2().is_some_and(|c| c.is_ascii_digit());
-        if after_dot_digit(self) {
-            self.pos += 1;
-            self.digits();
-            if after_dot_digit(self) {
-                self.pos += 1;
-                self.digits();
-                let text = self.src[start..self.pos].to_string();
-                self.push(Tok::Version(text), start, false);
-                return;
+        let rest = &self.src[start..];
+        let b = rest.as_bytes();
+        let digits = |mut i: usize| {
+            while b.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+            i
+        };
+        // digits "." digits "." digits
+        let a = digits(0);
+        if a > 0 && b.get(a) == Some(&b'.') {
+            let c = digits(a + 1);
+            if c > a + 1 && b.get(c) == Some(&b'.') {
+                let d = digits(c + 1);
+                if d > c + 1 {
+                    self.pos += d;
+                    let text = self.src[start..self.pos].to_string();
+                    self.push(Tok::Version(text), start, false);
+                    return;
+                }
             }
         }
-        // An exponent only when a digit follows, so `2e` stays `2` then `e`.
-        if matches!(self.peek(), Some('e' | 'E')) {
-            let save = self.pos;
-            self.pos += 1;
-            if matches!(self.peek(), Some('+' | '-')) {
-                self.pos += 1;
-            }
-            if self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                self.digits();
-            } else {
-                self.pos = save;
-            }
-        }
+        self.pos += crate::units::number_len(rest);
         let text = self.src[start..self.pos].to_string();
         self.push(Tok::Number(text), start, false);
     }

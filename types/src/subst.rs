@@ -115,6 +115,21 @@ pub fn resolve_args(
     Ok(resolved)
 }
 
+/// A launch-configuration name, as stock `launch` reads the argument of
+/// `$(var …)` (`launch/frontend/grammar.lark`, `UNQUOTED_RSTRING`): one or
+/// more characters, none of them a quote, `\`, `$`, `(` or `)`, nor
+/// whitespace (stock's grammar excludes only the space; a name with a tab
+/// in it is refused here). So `use-lidar`, `a.b` and `ns/x` are names.
+/// One rule for every position a contract names one in (D10 of
+/// docs/design/lexical.md): string substitution, a QoS value, a condition
+/// and a value expression.
+pub fn is_config_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\' | '$' | '(' | ')'))
+}
+
 /// Replace all `$(var name)` in a string with values from the args map.
 pub fn substitute_str(s: &str, args: &HashMap<String, String>) -> Result<String, SubstError> {
     let mut result = String::with_capacity(s.len());
@@ -128,7 +143,13 @@ pub fn substitute_str(s: &str, args: &HashMap<String, String>) -> Result<String,
             .ok_or_else(|| SubstError::Malformed {
                 expr: remaining[start..].to_string(),
             })?;
-        let var_name = after_prefix[..end].trim();
+        // Exactly `$(var <name>)`, as stock `launch` reads it (D10).
+        let var_name = &after_prefix[..end];
+        if !is_config_name(var_name) {
+            return Err(SubstError::Malformed {
+                expr: remaining[start..start + 6 + end + 1].to_string(),
+            });
+        }
         let value = args.get(var_name).ok_or_else(|| SubstError::Unresolved {
             name: var_name.to_string(),
         })?;

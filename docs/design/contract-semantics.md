@@ -88,20 +88,22 @@ rlm works this way already in one place: `chain-sampling-feasibility` reports wh
 **L1, lexical.** YAML is the outer syntax. Inside scalars rlm accepts a few small context-free languages; each has an EBNF grammar in [lexical.md](lexical.md), extracted from the code that reads it (`types/src/duration.rs`, `parse.rs`, `values.rs`, `subst.rs`, `cond.rs`, `types.rs`, and rlx's `lexer.rs` and `parser.rs`), and held by a grammar fuzzer. In outline:
 
 ```ebnf
-duration     = ows , dur-number , ows , ( "ns" | "us" | "µs" | "ms" | "s" ) , ows ;   (* 12ms, 1.5 s *)
-rate         = ows , float , ows , ( "Hz" | "kHz" ) , ows ;                          (* 100Hz *)
+number       = ( digits , [ "." , { digit } ] | "." , digits ) , [ exponent ] ;    (* YAML 1.2 float, no sign *)
+quantity     = ows , [ "+" | "-" ] , number , { aws } , unit-word , ows ;         (* ASCII inside *)
+duration     = quantity ;     (* unit: ns | us | ms | s | min | h; 12ms, 1.5 s *)
+rate         = quantity ;     (* unit: Hz | kHz; 100Hz *)
 ratio        = ows , count , ows , "/" , ows , count , ows ;                         (* drop: 2 / 10 *)
 
 (* A quantity or count scalar containing "$(", and every entry of let: *)
 value        = term , { ( "+" | "-" ) , term } ;
 term         = factor , { ( "*" | "/" ) , factor } ;
-factor       = [ "-" ] , vnumber , [ unit ] | param-ref , [ unit ] | var-ref , [ unit ]
+factor       = [ "-" ] , number , [ unit ] | param-ref , [ unit ] | var-ref , [ unit ]
              | let-ref | "(" , value , ")" ;
 param-ref    = "$(" , "param" , [ node ] , pname , ")" ;        (* words separated by whitespace *)
-var-ref      = "$(" , "var" , pname , [ "@" , node ] , ")" ;
+var-ref      = "$(var " , config-name , [ " @" , node ] , ")" ;   (* config-name: stock launch's *)
 let-ref      = "$(" , "let" , pname , ")" ;                     (* takes no unit *)
 unit         = unit-symbol , [ power ] , { ( "*" | "/" ) , unit-symbol , [ power ] } ;   (* m/s^2 *)
-power        = "^" , [ "-" ] , vnumber ;                        (* a whole number *)
+power        = "^" , [ "-" ] , digits ;
 
 (* if: / unless:, after $(var …) substitution; total: text outside the grammar is true iff it is "true" *)
 or-expr      = and-expr , { "or" , and-expr } ;
@@ -109,7 +111,7 @@ and-expr     = atom , { "and" , atom } ;
 atom         = "(" , or-expr , ")" | word , [ ( "==" | "!=" ) , word ] ;   (* word: quoted, or bare *)
 ```
 
-`unit-symbol` is one symbol of rlx's unit table (`rlx/src/units.rs`); a reference's unit rule is 4.1's. A predicate (`when:`, a mode's `commands`) is a YAML map `{ field: <dotted path>, <op>: <constant> }` with exactly one `op` of `equals, not_equals, lt, le, gt, ge`; the constant is typed by YAML, an upper-case name is a message constant, and a constant containing `$(` is a value expression of any dimension. Predicates are not combined: capabilities group them (`all_of`, `{ of, when }`), and a transition's `guard.holds` names a capability. The rlx extension language's grammar is lexical.md section 6. Where the code disagrees with itself (four number spellings, two readings of a condition), lexical.md section 7 lists the register entries.
+`unit-symbol` is one symbol of rlx's unit table (`rlx/src/units.rs`); a reference's unit rule is 4.1's. A predicate (`when:`, a mode's `commands`) is a YAML map `{ field: <dotted path>, <op>: <constant> }` with exactly one `op` of `equals, not_equals, lt, le, gt, ge`; the constant is typed by YAML, an upper-case name is a message constant, and a constant containing `$(` is a value expression of any dimension. Predicates are not combined: capabilities group them (`all_of`, `{ of, when }`), and a transition's `guard.holds` names a capability. The rlx extension language's grammar is lexical.md section 6. lexical.md section 7 lists where the code disagreed with itself and how each was settled; D6 (one number and unit grammar) and D10 (one launch-configuration name) were decided in v0.3.39.
 
 **L2, structural.** The companion schema defines a regular tree grammar G (contexts, keys, forms); a contract is structurally valid iff its YAML tree is in L(G). The schema is also where each key's dimension (`quantity: <dim>`) and kind (2.1) are stated, once. Everything below is stated over the syntax tree, never over raw YAML.
 

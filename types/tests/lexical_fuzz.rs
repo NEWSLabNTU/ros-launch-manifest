@@ -294,19 +294,31 @@ const WS: &[&str] = &["", "", "", " ", "  ", "\t", "\u{a0}"];
 const DUR_UNITS: &[(&str, f64)] = &[
     ("ns", 1.0),
     ("us", 1e3),
-    ("\u{b5}s", 1e3),
     ("ms", 1e6),
     ("s", 1e9),
+    ("min", 60e9),
+    ("h", 3600e9),
 ];
 
-fn dur_ref(s: &str) -> Option<i64> {
-    let b: Vec<char> = s.trim_matches(uws).chars().collect();
-    let end = scan_number(&b, 0, true, false)?;
+/// Section 2.3's literal quantity: `ows [sign] number {aws} unit ows`,
+/// ASCII inside the surrounding whitespace. The number and the unit.
+fn quantity_ref(s: &str) -> Option<(f64, String)> {
+    let t = s.trim_matches(uws);
+    if !t.is_ascii() {
+        return None;
+    }
+    let b: Vec<char> = t.chars().collect();
+    let end = scan_number(&b, 0, true, true)?;
     let num: String = b[..end].iter().collect();
     let rest: String = b[end..].iter().collect();
-    let unit = rest.trim_start_matches(uws);
+    let unit = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    Some((num.parse::<f64>().ok()?, unit.to_string()))
+}
+
+fn dur_ref(s: &str) -> Option<i64> {
+    let (num, unit) = quantity_ref(s)?;
     let scale = DUR_UNITS.iter().find(|(u, _)| *u == unit)?.1;
-    let v = num.parse::<f64>().ok()? * scale;
+    let v = num * scale;
     (v.is_finite() && v.abs() < i64::MAX as f64).then(|| v.round() as i64)
 }
 
@@ -316,7 +328,7 @@ fn duration_literal() {
     let mut t = Tally::new("duration");
     let alphabet = [
         '0', '5', '.', '+', '-', 'e', 'E', ' ', '\t', '\u{a0}', '\u{b5}', 'm', 's', 'n', 'u', 'H',
-        'z', 'x', '/', '_',
+        'z', 'x', '/', '_', 'i', 'h',
     ];
     let parse = |s: &str| match guarded(|| s.parse::<Duration>()) {
         Ok(Ok(d)) => Got::Accepted(d.as_nanos()),
@@ -331,6 +343,10 @@ fn duration_literal() {
         "1e3ms",
         " 5 ms ",
         "5 m s",
+        "5\u{a0}ms",
+        "800\u{b5}s",
+        "2min",
+        ".5h",
     ];
     for s in seeds {
         t.check(s, dur_ref(s), parse(s), |_, _| None);
@@ -341,7 +357,7 @@ fn duration_literal() {
             rng.pick(WS),
             rng.pick(&["", "", "+", "-"]),
             gen_decimal(&mut rng),
-            rng.pick(WS),
+            rng.pick(WS_ASCII),
             rng.pick(DUR_UNITS).0,
             rng.pick(WS),
         );
@@ -375,21 +391,13 @@ fn parse_rate(s: &str) -> Got<f64> {
 }
 
 fn rate_ref(s: &str) -> Option<f64> {
-    let t = s.trim_matches(uws);
-    // Inside the surrounding whitespace, ASCII only (section 3.2).
-    if !t.is_ascii() {
-        return None;
-    }
-    let b: Vec<char> = t.chars().collect();
-    let end = scan_number(&b, 0, true, true)?;
-    let num: String = b[..end].iter().collect();
-    let rest: String = b[end..].iter().collect();
-    let scale = match rest.trim_start_matches(uws) {
+    let (num, unit) = quantity_ref(s)?;
+    let scale = match unit.as_str() {
         "Hz" => 1.0,
         "kHz" => 1e3,
         _ => return None,
     };
-    Some(num.parse::<f64>().ok()? * scale).filter(|v| v.is_finite())
+    Some(num * scale).filter(|v| v.is_finite())
 }
 
 /// A rate key's range (D7, fixed): positive, as through a reference.
@@ -634,6 +642,15 @@ fn versions() {
 // 3.5 Launch-configuration substitution in strings
 // ---------------------------------------------------------------------------
 
+/// Section 3.5's `config-name` (D10): stock `launch`'s unquoted argument,
+/// no whitespace, quote, backslash, `$` or parenthesis.
+fn config_name(s: &str) -> bool {
+    !s.is_empty()
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\' | '$' | '(' | ')'))
+}
+
 fn subst_ref(s: &str, args: &HashMap<String, String>) -> Option<String> {
     let mut out = String::new();
     let mut rest = s;
@@ -645,7 +662,11 @@ fn subst_ref(s: &str, args: &HashMap<String, String>) -> Option<String> {
         out.push_str(&rest[..at]);
         let after = &rest[at + "$(var ".len()..];
         let close = after.find(')')?;
-        out.push_str(args.get(after[..close].trim())?);
+        let name = &after[..close];
+        if !config_name(name) {
+            return None;
+        }
+        out.push_str(args.get(name)?);
         rest = &after[close + 1..];
     }
 }
@@ -654,22 +675,33 @@ fn subst_ref(s: &str, args: &HashMap<String, String>) -> Option<String> {
 fn var_substitution() {
     let mut rng = Rng::new(0x5B57);
     let mut t = Tally::new("$(var) substitution");
-    let args: HashMap<String, String> = [("a", "A"), ("use_lidar", "true"), ("x.y", "XY")]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+    let args: HashMap<String, String> = [
+        ("a", "A"),
+        ("use_lidar", "true"),
+        ("x.y", "XY"),
+        ("use-lidar", "on"),
+        ("ns/x", "NX"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
     let alphabet = ['$', '(', ')', ' ', 'v', 'a', 'r', 'x', '.', 'y', '\t'];
     let run = |s: &str| match guarded(|| substitute_str(s, &args)) {
         Ok(Ok(v)) => Got::Accepted(v),
         Ok(Err(_)) => Got::Refused,
         Err(p) => Got::Panicked(p),
     };
+    // Exactly `$(var <name>)`, as stock `launch` reads it (D10).
+    for s in ["$(var  a)", "$(var a )", "$(var \u{a0}a)", "$(var a\tb)"] {
+        assert!(subst_ref(s, &args).is_none(), "{s:?}");
+        t.check(s, None, run(s), |_, _| None);
+    }
     for _ in 0..CASES / 2 {
         let mut s = String::new();
         for _ in 0..1 + rng.below(3) {
             s.push_str(rng.pick(&["/ns/", "topic_", "", " "]));
-            let name = *rng.pick(&["a", "use_lidar", "x.y"]);
-            s.push_str(&format!("$(var {}{name}{})", rng.pick(WS), rng.pick(WS)));
+            let name = *rng.pick(&["a", "use_lidar", "x.y", "use-lidar", "ns/x"]);
+            s.push_str(&format!("$(var {name})"));
         }
         let want = subst_ref(&s, &args);
         assert!(want.is_some(), "{s:?}");
@@ -1057,9 +1089,10 @@ mod value_ref {
 
     #[derive(Debug, Clone, PartialEq)]
     pub enum Tok {
-        Num(f64),
+        /// A number, and whether it is digits alone (a power must be, D6).
+        Num(f64, bool),
         Ident(String),
-        Ref(Vec<String>),
+        Ref(Vec<String>, String),
         Op(char),
         LParen,
         RParen,
@@ -1086,38 +1119,18 @@ mod value_ref {
                 let inner: String = b[i + 2..close].iter().collect();
                 out.push(Tok::Ref(
                     inner.split_whitespace().map(str::to_string).collect(),
+                    b[i..=close].iter().collect(),
                 ));
                 i = close + 1;
             } else if c.is_ascii_digit()
                 || (c == '.' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
             {
-                // A digit run with at most one point (a second one is a
-                // lexical error, not a split), then an exponent when digits
-                // follow `e`.
+                // Section 2.1's number, through the reference scanner.
                 let start = i;
-                let mut dots = 0;
-                while i < b.len() && (b[i].is_ascii_digit() || b[i] == '.') {
-                    dots += usize::from(b[i] == '.');
-                    i += 1;
-                }
-                if dots > 1 {
-                    return None;
-                }
-                if i < b.len() && (b[i] == 'e' || b[i] == 'E') {
-                    let mut j = i + 1;
-                    if j < b.len() && (b[j] == '+' || b[j] == '-') {
-                        j += 1;
-                    }
-                    let d0 = j;
-                    while j < b.len() && b[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    if j > d0 {
-                        i = j;
-                    }
-                }
+                i = super::scan_number(&b, i, false, true)?;
                 let text: String = b[start..i].iter().collect();
-                out.push(Tok::Num(text.parse().ok()?));
+                let int = text.bytes().all(|c| c.is_ascii_digit());
+                out.push(Tok::Num(text.parse().ok()?, int));
             } else if c.is_ascii_alphabetic() || c == '_' {
                 let start = i;
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == '_') {
@@ -1197,7 +1210,7 @@ mod value_ref {
                 self.at += 1;
             }
             match self.next()? {
-                Tok::Num(n) if n.fract() == 0.0 && n >= 1.0 && n <= i32::MAX as f64 => {
+                Tok::Num(n, true) if n >= 1.0 && n <= i32::MAX as f64 => {
                     let n = n as i32;
                     text.push_str(&format!("^{}{n}", if neg { "-" } else { "" }));
                     Some(if neg { -n } else { n })
@@ -1253,19 +1266,19 @@ mod value_ref {
         fn factor(&mut self) -> Option<String> {
             match self.next()? {
                 Tok::Op('-') => match self.next()? {
-                    Tok::Num(v) => self.with_unit(format!("{:e}", -v)),
+                    Tok::Num(v, _) => self.with_unit(format!("{:e}", -v)),
                     _ => None,
                 },
-                Tok::Num(v) => self.with_unit(format!("{v:e}")),
+                Tok::Num(v, _) => self.with_unit(format!("{v:e}")),
                 Tok::LParen => {
                     let e = self.value()?;
                     (self.next()? == Tok::RParen).then_some(e)
                 }
-                Tok::Ref(w) => self.reference(w),
+                Tok::Ref(w, raw) => self.reference(w, &raw),
                 _ => None,
             }
         }
-        fn reference(&mut self, w: Vec<String>) -> Option<String> {
+        fn reference(&mut self, w: Vec<String>, raw: &str) -> Option<String> {
             let w: Vec<&str> = w.iter().map(String::as_str).collect();
             match w.as_slice() {
                 ["param", name] if is_name(name) => self.with_unit(format!("(param here {name})")),
@@ -1277,8 +1290,14 @@ mod value_ref {
                     };
                     self.with_unit(format!("(param {n} {name})"))
                 }
-                ["var", name] if is_name(name) => self.with_unit(format!("(var {name} None)")),
-                ["var", name, at] if is_name(name) => {
+                // Section 3.5's `config-name`, and exactly one space
+                // between words (D10).
+                ["var", name] if super::config_name(name) && raw == format!("$(var {name})") => {
+                    self.with_unit(format!("(var {name} None)"))
+                }
+                ["var", name, at]
+                    if super::config_name(name) && raw == format!("$(var {name} {at})") =>
+                {
                     let node = at.strip_prefix('@').filter(|n| is_node(n))?;
                     self.with_unit(format!("(var {name} Some({node:?}))"))
                 }
@@ -1363,8 +1382,9 @@ fn gen_unit(rng: &mut Rng) -> (String, String) {
         if rng.chance(1, 4) {
             let n = 1 + rng.below(3) as i32;
             let neg = rng.chance(1, 3);
-            let spelled = *rng.pick(&["", ".0", "e0"]);
-            written.push_str(&format!("^{}{n}{spelled}", if neg { "-" } else { "" }));
+            // A power is a whole number written as digits (D6): `^2.0`
+            // and `^2e0` are refused, as rlx refuses them.
+            written.push_str(&format!("^{}{n}", if neg { "-" } else { "" }));
             text.push_str(&format!("^{}{n}", if neg { "-" } else { "" }));
             p = if neg { -n } else { n };
         }
@@ -1426,8 +1446,8 @@ fn gen_factor(rng: &mut Rng, depth: usize) -> Gen {
             let name = gen_name(rng);
             let at = rng.chance(1, 2).then(|| "gate".to_string());
             let inner = match &at {
-                Some(n) => format!("var{}{name}{}@{n}", rng.pick(REF_WS), rng.pick(REF_WS)),
-                None => format!("var{}{name}", rng.pick(REF_WS)),
+                Some(n) => format!("var {name} @{n}"),
+                None => format!("var {name}"),
             };
             maybe_unit(
                 rng,
@@ -1483,6 +1503,9 @@ fn value_expressions() {
         "5 m^3000000000",
         "5 m^2147483647*m",
         "$(var x@n) s",
+        "5 m^2.0",
+        "$(var use-lidar) s",
+        "$(var  a) s",
         "$(let x) ms",
         "1.2.3 s",
         "5 ms 2",
@@ -1559,7 +1582,7 @@ fn conditions_before_substitution() {
         "x-1",
         "$(var a)",
         "$(var b)",
-        "$(var  b )",
+        "$(var b.c)",
     ];
     let mut cases = 0;
     for _ in 0..CASES {
@@ -1570,7 +1593,7 @@ fn conditions_before_substitution() {
             ("off", "off"),
             ("lidar", "true"),
         ] {
-            let args: HashMap<String, String> = [("a", a), ("b", b)]
+            let args: HashMap<String, String> = [("a", a), ("b", b), ("b.c", b)]
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect();

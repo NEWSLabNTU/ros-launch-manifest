@@ -388,8 +388,13 @@ fn render_exponent(x: &E, rng: &mut Rng) -> String {
 }
 
 fn gen_number(rng: &mut Rng) -> String {
-    let mut t = rng.digits(1, 3);
-    if rng.chance(1, 3) {
+    // Every form of section 2.1: `5`, `5.25`, `.5`, `5.`.
+    let mut t = match rng.below(8) {
+        0 => format!(".{}", rng.digits(1, 2)),
+        1 => format!("{}.", rng.digits(1, 3)),
+        _ => rng.digits(1, 3),
+    };
+    if !t.contains('.') && rng.chance(1, 3) {
         t.push('.');
         t.push_str(&rng.digits(1, 2));
     }
@@ -531,9 +536,9 @@ fn expressions() {
             // A refused character, anywhere.
             insert_at(&mut rng, &s, NO_MEANING),
             insert_at(&mut rng, &s, REFUSED_ANYWHERE),
-            // A version where a number belongs; a dangling point.
+            // A version where a number belongs; a second point.
             format!("{s} + 1.0.0"),
-            format!("{s} + 5."),
+            format!("{s} + 5.5."),
             // An exponent is an atom: no quantity, no juxtaposition.
             format!("({s})^2 m"),
             // `√` is the twin of `sqrt(`, never a prefix operator.
@@ -868,7 +873,10 @@ mod quantity_ref {
                 while i < b.len() && b[i] != '\n' {
                     i += 1;
                 }
-            } else if c.is_ascii_digit() {
+            } else if c.is_ascii_digit()
+                || (c == '.' && b.get(i + 1).is_some_and(char::is_ascii_digit))
+            {
+                // Section 2.1's number: YAML 1.2's float without a sign.
                 let start = i;
                 let digits = |i: &mut usize| {
                     while *i < b.len() && b[*i].is_ascii_digit() {
@@ -879,10 +887,12 @@ mod quantity_ref {
                 let dot_digit = |i: usize| {
                     b.get(i) == Some(&'.') && b.get(i + 1).is_some_and(char::is_ascii_digit)
                 };
-                if dot_digit(i) {
+                if b.get(i) == Some(&'.') {
+                    let whole = i > start;
                     i += 1;
+                    let f0 = i;
                     digits(&mut i);
-                    if dot_digit(i) {
+                    if whole && i > f0 && dot_digit(i) {
                         return None; // a version, never a quantity
                     }
                 }

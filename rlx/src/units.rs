@@ -131,6 +131,99 @@ pub fn lookup(name: &str) -> Option<&'static Unit> {
     UNITS.iter().find(|u| u.symbol == name)
 }
 
+/// Byte length of the unsigned number at the start of `s`, 0 when there is
+/// none. The one number grammar of every quantity (D6 of
+/// docs/design/lexical.md): the YAML 1.2 core schema's float without its
+/// sign, `( "." digits | digits [ "." { digit } ] ) [ exponent ]`. So `5`,
+/// `.5`, `5.`, `1e3` and `2.5E-3` are numbers. An exponent is taken only
+/// when a digit follows, so the `e` of a unit is never one.
+pub fn number_len(s: &str) -> usize {
+    let b = s.as_bytes();
+    let digits = |mut i: usize| {
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        i
+    };
+    let mut i = digits(0);
+    if i > 0 {
+        if b.get(i) == Some(&b'.') {
+            i = digits(i + 1);
+        }
+    } else if b.first() == Some(&b'.') && b.get(1).is_some_and(u8::is_ascii_digit) {
+        i = digits(1);
+    } else {
+        return 0;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        if matches!(b.get(j), Some(b'+' | b'-')) {
+            j += 1;
+        }
+        if b.get(j).is_some_and(u8::is_ascii_digit) {
+            i = digits(j);
+        }
+    }
+    i
+}
+
+/// Why a literal quantity could not be split into a number and a unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuantityError {
+    /// No number where one was expected.
+    NoNumber,
+    /// A number and nothing after it.
+    NoUnit,
+    /// A character outside ASCII (the micro sign, the Greek mu, a no-break
+    /// space, ...).
+    NonAscii(char),
+    /// Something after the number that is not a run of ASCII letters.
+    BadUnit(String),
+}
+
+/// A literal quantity: `ows [ "+" | "-" ] number { aws } unit ows`, where
+/// `number` is [`number_len`]'s, `aws` an ASCII space character and `unit`
+/// a run of ASCII letters. The value and the unit's text, which the caller
+/// looks up. One function for the duration and the rate literals (D6).
+pub fn split_quantity(text: &str) -> Result<(f64, &str), QuantityError> {
+    let t = text.trim();
+    if let Some(c) = t.chars().find(|c| !c.is_ascii()) {
+        return Err(QuantityError::NonAscii(c));
+    }
+    let signed = usize::from(t.starts_with(['+', '-']));
+    let n = number_len(&t[signed..]);
+    if n == 0 {
+        return Err(QuantityError::NoNumber);
+    }
+    let end = signed + n;
+    // The text is the grammar above, which Rust's float syntax contains.
+    let value: f64 = t[..end].parse().map_err(|_| QuantityError::NoNumber)?;
+    let unit = t[end..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+    if unit.is_empty() {
+        return Err(QuantityError::NoUnit);
+    }
+    if !unit.bytes().all(|c| c.is_ascii_alphabetic()) {
+        return Err(QuantityError::BadUnit(unit.to_string()));
+    }
+    Ok((value, unit))
+}
+
+/// A message hint for a non-ASCII character where a quantity is written.
+pub fn non_ascii_hint(c: char) -> String {
+    match c {
+        '\u{00B5}' | '\u{03BC}' => format!(
+            "`{c}` (U+{:04X}) is not a unit prefix; micro is written `u` (`us`, `um`), as \
+             UCUM spells it",
+            u32::from(c)
+        ),
+        _ => format!(
+            "`{c}` (U+{:04X}) is not ASCII; a quantity is written in ASCII: a number, an \
+             optional ASCII space and a unit (`12ms`, `100 Hz`)",
+            u32::from(c)
+        ),
+    }
+}
+
 /// Is this identifier a unit symbol?
 pub fn is_unit(name: &str) -> bool {
     lookup(name).is_some()

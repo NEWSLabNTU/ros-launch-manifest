@@ -355,10 +355,10 @@ fn is_word_char(c: char) -> bool {
 }
 
 /// A `$(var <name>)` that is the whole of `text`, as `subst::substitute_str`
-/// reads one: the name is what lies between `$(var ` and the `)`, trimmed.
+/// reads one: the name is what lies between `$(var ` and the `)` (D10).
 fn whole_var(text: &str) -> Option<String> {
     let inner = text.strip_prefix("$(var ")?.strip_suffix(')')?;
-    (!inner.contains(')')).then(|| inner.trim().to_string())
+    crate::subst::is_config_name(inner).then(|| inner.to_string())
 }
 
 fn parse_value(input: &str, vars: bool) -> Option<(Operand, &str)> {

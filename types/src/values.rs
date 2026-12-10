@@ -218,7 +218,9 @@ pub fn is_reference(text: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
-    Num(f64),
+    /// A number, and whether it was written as digits alone (a power must
+    /// be: `m^2`, never `m^2.0`, D6).
+    Num(f64, bool),
     Ident(String),
     /// `$(...)`: the words inside.
     Ref(Vec<String>, String),
@@ -233,7 +235,9 @@ fn lex(text: &str) -> Result<Vec<Tok>, String> {
     let mut out = Vec::new();
     while i < b.len() {
         let c = b[i] as char;
-        if c.is_whitespace() {
+        // ASCII space only (D6): `b[i] as char` reads a UTF-8 byte as
+        // Latin-1, where a no-break space's second byte is whitespace.
+        if c.is_ascii_whitespace() {
             i += 1;
         } else if c == '$' {
             if b.get(i + 1) != Some(&b'(') {
@@ -249,28 +253,12 @@ fn lex(text: &str) -> Result<Vec<Tok>, String> {
             let words = inner.split_whitespace().map(str::to_string).collect();
             out.push(Tok::Ref(words, text[i..=i + close].to_string()));
             i += close + 1;
-        } else if c.is_ascii_digit() || (c == '.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
-            let start = i;
-            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
-                i += 1;
-            }
-            // An exponent only when digits follow: `5e3`, `1.0e-6`, never the
-            // `e` of a unit.
-            if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
-                let mut j = i + 1;
-                if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
-                    j += 1;
-                }
-                if j < b.len() && b[j].is_ascii_digit() {
-                    while j < b.len() && b[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    i = j;
-                }
-            }
-            let s = &text[start..i];
+        } else if let n @ 1.. = rlx::units::number_len(&text[i..]) {
+            // The one number grammar of every quantity (D6).
+            let s = &text[i..i + n];
+            i += n;
             let v: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
-            out.push(Tok::Num(v));
+            out.push(Tok::Num(v, s.bytes().all(|c| c.is_ascii_digit())));
         } else if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
@@ -287,6 +275,10 @@ fn lex(text: &str) -> Result<Vec<Tok>, String> {
             out.push(Tok::RParen);
             i += 1;
         } else {
+            if !c.is_ascii() {
+                let real = text[i..].chars().next().unwrap_or(c);
+                return Err(rlx::units::non_ascii_hint(real));
+            }
             return Err(format!("`{c}` has no meaning in a value"));
         }
     }
@@ -382,7 +374,7 @@ impl P {
                 // A whole number that fits the exponent: `as i32` would
                 // saturate a larger one to a power nobody wrote (D4 of
                 // docs/design/lexical.md).
-                Some(Tok::Num(n)) if n.fract() == 0.0 && n > 0.0 && n <= i32::MAX as f64 => {
+                Some(Tok::Num(n, true)) if n > 0.0 && n <= i32::MAX as f64 => {
                     let n = n as i32;
                     text.push_str(&format!("^{}{n}", if neg { "-" } else { "" }));
                     Ok(if neg { -n } else { n })
@@ -424,13 +416,13 @@ impl P {
     fn factor(&mut self) -> Result<Expr, String> {
         match self.next() {
             Some(Tok::Op('-')) => match self.next() {
-                Some(Tok::Num(v)) => {
+                Some(Tok::Num(v, _)) => {
                     let unit = self.unit()?;
                     Ok(Expr::Num { value: -v, unit })
                 }
                 _ => Err("`-` is only a sign on a number here".to_string()),
             },
-            Some(Tok::Num(value)) => {
+            Some(Tok::Num(value, _)) => {
                 let unit = self.unit()?;
                 Ok(Expr::Num { value, unit })
             }
@@ -485,8 +477,17 @@ impl P {
                     unit,
                 })
             }
-            ["var", name] | ["var", name, _] if !is_name(name) => Err(format!(
-                "`{raw}`: `{name}` is not a launch configuration name"
+            ["var", name] | ["var", name, _] if !crate::subst::is_config_name(name) => Err(
+                format!("`{raw}`: `{name}` is not a launch configuration name"),
+            ),
+            // Exactly one space after `var` and before `@`, as stock `launch`
+            // reads a substitution's arguments (D10).
+            ["var", name] if raw != format!("$(var {name})") => Err(format!(
+                "`{raw}`: write `$(var {name})`, one space after `var` and none inside the \
+                 parentheses"
+            )),
+            ["var", name, at] if raw != format!("$(var {name} {at})") => Err(format!(
+                "`{raw}`: write `$(var {name} {at})`, one space between words"
             )),
             ["var", name] => {
                 let unit = self.unit()?;
@@ -558,7 +559,7 @@ pub fn parse_expr(text: &str) -> Result<Expr, String> {
             Tok::Ident(u) => format!(
                 "`{u}` follows a complete value: a unit only follows a number or a `$(param)`/`$(var)`"
             ),
-            Tok::Num(_) | Tok::Ref(..) => "two values with no operator between them".to_string(),
+            Tok::Num(..) | Tok::Ref(..) => "two values with no operator between them".to_string(),
             _ => "the value continues past its end".to_string(),
         });
     }

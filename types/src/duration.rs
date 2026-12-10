@@ -13,9 +13,12 @@
 //!
 //! # Grammar
 //!
-//! Decimal number, optional whitespace, unit from `ns | us | ms | s`.
-//! Decimals are accepted (`1.5ms`), because forcing `1500us` is unit
-//! gymnastics that authors get wrong in the other direction.
+//! A number, optional ASCII space, and a time unit of rlx's unit table:
+//! `ns | us | ms | s | min | h` (`rlx::units::split_quantity`, the one
+//! quantity grammar, D6 of docs/design/lexical.md). Decimals are accepted
+//! (`1.5ms`), because forcing `1500us` is unit gymnastics that authors get
+//! wrong in the other direction. Micro is `u`, as UCUM writes it; the micro
+//! sign is refused with that hint.
 //!
 //! **A bare number is an error, not a default.** Guessing a unit reintroduces
 //! exactly the ambiguity this type exists to remove, and it would guess wrong
@@ -42,15 +45,17 @@ pub struct Duration {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DurationParseError {
     #[error(
-        "`{0}` has no unit — write it with one of ns, us, ms, s (for example `{0}ms`). \
+        "`{0}` has no unit — write it with one of ns, us, ms, s, min, h (for example `{0}ms`). \
          A bare number is rejected on purpose: guessing the unit is how a value ends up \
          1000x wrong"
     )]
     MissingUnit(String),
     #[error("`{0}` is not a number followed by a unit (expected e.g. `12ms`, `1.5s`, `800us`)")]
     Malformed(String),
-    #[error("`{unit}` is not a duration unit — use ns, us, ms or s")]
+    #[error("`{unit}` is not a duration unit — use ns, us, ms, s, min or h")]
     UnknownUnit { unit: String },
+    #[error("`{text}`: {hint}")]
+    NonAscii { text: String, hint: String },
     #[error("`{0}` does not fit in the supported range (about 292 years)")]
     OutOfRange(String),
 }
@@ -119,27 +124,26 @@ impl std::str::FromStr for Duration {
     type Err = DurationParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        use rlx::units::QuantityError;
         let t = s.trim();
-        if t.is_empty() {
-            return Err(DurationParseError::Malformed(s.to_string()));
-        }
-        // Split at the first character that cannot continue a number.
-        let split = t
-            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
-            .ok_or_else(|| DurationParseError::MissingUnit(t.to_string()))?;
-        let (num, unit) = t.split_at(split);
-        let unit = unit.trim();
-        if num.is_empty() {
-            return Err(DurationParseError::Malformed(s.to_string()));
-        }
-        let value: f64 = num
-            .parse()
-            .map_err(|_| DurationParseError::Malformed(s.to_string()))?;
+        let (value, unit) = rlx::units::split_quantity(t).map_err(|e| match e {
+            QuantityError::NoUnit => DurationParseError::MissingUnit(t.to_string()),
+            QuantityError::NonAscii(c) => DurationParseError::NonAscii {
+                text: t.to_string(),
+                hint: rlx::units::non_ascii_hint(c),
+            },
+            QuantityError::BadUnit(unit) => DurationParseError::UnknownUnit { unit },
+            QuantityError::NoNumber => DurationParseError::Malformed(s.to_string()),
+        })?;
+        // The time symbols of rlx's table, each an exact number of
+        // nanoseconds.
         let scale = match unit {
             "ns" => NS,
-            "us" | "µs" => US,
+            "us" => US,
             "ms" => MS,
             "s" => S,
+            "min" => 60 * S,
+            "h" => 3600 * S,
             other => {
                 return Err(DurationParseError::UnknownUnit {
                     unit: other.to_string(),
@@ -230,8 +234,33 @@ mod tests {
 
     #[test]
     fn an_unknown_unit_names_the_ones_that_work() {
-        let err = "12min".parse::<Duration>().unwrap_err();
-        assert!(err.to_string().contains("ns, us, ms or s"), "{err}");
+        let err = "12d".parse::<Duration>().unwrap_err();
+        assert!(err.to_string().contains("ns, us, ms, s, min or h"), "{err}");
+    }
+
+    /// D6: one number and one unit grammar for every quantity.
+    #[test]
+    fn the_quantity_grammar_is_the_one_every_key_reads() {
+        for (text, nanos) in [
+            ("1e3ms", 1_000_000_000),
+            (".5ms", 500_000),
+            ("5.ms", 5_000_000),
+            ("+5 ms", 5_000_000),
+            ("2min", 120_000_000_000),
+            ("1h", 3_600_000_000_000),
+            ("2.5E-3 s", 2_500_000),
+        ] {
+            assert_eq!(
+                text.parse::<Duration>().unwrap().as_nanos(),
+                nanos,
+                "{text}"
+            );
+        }
+        for bad in ["5\u{00A0}ms", "5µs", "5μs", "5 m s", "."] {
+            assert!(bad.parse::<Duration>().is_err(), "{bad}");
+        }
+        let err = "800µs".parse::<Duration>().unwrap_err().to_string();
+        assert!(err.contains("`us`"), "{err}");
     }
 
     /// Canonical form is the COARSEST unit that stays integral, so a
