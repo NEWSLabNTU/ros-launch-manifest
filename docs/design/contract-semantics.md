@@ -256,7 +256,7 @@ F0 comes first because the `drop` and `max_latency` definitions decide what F4 a
 Decided 2026-12-10:
 
 3. No consumer reads `drop` probabilistically. Neither nano-ros nor either safety-island repository reads a contract's `drop` at all, so the 4.3 definition holds and the Bernoulli and Poisson models stay estimators.
-4. K11 is split: the designed bound stays in the contract, the measurement goes to each target's platform file (2.3 rule 6). The split and the homes are decided; the platform file's spelling below is *proposed*.
+4. K11 is split: the designed bound stays in the contract, the measurement goes to each target's platform file (2.3 rule 6). The split, the homes and the platform file's `measured.` prefix are decided (2026-12-10): every measured target fact lives under `measured:`, keyed by what it measures (`measured.links.<n>`, and K12's facts the same way).
 
    ```yaml
    # contract: the same for every target
