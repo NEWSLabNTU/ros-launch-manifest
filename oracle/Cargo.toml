@@ -1,0 +1,15 @@
+[package]
+name = "ros-launch-manifest-oracle"
+version.workspace = true
+edition.workspace = true
+description = "Datalog oracle for the contract checker's rules (contract-semantics.md 4.2, stage F2); test-only"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ros-launch-manifest-types = { path = "../types" }
+ascent = "0.8"
+
+[dev-dependencies]
+ros-launch-manifest-check = { path = "../check" }

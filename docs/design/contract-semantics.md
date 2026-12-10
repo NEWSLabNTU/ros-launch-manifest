@@ -265,8 +265,8 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | F0 | Confirm or amend the definitions marked *proposed* in 4.3 | Done 2026-12-10: all three confirmed as written; K11's split decided (section 7) |
 | F1 | [lexical.md](lexical.md) and the fuzzer | Done 2026-12-10: the fuzzer agrees with the parser, but for the recorded deviations D1 to D5 |
 | F1a | Audit every implementation of 5.1 against the definitions, key by key; file each disagreement; start the suite from K1 to K12 | Every live key has an audit entry; every register entry has a failing case or a recorded deviation |
-| F2 | `static.md`; the oracle for the relational class | Differential test green on the corpus |
-| F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Every rule of both repositories classified; each relational or arithmetic one covered |
+| F2 | `static.md`; the oracle for the relational class | Done: [static.md](static.md), Datalog in `oracle/`; the differential test agrees on the corpus, the conformance cases and 3000 seeded manifests |
+| F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Partly: every rule of both repositories classified ([static.md](static.md) 5); arithmetic rules covered by conformance cases as they are filed; the resolver's relational rules await a public merged-index shape |
 | F4 | `dynamic.md`; trace-property tests for every monitor | Done for every monitored key ([dynamic.md](dynamic.md)); unmonitored keys are K13 |
 | F5 | Prove or correct the composition rules of `contract-theory.md` against 4.3 | Done: [composition-proofs.md](composition-proofs.md) |
 | F6 | Close the register; turn the suite on in play_launch and nano-ros CI | No open entry without a recorded deviation and a target release. The suite is `conformance/` with `check::conformance::run_all()` (v0.3.38) |
