@@ -59,7 +59,7 @@
 //! domain     = "domain" ":" constraint ("," constraint)*
 //! constraint = path "in" interval | expr
 //! interval   = ("(" | "[") expr "," expr (")" | "]")
-//! dim        = (IDENT [pow] | "1") (("*" | "/") IDENT [pow])*
+//! dim        = (IDENT [pow] | "1" "/" IDENT [pow]) (("*" | "/") IDENT [pow])*
 //! unit       = UNIT [pow] (("*" | "/") UNIT [pow])*
 //! pow        = "^" ["-"] INT
 //!

@@ -85,25 +85,31 @@ rlm works this way already in one place: `chain-sampling-feasibility` reports wh
 
 ## 3. Syntax: the lexical and structural layers
 
-**L1, lexical.** YAML is the outer syntax. Inside scalars rlm accepts a few small context-free languages; each gets an EBNF grammar. This draft is checked against `types/src/parse.rs`, `values.rs`, `duration.rs`, `subst.rs` and `cond.rs`; where they disagree, the code is today's truth and the disagreement goes in the register.
+**L1, lexical.** YAML is the outer syntax. Inside scalars rlm accepts a few small context-free languages; each has an EBNF grammar in [lexical.md](lexical.md), extracted from the code that reads it (`types/src/duration.rs`, `parse.rs`, `values.rs`, `subst.rs`, `cond.rs`, `types.rs`, and rlx's `lexer.rs` and `parser.rs`), and held by a grammar fuzzer. In outline:
 
 ```ebnf
-quantity     = number , ws? , unit ;
-number       = [ "-" ] , digit+ , [ "." , digit+ ] , [ exponent ] ;
-unit         = unit-atom , { ( "/" | "*" ) , unit-atom } ;      (* ms, Hz, m/s, m/s^2 *)
-unit-atom    = letter+ , [ "^" , digit+ ] ;
+duration     = ows , dur-number , ows , ( "ns" | "us" | "µs" | "ms" | "s" ) , ows ;   (* 12ms, 1.5 s *)
+rate         = ows , float , ows , ( "Hz" | "kHz" ) , ows ;                          (* 100Hz *)
+ratio        = ows , count , ows , "/" , ows , count , ows ;                         (* drop: 2 / 10 *)
 
-reference    = "$(" , ref-kind , ws , name , ")" ;
-ref-kind     = "param" | "var" | "let" ;
-ref-value    = reference , [ ws , unit ] ;                      (* unit rule: 4.1 *)
+(* A quantity or count scalar containing "$(", and every entry of let: *)
+value        = term , { ( "+" | "-" ) , term } ;
+term         = factor , { ( "*" | "/" ) , factor } ;
+factor       = [ "-" ] , vnumber , [ unit ] | param-ref , [ unit ] | var-ref , [ unit ]
+             | let-ref | "(" , value , ")" ;
+param-ref    = "$(" , "param" , [ node ] , pname , ")" ;        (* words separated by whitespace *)
+var-ref      = "$(" , "var" , pname , [ "@" , node ] , ")" ;
+let-ref      = "$(" , "let" , pname , ")" ;                     (* takes no unit *)
+unit         = unit-symbol , [ power ] , { ( "*" | "/" ) , unit-symbol , [ power ] } ;   (* m/s^2 *)
+power        = "^" , [ "-" ] , vnumber ;                        (* a whole number *)
 
-ratio        = count , ws? , "/" , ws? , count ;                 (* drop: 2 / 10 *)
-count        = digit+ ;
-
-condition    = reference | "true" | "false" ;                   (* if: / unless: *)
+(* if: / unless:, after $(var …) substitution; total: text outside the grammar is true iff it is "true" *)
+or-expr      = and-expr , { "or" , and-expr } ;
+and-expr     = atom , { "and" , atom } ;
+atom         = "(" , or-expr , ")" | word , [ ( "==" | "!=" ) , word ] ;   (* word: quoted, or bare *)
 ```
 
-Predicates (`when:`, `guard.holds`) are YAML maps with L1 leaves, `{ field: <path>, <op>: <value> }`, `op` in `equals, not_equals, lt, le, gt, ge`, grouped by `all_of` / `of`. The rlx extension language has its own lexer and parser (`rlx/src/lexer.rs`, `parser.rs`); its grammar is extracted into the same document, not redesigned.
+`unit-symbol` is one symbol of rlx's unit table (`rlx/src/units.rs`); a reference's unit rule is 4.1's. A predicate (`when:`, a mode's `commands`) is a YAML map `{ field: <dotted path>, <op>: <constant> }` with exactly one `op` of `equals, not_equals, lt, le, gt, ge`; the constant is typed by YAML, an upper-case name is a message constant, and a constant containing `$(` is a value expression of any dimension. Predicates are not combined: capabilities group them (`all_of`, `{ of, when }`), and a transition's `guard.holds` names a capability. The rlx extension language's grammar is lexical.md section 6. Where the code disagrees with itself (four number spellings, two readings of a condition, a rate literal that panics on a non-ASCII space), lexical.md section 7 lists the register entries.
 
 **L2, structural.** The companion schema defines a regular tree grammar G (contexts, keys, forms); a contract is structurally valid iff its YAML tree is in L(G). The schema is also where each key's dimension (`quantity: <dim>`) and kind (2.1) are stated, once. Everything below is stated over the syntax tree, never over raw YAML.
 
@@ -205,7 +211,7 @@ One mechanism per layer. Each runs in rlm CI; play_launch and nano-ros run the c
 
 | Layer | Written in | Held by |
 |---|---|---|
-| L1 | `docs/semantics/lexical.md` | A grammar fuzzer against the parser helpers: every string the grammar generates parses, every string the parser accepts is in the grammar |
+| L1 | [lexical.md](lexical.md) | A grammar fuzzer against the parser helpers: every string the grammar generates parses, every string the parser accepts is in the grammar |
 | L2 | The schema | The companion proposal's differential corpus (walker against JSON Schema export) |
 | L3 | `docs/semantics/static.md` | The Datalog oracle (4.2) against `check` and the resolver on the corpus (rlm's tests, play_launch, nano-ros, the safety island); for each consequence, a reference computation against `derive` and play_launch's port |
 | L4 | `docs/semantics/dynamic.md` | For each key in 4.3, generated traces that satisfy and violate it, run through every monitor of it |
@@ -238,7 +244,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | Stage | Work | Exit criterion |
 |---|---|---|
 | F0 | Confirm or amend the definitions marked *proposed* in 4.3 | Done 2026-12-10: all three confirmed as written; K11's split decided (section 7) |
-| F1 | `lexical.md` and the fuzzer | The fuzzer agrees with the parser |
+| F1 | [lexical.md](lexical.md) and the fuzzer | Done 2026-12-10: the fuzzer agrees with the parser, but for the recorded deviations D1 to D5 |
 | F1a | Audit every implementation of 5.1 against the definitions, key by key; file each disagreement; start the suite from K1 to K12 | Every live key has an audit entry; every register entry has a failing case or a recorded deviation |
 | F2 | `static.md`; the oracle for the relational class | Differential test green on the corpus |
 | F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Every rule of both repositories classified; each relational or arithmetic one covered |

@@ -1,0 +1,443 @@
+# The lexical layer (L1): the languages inside a contract's scalars
+
+Status: normative for L1 of [contract-semantics.md](contract-semantics.md) (stage F1).
+Grounded in ros-launch-manifest v0.3.36 (`GRAMMAR_VERSION` 0.3.36), rlm `3b0440d`.
+Every grammar here was extracted from the code that reads the language, not from the draft in contract-semantics.md section 3; that draft is corrected to match (section 8). Where the code looks wrong, the grammar states the language the code should read and the difference is listed under Disagreements (section 7), each with a failing input.
+
+Held by two grammar fuzzers that run in `cargo test`: `types/tests/lexical_fuzz.rs` (sections 2 to 5) and `rlx/tests/lexical_fuzz.rs` (section 6). Section 9 describes them.
+
+## 1. Scope and notation
+
+YAML is the outer syntax (yaml-rust2, YAML 1.2). This document starts where YAML stops: at the text of one scalar, after YAML has unquoted it. YAML's own typing still matters in a few places (a count is a YAML integer, a predicate's constant is typed by YAML), and section 5 says where.
+
+Which language reads a scalar is decided by its key (section 5), and for a quantity key also by the text: a scalar that contains `$(` is a value expression (section 4), any other is a literal (section 3). `values::is_reference` is that test, and it is a substring test: `abc$(` is a value expression, and a refused one.
+
+The grammars are ISO 14977 EBNF: `=` defines, `,` concatenates, `|` separates alternatives, `[ ]` is an option, `{ }` a repetition, `( )` a group, `-` an exception, `"x"` a terminal, `(* *)` a comment, `? ?` a character class described in words. A side condition the grammar cannot carry is written as a comment beginning `Constraint:`.
+
+Character classes used throughout:
+
+| Name | Characters |
+|---|---|
+| `digit` | `0`..`9` |
+| `ascii-letter` | `A`..`Z`, `a`..`z` |
+| `uws` | a character with the Unicode White_Space property (Rust `char::is_whitespace`): HT, LF, VT, FF, CR, space, U+0085, U+00A0, U+1680, U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 |
+| `aws` | the ASCII members of `uws`: HT, LF, VT, FF, CR, space |
+| `ows` | `{ uws }`, the whitespace Rust's `str::trim` removes |
+
+```ebnf
+digit        = ? 0-9 ? ;
+digits       = digit , { digit } ;
+ascii-letter = ? A-Z | a-z ? ;
+uws          = ? Unicode White_Space ? ;
+aws          = ? HT | LF | VT | FF | CR | space ? ;
+ows          = { uws } ;
+```
+
+## 2. Numbers and units
+
+### 2.1 Four number spellings
+
+Four parsers read a number, and they do not agree (Disagreement D6). Each grammar below names the one it uses.
+
+```ebnf
+(* Duration literal (section 3.1): Rust's f64 syntax restricted to these characters. *)
+dur-number   = [ "+" | "-" ] , ( digits , [ "." , { digit } ] | "." , digits ) ;
+
+(* Rate literal (3.2) and value expression (4): an exponent too. *)
+exponent     = ( "e" | "E" ) , [ "+" | "-" ] , digits ;
+float        = [ "+" | "-" ] , ( digits , [ "." , { digit } ] | "." , digits ) , [ exponent ] ;
+vnumber      = ( digits , [ "." , { digit } ] | "." , digits ) , [ exponent ] ;   (* no sign: a "-" is an operator *)
+
+(* rlx (section 6) and a contract quantity read by rlx: a digit on both sides of the point. *)
+NUMBER       = digits , [ "." , digits ] , [ exponent ] ;
+
+(* A count (3.3) and the parts of a version (3.4). *)
+count        = [ "+" ] , digits ;          (* Constraint: fits u32 *)
+```
+
+| Text | `dur-number` | `float` | `vnumber` | `NUMBER` |
+|---|---|---|---|---|
+| `5` | yes | yes | yes | yes |
+| `.5` | yes | yes | yes | no |
+| `5.` | yes | yes | yes | no (`5` then `.`) |
+| `1e3` | no (`e3…` is read as the unit) | yes | yes | yes |
+| `+5` | yes | yes | no | no |
+
+### 2.2 Unit symbols
+
+One unit table serves the value expressions and rlx (`rlx/src/units.rs`). Its symbols, by dimension:
+
+| Dimension | Symbols |
+|---|---|
+| Length | `m mm cm km um nm` |
+| Time | `s ms us ns min h` |
+| Mass | `g mg kg` |
+| Volume | `L mL` |
+| Frequency | `Hz kHz` |
+| Force | `N kN` |
+| Energy | `J kJ Wh kWh` |
+| Power | `W mW kW` |
+| Pressure | `Pa kPa MPa bar mbar mmHg` |
+| Current, voltage | `A mA V mV` |
+| Temperature, amount, luminous intensity | `K mol cd` |
+| Scalar (angles) | `rad deg` |
+
+```ebnf
+unit-symbol  = ? one symbol of the table above ? ;
+```
+
+The duration literal (3.1) does not use the table: it has its own four units and the micro sign.
+
+## 3. Literals
+
+### 3.1 Duration literal
+
+`types/src/duration.rs`, `Duration::from_str`. Read by every duration key whose scalar does not contain `$(`.
+
+```ebnf
+duration     = ows , dur-number , ows , dur-unit , ows ;
+dur-unit     = "ns" | "us" | "µs" | "ms" | "s" ;     (* "µ" is U+00B5, the micro sign *)
+```
+
+Constraint: |value · scale| < 2^63 ns. The value is rounded to whole nanoseconds. A bare number is refused (`MissingUnit`), and so is a YAML integer or real at a duration key (`yaml_duration`): `max_latency: 12` never reaches this grammar.
+
+The number is split from the unit at the first character that is not a digit, `.`, `+` or `-`, so `1e3ms` reads `1` and the unit `e3ms`, which is refused.
+
+### 3.2 Rate literal
+
+`types/src/parse.rs`, `parse_rate_literal`. Read by every rate key (`rate`, `min_rate`, `max_rate`, a timer's `rate`, `arrival_curve.rate`) whose scalar does not contain `$(`; a YAML integer or real there is refused, so a rate always carries its unit.
+
+```ebnf
+rate         = ows , float , ows , rate-unit , ows ;
+rate-unit    = "Hz" | "kHz" ;        (* the Frequency symbols of 2.2 *)
+```
+
+The code splits at the last character that is not an ASCII letter. That reading is the grammar above for every string except two, both Disagreements: a non-ASCII character just before the unit panics (D1), and Rust's float syntax also admits `inf`, `infinity` and `nan` (D2).
+
+### 3.3 Ratio: the `N / W` shorthand
+
+`types/src/types.rs`, `DropCount::from_str`. Read by `drop: "N / W"` and `miss: "N / W"` (the map forms `{ max, in, max_consecutive }` take YAML integers or references, section 5).
+
+```ebnf
+ratio        = ows , count , ows , "/" , ows , count , ows ;
+```
+
+Constraint: the second count is at least 1. The text is split on every `/`, so exactly one is allowed.
+
+### 3.4 Version header and version requirement
+
+`types/src/parse.rs`, `parse_grammar_version` (the `rlm:` header, a YAML string) and `types/src/types.rs`, `VersionReq::parse` (each value of `use:`; a YAML real or integer is read as its text).
+
+```ebnf
+grammar-header = ows , [ ">=" , ows ] , [ "v" ] , version , ows ;
+version        = digits , "." , digits , "." , digits ;        (* each part fits u64 *)
+
+requirement    = ows , ( ">=" | "^" | "~" ) , ows , partial , ows
+               | ows , "=" , ows , version , ows ;
+partial        = digits , [ "." , digits , [ "." , digits ] ] ;   (* each part fits u64 *)
+```
+
+The header's code also reads a `+` before each part (D3).
+
+### 3.5 Launch-configuration substitution in strings
+
+`types/src/subst.rs`, `substitute_str`. Applied by `substitute_manifest` to the string fields that name things (topic and service names and types, endpoint references, path inputs and outputs, conditions, mode and function members) before conditions are evaluated.
+
+```ebnf
+subst-text   = { literal-run , subst-ref } , literal-run ;
+subst-ref    = "$(var " , { char - ")" } , ")" ;          (* exactly one ASCII space after "var" *)
+literal-run  = { char } ;     (* Constraint: contains no "$(var " *)
+```
+
+The name is the text between `$(var ` and the first `)`, trimmed of `uws`; it must be a key of the argument map. A `$(var ` with no `)` after it is refused (`Malformed`), as is a name with no value (`Unresolved`). `$(var\tx)` is not a reference here, and stays in the text.
+
+A QoS enum (`reliability`, `durability`, `history`, `liveliness`) accepts a literal from the field's set or exactly one reference (`qos::classify`):
+
+```ebnf
+qos-enum     = qos-literal | ows , "$(var " , ows , qos-arg , ows , ")" , ows ;
+qos-arg      = qos-char , { qos-char } ;      qos-char = ascii-letter | digit | "_" | "-" ;
+```
+
+### 3.6 Conditions (`if:` and `unless:`)
+
+`types/src/cond.rs`, `evaluate`. The text is read after section 3.5's substitution, so a condition never sees `$(var …)` itself.
+
+```ebnf
+condition    = or-expr ;
+or-expr      = and-expr , { ows , "or" , and-expr } ;       (* Constraint: the character after "or" is not a letter, digit or "_" *)
+and-expr     = atom , { ows , "and" , atom } ;              (* Constraint: likewise after "and" *)
+atom         = ows , "(" , or-expr , ows , ")"
+             | value , [ ows , ( "==" | "!=" ) , value ] ;
+value        = ows , ( "'" , { char - "'" } , "'"
+                     | '"' , { char - '"' } , '"'
+                     | word ) ;
+word         = word-char , { word-char } ;
+word-char    = ? a Unicode alphanumeric character ? | "_" | "-" | "." | "/" ;
+```
+
+Meaning: a comparison is string equality of the two values (quotes removed); a value without a comparison is true exactly when it is `true` (so `'true'` is true and `TRUE` false); `and` binds tighter than `or`. `or` and `and` are not reserved: `or or or` is the value `or`, twice, joined by `or`.
+
+The language is total. A text that is empty, or not entirely an `or-expr` after `ows`, is not refused: it is true exactly when its trimmed text is `true`. `true and` is therefore false, and `(true` false.
+
+The `satisfiability` rule reads conditions with a translator of its own that disagrees with this grammar (D9).
+
+### 3.7 Predicate leaves (`when:` and a mode's `commands`)
+
+`types/src/parse.rs`, `parse_predicate_map`. A predicate is a YAML mapping with a `field`, exactly one operator key, and the operator's constant. There are no conjunctions: a second condition is a second capability. The grouping into capabilities (a list, `{ all_of: [...] }`, `{ of, when }`) is structure (L2), not this layer.
+
+```ebnf
+field-path   = segment , { "." , segment } ;
+segment      = ( char - "." ) , { char - "." } ;
+operator     = "equals" | "not_equals" | "lt" | "le" | "gt" | "ge" ;
+constant-name = ? A-Z ? , { ? A-Z ? | digit | "_" } ;
+```
+
+The constant is typed by YAML first: a boolean, an integer, a real, or a string. A string that is a `constant-name` names a message constant (`MANUAL`); any other string is compared as text. A string containing `$(` is a value expression of any dimension (section 4, where a reference needs no unit). Constraint: `lt`, `le`, `gt` and `ge` take a number (an integer, a real, or a value expression).
+
+### 3.8 Names
+
+Small forms the parser checks in place; they are listed so the schema can name them, and are not fuzzed beyond what section 9 says.
+
+```ebnf
+let-name       = ( ascii-letter | "_" ) , { ascii-letter | digit | "_" } ;              (* a key of let: *)
+extension-name = lower-word , { "." , lower-word } ;                                    (* a key of use: *)
+lower-word     = ? a-z ? , { ? a-z ? | digit | "_" } ;
+param-binding  = ( char - "." ) , { char - "." } , "." , char , { char } ;              (* a dwell's param: <node>.<parameter>, split at the first "." *)
+```
+
+## 4. Value expressions
+
+`types/src/values.rs`, `parse_expr`. Read by a quantity or count key whose scalar contains `$(`, by every entry of `let:` (whatever its text), and by a predicate's constant that contains `$(`.
+
+### 4.1 Tokens
+
+```ebnf
+token        = vnumber | identifier | reference | op | "(" | ")" ;
+identifier   = ( ascii-letter | "_" ) , { ascii-letter | digit | "_" } ;
+reference    = "$(" , { char - ")" } , ")" ;
+op           = "+" | "-" | "*" | "/" | "^" ;
+```
+
+Tokens are separated by `{ aws }` and read by maximal munch: `5ms` is `5` then `ms`, `5e3m` is `5e3` then `m`, and `5em` is `5` then `em`. A run of digits and points with two points (`1.2.3`) is refused, never split. Any other character outside a reference is refused, a non-ASCII one included (a non-breaking space between tokens is refused). A reference runs from `$(` to the first `)`, and its inside is split into words at `uws`.
+
+### 4.2 Syntax
+
+```ebnf
+value        = term , { ( "+" | "-" ) , term } ;
+term         = factor , { ( "*" | "/" ) , factor } ;
+factor       = [ "-" ] , vnumber , [ unit ]
+             | param-ref , [ unit ]
+             | var-ref , [ unit ]
+             | let-ref
+             | "(" , value , ")" ;
+unit         = unit-symbol , [ power ] , { ( "*" | "/" ) , unit-symbol , [ power ] } ;
+power        = "^" , [ "-" ] , vnumber ;      (* Constraint: a whole number, 1 <= n < 2^31; "2.0" and "2e0" are 2 *)
+
+(* The words of a reference token, in order. *)
+param-ref    = "param" , [ node ] , pname ;
+var-ref      = "var" , pname , [ "@" , node ] ;      (* "@" and the node are one word: "$(var x @gate)" *)
+let-ref      = "let" , pname ;
+pname        = ( ascii-letter | "_" ) , { ascii-letter | digit | "_" | "." } ;
+node         = node-char , { node-char } ;
+node-char    = ascii-letter | digit | "_" | "/" | "-" | "." ;
+```
+
+Meaning and the choices the grammar fixes:
+
+- Both binary levels are left-associative; `*` and `/` bind tighter than `+` and `-`.
+- The unary `-` belongs to a number only: `-$(param p) s` and `--5` are refused, `5 - -3 s` is accepted.
+- A unit continues over `*` or `/` only into another unit symbol: in `5 m / 2` the unit is `m`, in `5 m / s` it is `m/s`. An identifier after a number or a `$(param)`/`$(var)` that is not a unit symbol is refused, and so is any identifier after a `$(let)` (its entry carries the unit).
+- A `$(param)` with one name reads the parameter on the node the key sits under; with a node word, on that contract node key, or on the fully qualified node when the word starts with `/`.
+- A reference of another kind (`$(env …)`, `$(find …)`) is refused: an environment differs per host.
+
+### 4.3 Static checks
+
+Run as the value is parsed (`check_static`, `parse_lets`), so they are part of what the parser accepts:
+
+- At a key whose dimension is not a count, every `$(param)` and `$(var)` has a unit. A count (`max`, `in`, `max_consecutive`) takes a plain number, and a predicate's constant takes either.
+- A `$(let)` names an entry of `let:` written before the value; an entry of `let:` reads only the entries above it, never itself.
+- In `let:`, every `$(param)` and `$(var)` has a unit.
+
+Dimensions and ranges are judged when the consumer evaluates the value against the launch tree, not here: `param-dimension` (`+` and `-` need equal dimensions, the result must be the key's), `value-range` (a time not negative, a rate positive, a count whole and not negative, every value finite), `var-unset`, `var-ambiguous`.
+
+## 5. Which language reads a scalar
+
+| Key or position | YAML form | Literal (no `$(`) | With `$(` |
+|---|---|---|---|
+| A duration (`max_latency`, `max_age`, `ftti`, `period`, `settle`, …), scalar or a map's `duration` | string | 3.1 | 4, dimension Time |
+| A rate (`rate`, `min_rate`, `max_rate`, a timer's `rate` or `rate.value`) | string | 3.2 | 4, dimension Frequency |
+| A count (`max`, `in`, `max_consecutive`) | integer | YAML integer, fits u32 | 4, a count |
+| `drop:` / `miss:` written as a string | string | 3.3 | refused by 3.3 |
+| An entry of `let:` | string, real or integer | 4 | 4 |
+| A predicate's constant | any scalar | 3.7 | 4, any dimension |
+| `if:` / `unless:` | string | 3.5, then 3.6 | 3.5, then 3.6 |
+| A QoS enum | string | 3.5's `qos-enum` | 3.5's `qos-enum` |
+| Names, types, endpoint references | string | 3.5 | 3.5 |
+| `rlm:` | string | 3.4 `grammar-header` | |
+| A value of `use:` | string, real or integer | 3.4 `requirement` | |
+| `early.decrease` | string | 6.5, any dimension, unit required | |
+| A key an extension declares | scalar or map | 6.5, by the key's type | |
+
+## 6. rlx
+
+The extension language has its own lexer and parser (`rlx/src/chars.rs`, `lexer.rs`, `parser.rs`); this section extracts its grammar from them, and also from the summary in `rlx/src/lib.rs`, which it matches except for one detail corrected there (section 8). `parse_source` runs the character layer, the tokenizer, the parser and two tree refusals (`refuse.rs`: recursion among `fn`s, and a name a quantity would read as a unit); the type check (`typeck.rs`) is L3.
+
+### 6.1 Character layer
+
+A file is UTF-8, in NFC on every line, and contains anywhere, comments and strings included, no bidirectional control, no invisible character (zero-width space and joiners, byte-order mark, soft hyphen, variation selectors, tag characters), no CR and no control character other than LF and HT.
+
+### 6.2 Tokens
+
+```ebnf
+whitespace   = " " | HT | LF ;                       (* any other space, ASCII or not, is refused *)
+comment      = "--" , { char - LF } ;
+STRING       = '"' , { ( char - ( '"' | "\" | LF ) ) | '\"' | "\\" } , '"' ;
+NUMBER       = digits , [ "." , digits ] , [ exponent ] ;     (* finite *)
+VERSION      = digits , "." , digits , "." , digits ;
+IDENT        = ident-start , { ident-continue } ;   (* Constraint: not a keyword; one script; see below *)
+ident-start  = ascii-letter | "_" | greek ;
+ident-continue = ascii-letter | greek | digit | "_" | "'" | subscript ;
+greek        = ? one of αβγδεζηθκμξπρστφχψωΓΔΘΛΞΦΨΩ ? ;
+subscript    = ? U+2080-2089 | U+2090-209C | U+1D62-1D6A | U+2C7C ? ;
+punct        = "(" | ")" | "[" | "]" | "," | ":" | ";" | "." | "=" | "==" | "!="
+             | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "^" | "->" ;
+keyword      = "extension" | "requires" | "key" | "input" | "derive" | "check" | "report"
+             | "fn" | "dimension" | "where" | "and" | "or" | "not" | "if" | "then" | "else"
+             | "sum" | "over" | "in" | "worst_case" | "domain" | "increasing" | "decreasing"
+             | "param" | "table" ;
+```
+
+- Maximal munch, with two lookaheads: a `.` joins a number only when a digit follows it (`5.` is `5` then `.`), and so does an `e` (`2e` is `2` then the identifier `e`); `1.0.0` is a VERSION, never a number and a path.
+- An identifier's letters are all Latin or all Greek. A Greek or Cyrillic letter that looks Latin (`ο`, `а`), the reserved `λ`, `Π`, `Σ`, and every other non-ASCII letter (the micro sign `µ` among them) are refused.
+- Unicode twins lex to their ASCII token: `→` `->`, `≤` `<=`, `≥` `>=`, `≠` `!=`, `·` `*`, `÷` `/`, `−` `-`, `∈` `in`, `Σ` `sum`, `√` the identifier `sqrt` (and must be followed directly by `(`), `²` and `³` the two tokens `^ 2` and `^ 3`.
+- `magnitude` and `unit` are words only after `param <dim>` in a key type.
+
+### 6.3 Items
+
+```ebnf
+file         = "extension" , path , VERSION , { item } ;
+item         = "requires" , path , cmp , VERSION , { "," , cmp , VERSION }
+             | "dimension" , IDENT , "=" , dim
+             | "key" , path , ":" , keytype , [ "=" , expr ] , [ STRING ]
+             | "input" , path , ":" , dim , [ "=" , expr ] , [ STRING ]
+             | "derive" , path , ":" , dim , "=" , body
+             | "check" , IDENT , ":" , body
+             | "report" , IDENT , ":" , dim , "=" , expr , [ where ]
+             | "fn" , IDENT , "(" , [ param , { "," , param } ] , ")" , "->" , dim , "=" , expr , [ where ] ;
+keytype      = "param" , dim , [ "magnitude" ] , [ "unit" , unit ]
+             | "table" , dim , "->" , dim
+             | dim ;
+param        = IDENT , ":" , dim ;
+body         = expr , [ where ] , [ worst-case ] , [ domain ] ;
+where        = "where" , IDENT , "=" , expr , { "and" , IDENT , "=" , expr } ;
+worst-case   = "worst_case" , ":" , mono , { [ ";" ] , mono } ;
+mono         = ( "increasing" | "decreasing" ) , "in" , path , { "," , path } ;
+domain       = "domain" , ":" , constraint , { "," , constraint } ;
+constraint   = path , "in" , interval | expr ;
+interval     = ( "(" | "[" ) , expr , "," , expr , ( ")" | "]" ) ;
+path         = IDENT , { "." , IDENT } ;
+dim          = ( IDENT , [ pow ] | "1" , "/" , IDENT , [ pow ] ) , { ( "*" | "/" ) , IDENT , [ pow ] } ;
+unit         = unit-symbol , [ pow ] , { ( "*" | "/" ) , unit-symbol , [ pow ] } ;
+pow          = "^" , [ "-" ] , digits ;          (* Constraint: fits i32 *)
+cmp          = "<" | "<=" | ">" | ">=" | "==" | "!=" ;
+```
+
+Only the first item may be `extension`; the others come in any order. Within a `where`, an `and` followed by `IDENT "="` starts the next binding; any other `and` is the conjunction. The clauses of a body come in the order shown.
+
+### 6.4 Expressions
+
+```ebnf
+expr         = or ;                                          (* Constraint: not followed by IDENT, NUMBER or "(" *)
+or           = and , { "or" , and } ;
+and          = not , { "and" , not } ;                       (* not when "and" IDENT "=" follows *)
+not          = "not" , not | comparison ;
+comparison   = additive , [ cmp , additive ] ;               (* does not chain *)
+additive     = multiplicative , { ( "+" | "-" ) , multiplicative } ;
+multiplicative = unary , { ( "*" | "/" ) , unary } ;
+unary        = "-" , unary | implicit ;
+implicit     = NUMBER , unit                                 (* a quantity: 30 km/h *)
+             | NUMBER , "^" , exponent
+             | NUMBER , power                                (* juxtaposition: 2 v0; power must start with IDENT or "(" *)
+             | power ;
+power        = postfix , [ "^" , exponent ] ;
+exponent     = "-" , exponent | power ;
+postfix      = path , [ "(" , [ expr , { "," , expr } ] , ")" ]
+             | NUMBER
+             | "(" , expr , ")"
+             | "if" , expr , "then" , expr , "else" , expr
+             | "sum" , "over" , IDENT , "in" , expr , ":" , expr ;
+```
+
+In `implicit`, an identifier after a NUMBER is a unit when it is a unit symbol not followed by `(` or `.` (`5 min(a, b)` is a juxtaposition), and the unit continues over `*` or `/` only into another such symbol (`2000 mm/s * T`: the unit is `mm/s`).
+
+Precedence, lowest first:
+
+| Level | Form | Associativity |
+|---|---|---|
+| 0 | `if … then … else …`, `sum over … in … : …` | the last operand extends right |
+| 1 | `or` | left |
+| 2 | `and` | left |
+| 3 | `not` | prefix |
+| 4 | `< <= > >= == !=` | none (does not chain) |
+| 5 | `+ -` | left |
+| 6 | `* /` | left |
+| 7 | unary `-` | prefix |
+| 8 | quantity, juxtaposition | |
+| 9 | `^` | right; binds tighter than unary `-` on its left (`-a^2` is `-(a^2)`) |
+| 10 | name, call, number, parentheses | |
+
+### 6.5 Contract values read by rlx
+
+`rlx/src/value.rs`. The text is trimmed of `uws`, then read with 6.1 to 6.4 as one expression, which must be this:
+
+```ebnf
+quantity-literal = ows , q , ows ;
+q                = "-" , q | "(" , q , ")" | NUMBER , unit ;
+```
+
+- `quantity_literal` (`early.decrease`): `q`, of any dimension.
+- `Env::parse_value`, for a key an extension declares: a plain key takes `q` of the key's dimension, or a bare `NUMBER` when that dimension is Scalar; a `param` key takes the name of the node parameter holding the value, `( ascii-letter | "_" ) , { ascii-letter | digit | "_" | "." }`; a `table` key takes a YAML mapping whose keys and values are each `q` of the table's two dimensions, keys strictly increasing.
+
+## 7. Disagreements
+
+Each entry is a register entry for contract-semantics.md section 5.3. D1 to D5 are recorded deviations: the fuzzers expect them, by name, and fail if one stops happening, so a fix removes the entry here and in the test in the same commit. D6 to D10 are observations the lexical grammar cannot decide, because they are about range (L3) or about which of two languages is meant.
+
+| # | Language | Failing input | The code | The grammar |
+|---|---|---|---|---|
+| D1 | Rate literal (3.2) | `5 Hz` with a no-break space (U+00A0) before `Hz`; `5µHz` | `parse_rate_literal` slices at the byte after the last non-letter, inside a two-byte character, and panics | `5 Hz` is 5 Hz (`ows` is Unicode); `5µHz` is refused |
+| D2 | Rate literal (3.2) | `inf Hz`, `NaN kHz`, `infinity Hz` | Rust's float syntax reads them, so a rate is infinite or NaN | `float` has no words; refused |
+| D3 | Grammar header (3.4) | `rlm: v+1.2.3` | `parse::<u64>` reads a leading `+` | digits only; refused, as `use:` already refuses `^+1` |
+| D4 | Value expression (4.2) | `5 m^3000000000`; `5 m^2147483647*m` | A power past 2^31 is cast with `as i32` and saturates to 2147483647; a dimension exponent that overflows panics in `Dim::times` (debug builds; it wraps in release) | refused: the power must fit, and so must the dimension it builds |
+| D5 | rlx quantity (6.5) | `5 Wh^2147483647` | The power fits i32, the dimension exponent (2 · 2147483647) does not: `Dim::powi` panics (debug) in `units::product` | refused |
+| D6 | All quantities | `1e3ms` refused but `1e3Hz` accepted; `.5 ms` accepted, `.5 m` refused by rlx; `µs` read only by the duration literal (a reference's unit and rlx refuse it); a unit power `^2.0` accepted in a value expression, refused by rlx | Four number grammars (2.1) and three unit sets (3.1, 3.2, 2.2) | Decide one number and one unit grammar for every quantity. `rlx/src/parser.rs` says "a contract writes a quantity exactly as an extension does", which holds today only for extension keys |
+| D7 | Duration and rate literals | `max_latency: -5ms`, `rate: -5Hz`, `rate: 0Hz` | Accepted as literals; the same value through a reference is `value-range`. A few keys check the sign themselves (a timer's `period`) | One range per key, whichever spelling: an L3 rule over both |
+| D8 | Ratio (3.3) | `drop: 5 / 3` | Accepted, while `drop: { max: 5, in: 3 }` is refused (`max` more than its window) | Refused in both spellings |
+| D9 | Conditions (3.6) | `if: $(var a) == on or $(var b) == on and $(var c) == on` | `check/src/rules/satisfiability.rs` (`translate_condition`) splits at a top-level ` and ` before ` or `, so it reads `(a or b) and c` where `cond::evaluate` reads `a or (b and c)`; it also needs spaces around `==`/`!=`, has no parentheses, and reads the text before substitution | The satisfiability rule reads 3.6's language, on the same text the evaluator reads |
+| D10 | Launch-configuration names | `$(var use-lidar)`, `$(var a.b)` | A value expression's `pname` takes `.` and not `-`; a QoS enum's `qos-arg` takes `-` and not `.`; string substitution takes anything but `)`, and only after exactly `$(var ` (one ASCII space) | One name grammar for a launch configuration in every position |
+
+## 8. Corrections made with this document
+
+- contract-semantics.md section 3: the draft EBNF replaced by a summary that matches the code and points here. The draft's `unit-atom = letter+ [ "^" digit+ ]` admitted any word as a unit and no negative power; its `ref-value` had no `$(param <node> <name>)` or `$(var <name> @<node>)`; its `condition = reference | "true" | "false"` was not the language `cond.rs` reads (section 3.6); and predicates are not grouped by `all_of` / `of` (those group capabilities), and `guard.holds` names a capability, not a predicate.
+- `rlx/src/lib.rs`: the grammar summary wrote `dim = (IDENT [pow] | "1") …`; the parser accepts `1` only as `1 / <dim>` (`dim_product`), which the summary now says.
+
+## 9. Conformance
+
+Two test files, deterministic (a fixed seed per language), about 0.2 s and 0.8 s in a debug build.
+
+`types/tests/lexical_fuzz.rs`, sections 2 to 5. For each of the duration literal, rate literal, ratio, grammar header, version requirement, `$(var)` substitution, conditions, predicate leaves and value expressions:
+
+- a generator walks the EBNF and produces valid strings with the value or structure they must have (a condition's truth value; a value expression's tree, units with their dimension and scale);
+- a reference recognizer written from the EBNF classifies any string;
+- each valid string is mutated (one to three insertions, deletions, replacements, swaps or duplicated spans, over an alphabet chosen for that language's edges, non-ASCII spaces and the micro sign included), and the real parser must accept exactly what the recognizer accepts, with the same value.
+
+The rate literal and the predicate leaves go through `parse_manifest_str`, since their parsers are private. A fixed `routing` test checks section 5's literal-or-expression rule and the static checks of 4.3 through the real parser.
+
+`rlx/tests/lexical_fuzz.rs`, section 6:
+
+- expressions: a generator walks 6.4, renders each tree with the fewest parentheses the precedence table allows (Unicode twins, tabs and newlines at random), and the parser must return the tree's s-expression;
+- files: a generator walks 6.3 (comments and strings included) and `parse_source` must return the items in order;
+- near-misses the grammar refuses, each built from a valid string: a required token removed (a version, `:`, `=`, `->`, `then`), a second header, clauses out of order, an item word that is none, a reserved word as a name, a lone `1` as a dimension, a chained comparison, an unterminated string, a name or number after a complete expression, `√` without `(`, a version or `5.` where a number belongs, a refused character (6.1) inserted anywhere, and an ASCII character with no meaning inserted outside strings and comments;
+- random edits of every valid string, which must not panic;
+- the contract quantity literal (6.5) with a reference recognizer, as in the types crate.
+
+Not fuzzed: the names of 3.8, and the `table` and `param` forms of 6.5 (their unit tests are in `rlx/src/value.rs`).
