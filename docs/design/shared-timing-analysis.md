@@ -7,7 +7,7 @@ that realizer's session. Until both are recorded below, no code moves.
 | Realizer | Reviewer | Sign-off |
 | --- | --- | --- |
 | nano-ros (RTOS) | nros 241 | pending the user |
-| play_launch (Linux) | play 118 | pending the user |
+| play_launch (Linux) | the play_launch session (play 118) | comments received 2026-12-11; pending the user |
 
 Origin:
 - nano-ros RFC-0151 ("the real-time compiler"), section D12, ruled by the user on 2026-12-11;
@@ -42,7 +42,7 @@ RFC-0151 names five levels after rustc's:
 | L0 grammar, L1 `SystemModel` | rlm | as today |
 | L2 Timing IR: per entity its release (period or minimum separation, jitter), deadline, cost with evidence; paths, chains, the topic graph | rlm, a new shared type | holds no executor and no kernel |
 | Response-time arithmetic, chain composition, queue backlog | rlm `sched::rta` | pure arithmetic over a task set (host-model §5.7) |
-| `Diagnostic` and origins | rlm | both realizers report contract findings, and a finding's origin is a key path into the contract |
+| `Diagnostic` and origins | rlm, already: `ros_launch_manifest_check::Diagnostic` | play_launch uses it directly; only nano-ros's own (RFC-0129) type moves onto it |
 | Guarantee vocabulary (`SourceKind`, `BudgetLevel`) | rlm, extended | a bound must read the same on both runtimes |
 | Target-fact term list | rlm | what the arithmetic needs from a platform (section 4) |
 | View file formats: HTML report, Perfetto tracks, DOT, AMALTHEA | rlm | writers over L2 and the results |
@@ -67,15 +67,26 @@ Its scheduling model covers both runtimes:
   thresholds (Wang and Saksena 1999);
 - every job of the busy period is examined, not only the first (Davis, Burns, Bril and Lukkien 2007).
 
-A Linux thread per callback is the degenerate case: one callback per level.
+Inside a level there are two disciplines, because the runtimes differ:
+
+- **`RankOrder`** (nano-ros's static executor): run to completion in rank order. Before a job starts, it
+  waits for the released jobs of its own level at an equal or more urgent rank. Blocking is one less urgent
+  member already started.
+- **`Unordered`** (an rclcpp single-threaded executor): run to completion, but the executor's ready-set
+  order (timers, then subscriptions, services, waitables) is not a fixed rank. The level is the executor
+  thread, and the safe reading treats every other member as equal rank. Blocking is the largest other cost
+  in the level.
+
+A multi-threaded executor gets no bound: its verdict is `Unanalysable`, as in play_launch today.
 
 The proposed shape, from nano-ros's working copy:
 
 ```text
-Task      { name, level, rank, c: Option<µs>, evidence, arrival: Option<{ period, jitter }>,
+Task      { name, level, rank: Option<rank>, c: Option<µs>, evidence, arrival: Option<{ period, jitter }>,
             d: Option<µs>, service, unanalysable: Option<reason>, np_with: [name], extra_pass }
 Service   = Direct | KernelServer { q, p } | ExecutorServer { q, p }
-Core      { tasks, level_order: [FixedPriority | Edf], interferers: Option<[Term]>,
+Core      { tasks, level_order: [FixedPriority | Edf],
+            inside_level: [RankOrder | Unordered], interferers: Option<[Term]>,
             overhead_per_release: Option<µs> }
 Outcome   = Meets { r } | Misses { r: Option, why } | Unanalysable { reason }
 Verdict   { task, outcome, gaps: [reason], terms: [Term] }   # terms: what made R, for `why`
@@ -88,8 +99,11 @@ Changes from the nano-ros copy, so that it serves both runtimes:
   callback is served, not what interferes with it.
 - **The verdict lists its terms**, each with its premise, so a result can be explained and its class
   derived (section 5).
+- **`inside_level` is new.** nano-ros's copy has only `RankOrder`; `Unordered` is added for play_launch's
+  builder, so it does not have to encode an executor as equal ranks by hand.
 - **Absent never means zero.** A missing C, release or deadline makes the verdict unanalysable. A missing
-  platform term is reported as a gap, and a `Meets` with gaps is not a bound (section 5).
+  platform term becomes a premise of kind `Absent` on the verdict, which no consumer accepts by default
+  (section 5).
 - **One core per call.** Global multi-CPU analysis stays out (host-model §2 and §7 question 4). A
   multi-core image is several `Core`s plus the chain composition across them.
 
@@ -123,6 +137,11 @@ Proposed: (b), with the `Term`s and their premises carried in the model. A consu
 a bound, not the record that produced them, and keeping records out of rlm keeps it runtime-free. If play_launch
 needs the raw record in the run bundle, it can carry it there.
 
+Under (b), the platform file (which `sched::platform` parses with `deny_unknown_fields`) holds only the derived
+`Term`s, in a typed `terms:` section rlm defines. That is also where play_launch's assumed host model
+(host-model step 2) is stated: as the `Term`s it implies, each with premise `Stated`. A realizer-owned section
+passed through opaquely was considered and rejected, because it would put a record back in the shared file.
+
 ## 5. The guarantee vocabulary
 
 `SourceKind` already has `Analysed`, and `BudgetLevel` has `Bound`. Two things are missing.
@@ -131,9 +150,11 @@ needs the raw record in the run bundle, it can carry it there.
    own level. Proposed: no new `BudgetLevel`. A `Bound` carries the list of premise kinds it rests on, and
    a consumer (an integrity profile, a safety image) states which kinds it accepts. "Proved on stated
    premises only" and "proved on measured premises" are then a filter, not two levels.
-2. **The unanalysed and gapped outcomes.** A verdict with gaps is not a `Bound`. Proposed: it carries
-   `SourceKind::Analysed` with `BudgetLevel::Unsupervised` and the gaps, so nothing downstream reads it as
-   proved.
+2. **The gapped outcome.** A verdict computed with a platform term missing is not a proof. It is
+   represented as a `Bound` resting on a premise of kind `Absent { reason }`, which every consumer's filter
+   rejects by default. That is one mechanism (item 1) rather than two. `BudgetLevel::Unsupervised` keeps
+   its meaning ("a measured budget nothing supervises"), and `BudgetLevel::from` keeps mapping
+   `source: analysed` to `Bound`. An `Unanalysable` verdict carries no `BudgetLevel` at all.
 
 nano-ros's `Evidence` (`Declared | Tested | Measured`) maps onto `SourceKind` for costs
 (`Requirement | Measured`, with `Tested` as `Measured` plus the test's identity). It is retired once the
@@ -141,13 +162,16 @@ shared type exists.
 
 ## 6. Diagnostics: one type, codes with a layer prefix
 
-- **`Diagnostic`** (code, level, message, origin, notes, help) and **origins** (a key path, resolved to file
-  and line only when printed) move here. Both realizers print rlm's findings the same way.
+- **The shared `Diagnostic` is `ros_launch_manifest_check::Diagnostic`** (`check/src/check.rs`), which
+  play_launch already uses. Origins are a key path, resolved to file and line only when printed. For
+  play_launch nothing moves; nano-ros's own RFC-0129 type moves onto this one, gaining fields where it
+  needs them (notes, help). rlx's `Diagnostic` (`rlx/src/diag.rs`) stays the extension language's front-end
+  type and is converted into the shared one at the rlx boundary.
 - **Codes carry a prefix per layer:**
   - `RLM-` for shared passes;
   - `NROS-` for nano-ros (its existing RFC-0129 codes);
   - `PL-` for play_launch.
-- **Migration of today's ids.** play_launch's rule ids are unprefixed today (for example `rta-stale`), and
+- **Migration of today's ids.** play_launch's rule ids are unprefixed today (for example `drop-rate-runtime`), and
   rlm's rule names are kebab-case ids used in `acknowledged: [{ rule }]` and `check --format json`. A rule id
   is an interface (`rule_names.rs`), so the prefix arrives through the existing three-stage rename:
   1. accepted with `deprecated-spelling`;
@@ -175,6 +199,9 @@ RTOS kernel servers.
 
 - **During development:** a path override to a local rlm checkout.
 - **To land:** a tag bump on the same ticket, with `GRAMMAR_VERSION` and the CHANGELOG bumped with the tag.
+  Each tag has two consumers whose pins move on that ticket: play_launch's three manifests
+  (`just bump-manifest`) and nano-ros's `ros-launch-manifest` tag pins
+  (`git grep 'ros-launch-manifest.*tag' -- '*/Cargo.toml'`).
   Pushes go to rlm main after a fetch and rebase, never a force-push. A pushed tag is never moved or reused,
   because both realizers pin by tag.
 - Copying the code and deduplicating later is ruled out; it is how issue 52 happened.
@@ -194,8 +221,24 @@ RTOS kernel servers.
 ## 10. Questions for the sign-off
 
 1. **Where `PosixHost` lives.** Proposed: play_launch, with the `Term`s in the model (section 4).
-2. **Premises on a `Bound`** instead of a new `BudgetLevel`. Proposed: yes (section 5).
+2. **Premises on a `Bound`** instead of a new `BudgetLevel`, with a gap as an `Absent` premise.
+   Proposed: yes (section 5).
 3. **Canonical spelling in `acknowledged:`:** the kebab id with a numeric alias. Proposed: yes (section 6).
 4. **The `interferers` rename** of nano-ros's `backend` in `sched::rta`. Proposed: yes (section 3).
 5. **When `sched::rta` moves:** after the S3/S7 fixed point settles in nano-ros. play_launch's step 3 waits for
    it, rather than writing a first version here now.
+6. **`Unordered` inside a level** (section 3), so the rclcpp executor maps without encoding it as equal
+   ranks by hand. Proposed: yes.
+
+## History
+
+- 2026-12-11: proposed (5a6d938).
+- 2026-12-11: revised after the play_launch session's review:
+  - the shared `Diagnostic` is the existing `check::Diagnostic`, and rlx's stays local;
+  - a gap is an `Absent` premise, and `Unsupervised` keeps its meaning;
+  - `Unordered` inside a level for rclcpp, with a multi-threaded executor unanalysable;
+  - under option (b), the platform file states only typed `Term`s;
+  - both realizers' pins are named as each tag's consumers;
+  - a live rule id is used as the example.
+
+  Its answers so far: agreement on questions 1, 3 and 4, and on play_launch's step 3 waiting for the move.
