@@ -251,7 +251,7 @@ Protocol  = SameLevel | Ceiling | MrsP | Inheritance | None
 | Protocol | Premise checked | Blocking term |
 | --- | --- | --- |
 | `SameLevel` | every user on one level of one core | none beyond the level's own |
-| `Ceiling` (SRP, Baker 1991) | users on one core | one critical section of a less urgent user whose ceiling is at or above the level |
+| `Ceiling` (SRP, Baker 1991) | users on one core (checked by the realizer) | one critical section of a less urgent user whose ceiling is at or above the level |
 | `MrsP` (Burns and Wellings 2013) | users on several cores | spin of (contending cores) × (section), charged as extra C |
 | `Inheritance` | a third-party lock using priority inheritance | the chain of nested sections; unanalysable when nesting is unbounded |
 | `None` | none | no bound: every verdict that depends on it is `Unanalysable` |
@@ -259,9 +259,29 @@ Protocol  = SameLevel | Ceiling | MrsP | Inheritance | None
 A `hold` that is absent is an `Absent` premise (section 5), never zero. The verdict's `terms` list one term per
 resource that contributed, so the explanation names the lock.
 
-For play_launch: a PREEMPT_RT mutex is `Inheritance`, and a lock with no protocol is `None`. For nano-ros:
-`SameLevel` is today's exclusive-group rule, and `Ceiling` is the executor's own ceiling for a group split across
-levels.
+Each protocol's premise is checked by the realizer that states the resource, as section 4 has each realizer
+produce its own terms. The protocol's definition fixes only the blocking term. For example, a Linux
+`PTHREAD_PRIO_PROTECT` mutex has no core restriction of its own, so play_launch checks that its users' affinity
+masks are one shared core before stating it as `Ceiling`.
+
+On Linux the protocol depends on the lock, not on the kernel build:
+
+| Lock | Protocol |
+| --- | --- |
+| a kernel lock or `rt_mutex` (PREEMPT_RT turns spinlocks into these) | `Inheritance` |
+| a pthread mutex with `PTHREAD_PRIO_INHERIT` | `Inheritance` |
+| a pthread mutex with `PTHREAD_PRIO_PROTECT` | `Ceiling` (immediate priority ceiling; one core only) |
+| a plain pthread mutex or `std::mutex` (Fast DDS, Cyclone DDS, rclcpp) | `None` |
+
+So an RMW's internal lock on Linux is `None` by default, with or without PREEMPT_RT. For nano-ros: `SameLevel` is
+today's exclusive-group rule, and `Ceiling` is the executor's own ceiling for a group split across levels.
+
+**A lock a realizer cannot see.** A realizer that cannot observe a library's internal locks (play_launch
+intercepts rcl publish and take, not mutexes; nano-ros has not yet inventoried its RMWs' locks) does not list
+them as resources. It states one `Absent` premise on each affected verdict instead, naming the library:
+"internal locks of <library> not modelled". Consumers reject an `Absent` premise by default (section 5), so the
+verdict stays honest. Both realizers state the omission this way, so neither lists a lock the other leaves
+out. Until a realizer measures those locks, every verdict that crosses such a library carries that premise.
 
 ### 11.2 Clusters instead of one core per call
 
@@ -270,7 +290,7 @@ one scheduler instance with one policy (RTEMS's clustered scheduling, where each
 scheduler instance).
 
 ```text
-Cluster   { cores: [core], policy: Partitioned | GlobalFixedPriority, levels: [level] }
+Cluster   { cores: [core], policy: Partitioned | GlobalFixedPriority | GlobalEdf, levels: [level] }
 ```
 
 - **A cluster of one core** is today's per-core analysis, unchanged.
@@ -278,6 +298,13 @@ Cluster   { cores: [core], policy: Partitioned | GlobalFixedPriority, levels: [l
   verdicts are `Unanalysable`, naming the cluster. A multi-core cluster is never silently treated as
   partitioned.
 - **A resource used from two clusters** needs `MrsP`, or it has no bound.
+- **`GlobalEdf`** names a reservation partition (Linux `SCHED_DEADLINE` in a root-domain partition). It is
+  `Unanalysable` until an analysis is implemented, but it is named rather than mislabelled as fixed priority.
+- **Linux `SCHED_FIFO` in a multi-CPU cpuset** is stated as `GlobalFixedPriority`, with a premise recording that
+  the RT push/pull balancer only approximates global fixed priority. Any textbook global-FP bound carries that
+  caveat.
+- **Arbitrary affinity.** A thread whose CPU mask is narrower than its cluster but more than one core is neither
+  partitioned nor global. Its verdicts are `Unanalysable` unless the mask is one core or the whole cluster.
 
 Where the shapes come from is each realizer's business, as in section 4: Zephyr CPU masks and FreeRTOS SMP
 affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
@@ -288,7 +315,8 @@ affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
 8. **Clusters replace "one core per call"**, with a multi-core cluster unanalysable until a sound analysis for
    its policy is implemented. Proposed: yes.
 9. **Where a lock's hold time comes from.** For an RMW library's internal mutex, each realizer measures its own
-   backend; rlm carries only the term and its premise. Proposed: yes, as section 4 does for platform terms.
+   backend; rlm carries only the term and its premise. A lock a realizer cannot see is one `Absent` premise per
+   verdict, not a listed resource (11.1). Proposed: yes, as section 4 does for platform terms.
 
 ## History
 
@@ -306,3 +334,12 @@ affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
   sign-off is with its user. nano-ros signed off by the user (at 6f6bce1).
 - 2026-12-12: section 11, resources and clusters, proposed by nano-ros (RFC-0151 D13 and D14). It needs both
   realizers' sign-off.
+- 2026-12-12: section 11 revised after the play_launch session's review:
+  - the Linux lock-to-protocol table, under which a plain `std::mutex` is `None`;
+  - an unseen library lock is one `Absent` premise per verdict;
+  - `GlobalEdf` for `SCHED_DEADLINE` partitions;
+  - a caveat on `SCHED_FIFO` cpusets;
+  - arbitrary affinity is `Unanalysable`;
+  - protocol premises are checked by the realizer.
+
+  play_launch agrees with questions 7 to 9 in shape; its sign-off is with its user.
