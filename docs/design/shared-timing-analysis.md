@@ -230,6 +230,66 @@ RTOS kernel servers.
 6. **`Unordered` inside a level** (section 3), so the rclcpp executor maps without encoding it as equal
    ranks by hand. Proposed: yes.
 
+## 11. Addendum: resources and clusters (proposed by nano-ros, 2026-12-12)
+
+nano-ros's compiler design (RFC-0151 D13 and D14) adds two structures that the shared `sched::rta` interface
+has to carry. Each replaces something section 3 left out. Neither is adopted until both realizers sign off on
+this section.
+
+### 11.1 Resources, each with a named protocol
+
+Section 3 knows two causes of blocking: one less urgent member of the level (`RankOrder`), or the largest other
+cost in the level (`Unordered`). Locks are missing: an RMW library's internal mutex, a driver, a mutually
+exclusive group whose members sit on different levels, a structure shared across cores. Each needs its own
+blocking term, and that term depends on the lock's protocol.
+
+```text
+Resource  { name, users: [{ task, hold: Option<µs> }], cores: [core], protocol, premise }
+Protocol  = SameLevel | Ceiling | MrsP | Inheritance | None
+```
+
+| Protocol | Premise checked | Blocking term |
+| --- | --- | --- |
+| `SameLevel` | every user on one level of one core | none beyond the level's own |
+| `Ceiling` (SRP, Baker 1991) | users on one core | one critical section of a less urgent user whose ceiling is at or above the level |
+| `MrsP` (Burns and Wellings 2013) | users on several cores | spin of (contending cores) × (section), charged as extra C |
+| `Inheritance` | a third-party lock using priority inheritance | the chain of nested sections; unanalysable when nesting is unbounded |
+| `None` | none | no bound: every verdict that depends on it is `Unanalysable` |
+
+A `hold` that is absent is an `Absent` premise (section 5), never zero. The verdict's `terms` list one term per
+resource that contributed, so the explanation names the lock.
+
+For play_launch: a PREEMPT_RT mutex is `Inheritance`, and a lock with no protocol is `None`. For nano-ros:
+`SameLevel` is today's exclusive-group rule, and `Ceiling` is the executor's own ceiling for a group split across
+levels.
+
+### 11.2 Clusters instead of one core per call
+
+Section 3 says "one core per call". RFC-0151 D14 replaces that with **clusters**: a set of cores scheduled by
+one scheduler instance with one policy (RTEMS's clustered scheduling, where each cluster has exactly one
+scheduler instance).
+
+```text
+Cluster   { cores: [core], policy: Partitioned | GlobalFixedPriority, levels: [level] }
+```
+
+- **A cluster of one core** is today's per-core analysis, unchanged.
+- **A cluster of several cores** gets a bound only where a sound analysis exists for its policy. Otherwise its
+  verdicts are `Unanalysable`, naming the cluster. A multi-core cluster is never silently treated as
+  partitioned.
+- **A resource used from two clusters** needs `MrsP`, or it has no bound.
+
+Where the shapes come from is each realizer's business, as in section 4: Zephyr CPU masks and FreeRTOS SMP
+affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
+
+### 11.3 Questions for the sign-off
+
+7. **Resources in `sched::rta`** with the five protocols above, and `None` meaning no bound. Proposed: yes.
+8. **Clusters replace "one core per call"**, with a multi-core cluster unanalysable until a sound analysis for
+   its policy is implemented. Proposed: yes.
+9. **Where a lock's hold time comes from.** For an RMW library's internal mutex, each realizer measures its own
+   backend; rlm carries only the term and its premise. Proposed: yes, as section 4 does for platform terms.
+
 ## History
 
 - 2026-12-11: proposed (5a6d938).
@@ -244,3 +304,5 @@ RTOS kernel servers.
   Its answers so far: agreement on questions 1, 3 and 4, and on play_launch's step 3 waiting for the move.
 - 2026-12-11: the play_launch session checked the revision and agreed with question 6; play_launch's
   sign-off is with its user. nano-ros signed off by the user (at 6f6bce1).
+- 2026-12-12: section 11, resources and clusters, proposed by nano-ros (RFC-0151 D13 and D14). It needs both
+  realizers' sign-off.
