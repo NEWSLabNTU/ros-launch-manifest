@@ -6,7 +6,7 @@ that realizer's session. Until both are recorded below, no code moves.
 
 | Realizer | Reviewer | Sign-off |
 | --- | --- | --- |
-| nano-ros (RTOS) | nros 241 | pending the user |
+| nano-ros (RTOS) | nros 241 | **signed off by the user, 2026-12-11** (at 6f6bce1) |
 | play_launch (Linux) | the play_launch session (play 118) | comments received 2026-12-11; pending the user |
 
 Origin:
@@ -242,3 +242,5 @@ RTOS kernel servers.
   - a live rule id is used as the example.
 
   Its answers so far: agreement on questions 1, 3 and 4, and on play_launch's step 3 waiting for the move.
+- 2026-12-11: the play_launch session checked the revision and agreed with question 6; play_launch's
+  sign-off is with its user. nano-ros signed off by the user (at 6f6bce1).
