@@ -285,20 +285,20 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K17 | Fixed (play_launch 78584f1a): a supervised settle's observation reads `effective_topic_rate`. Decided: `declared_rate_facts` keeps the written rate, since its subject is the author's promise compared with an override's priority and it feeds no derivation; a written rate the graph contradicts is judged by `rate-mismatch` |
 | K18 | Fixed (v0.3.42): `judge_route` composes counts over the chain's window, each hop's `losses_in(W)` = min(W, ⌈W/w⌉·n), and the union bound over them; a route through a resampling path (`PathDecl::resamples`: a timer or `sync:`) is not judged. Cases `k18-*`; play_launch's merged-graph rule skips resampling routes from its bump |
 | K19 | Fixed (v0.3.42): a contract's `min_latency` and a link's `clock` are deprecated. A best case is `measured.paths.<node>/<path>.min`, folded by `Measured::fold_paths` for `jitter-range`; `clock` has no reader and no replacement until one needs it |
-| K20 | Fixed in rlm (v0.3.42): `meta.target` names the target whose `measured:` facts the model folded in ([model-boundary.md](../model-boundary.md)). Open until each consumer's bump: play_launch writes it; nano-ros reads its own target's `measured:` when the names differ |
-| K21 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K20 | Fixed in rlm (v0.3.42): `meta.target` names the target whose `measured:` facts the model folded in ([model-boundary.md](../model-boundary.md)). play_launch writes it (its v0.3.42 bump). Open in nano-ros: read its own target's `measured:` when the names differ |
+| K21 | Fixed (play_launch, rlm v0.3.42): an event chain's `drop` is judged over its activations (`drop-rate-runtime`, `drop-consecutive-runtime`), a server's `min_interarrival` on the requests it takes (`arrival-curve-runtime`), and `fault_reaction.within` as K31; [dynamic.md](dynamic.md) |
 | K22 | Fixed (v0.3.42): 4.3 amended to the count form; a window is never a time |
 | K23 | Fixed (play_launch 78584f1a): `latency-unverified`, once, after 20 outputs with no input's stamp |
 | K24 | Fixed (v0.3.42): the five rows are `removed`, naming the parent key that replaced them and `migrate` |
 | K25 | Fixed (v0.3.42): (a) the measured rows and `trigger.timer.jitter` are `deprecated` in the table since v0.3.37, naming the platform file's `measured:`; (b) `links.<n>.max_transport` says the measurement goes in each target's platform file; (c) `Kind::Design` exists, and QoS, triggers, `sync`, `concurrency`, a mode's `dwell` and `transitions` and a guard's `holds` are Design, a publisher's rates Design and a subscriber's Requirement |
 | K26 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K27 | Partly fixed (v0.3.42): `version` deprecated, `migrate` deletes it. Open: a rule that reads `external.on_silence.after` |
+| K27 | Fixed (v0.3.42): `version` deprecated, `migrate` deletes it; `external.on_silence.after` is the silence a level's commanded topic is judged against (`final-element-silent`, a warning past it; [dynamic.md](dynamic.md)) |
 | K28 | Fixed (play_launch 78584f1a): without a stated detector the silence is not judged; `detection-unverified`, once |
 | K29 | Fixed (v0.3.42, play_launch 78584f1a): `dwell` static-only on Linux by decision (no topic carries the system's mode); `dwell-runtime` deleted; 4.3 states an absent `max` is no ceiling |
 | K30 | Fixed (v0.3.42): `guard.holds` static-only on Linux by decision, as K29 |
 | K31 | Fixed (play_launch 78584f1a): `reaction-within-runtime`, from the detector's bound running out, including no reaction at all |
 | K32 | Fixed (v0.3.42): `measured.links.<n>.configured` names what guarantees a configured bound; such a link is sourced, and judged against the design as a measured one is |
-| K33 | Fixed in rlm (v0.3.42): `path-measured-exceeds` and `age-measured-exceeds` (`judge_measured_on_target`), cases `k33-*`. Open in play_launch until its bump: `measure` writes `measured.paths` (with `min`) and `measured.ages`, and the loader calls the rule |
+| K33 | Fixed in rlm (v0.3.42): `path-measured-exceeds` and `age-measured-exceeds` (`judge_measured_on_target`), cases `k33-*`. play_launch (its v0.3.42 bump): `measure` writes `measured.paths` (with `min`) and `measured.ages`, and the loader calls the rule |
 
 ## 6. Plan
 
