@@ -16,6 +16,13 @@ GRAMMAR_VERSION 0.3.42.
   reads with one `deprecated-spelling` warning, and `migrate` deletes it
   (`manifest-version`). Every fixture and documentation example is
   migrated.
+- **The field table says what the parser does (K24, K25).** Rows that
+  can no longer be reached (`exit`, `advance`, the `min_dwell` range) are
+  `removed`. The contract-side measured rows and `trigger.timer.jitter`
+  are `deprecated`, as the parser has warned since v0.3.37. A new kind,
+  `design`, marks a choice that is the same on every target (QoS,
+  triggers, `sync`, `concurrency`, a mode's `dwell` and `transitions`).
+  The format reference prints it.
 - **The definitions follow the code (K22, K29, K30, K31, K15, K23, K28).**
   A drop window `in` counts messages and is never a time. An absent
   `dwell.max` is no ceiling. `dwell` and `transitions[].guard.holds` are

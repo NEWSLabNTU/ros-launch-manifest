@@ -341,9 +341,13 @@ pub enum Kind {
     /// What the system MUST ACHIEVE: a budget, a spread, a miss policy, a
     /// drop bound. Checked, never derived.
     Requirement,
-    /// A fact on a publisher, a requirement on a subscriber — the one key
+    /// A design on a publisher, a requirement on a subscriber — the one key
     /// whose kind depends on which side of the endpoint map it sits under.
     ByEndpoint,
+    /// A choice the user made to reach the goals, the same on every target
+    /// (contract-semantics.md 2.1, "Design, system"): a timer's period, QoS,
+    /// `sync`, `concurrency`, a mode's dwell and transitions (register K25).
+    Design,
     /// Computable from the facts. A live key of this kind is a second copy of
     /// something the graph already knows, and `scripts/derivation_census.py`
     /// measures how often the copy agrees. There should be very few of these,
@@ -1123,13 +1127,13 @@ pub const FIELDS: &[Field] = &[
     live(
         "timer",
         Context::Trigger,
-        Kind::Fact,
+        Kind::Design,
         "Periodic self-clocked callback.",
     ),
     live(
         "input",
         Context::Trigger,
-        Kind::Fact,
+        Kind::Design,
         "Output caused by these input endpoints or topics.",
     ),
     // ── trigger.timer ──
@@ -1141,19 +1145,19 @@ pub const FIELDS: &[Field] = &[
     live(
         "rate",
         Context::TriggerTimer,
-        Kind::Fact,
+        Kind::Design,
         "Timer rate. Required unless `period` is written (one of the two, since v0.3.31), and must be greater than zero. A frequency with its unit (`10Hz`; a bare number is refused), or the map form `{ value, source }` (since v0.1.61) to say where the rate comes from: `source: allocated` lets the consumer refuse a period outside the range it derives. A reference the checker cannot evaluate (`$(param rate) Hz` with no launch tree) still makes the path timer-triggered; only the period is unknown, and a rule that needs it says the comparison was not made. `rate_hz` (a number of Hz) before v0.3.21.",
     ),
-    live(
+    deprecated(
         "jitter",
         Context::TriggerTimer,
-        Kind::Fact,
-        "Release jitter: how late a tick may be released after its nominal instant, measured (a duration, less than one period). A reaction that waits for this timer is charged `period + jitter` (the reaction walk's sampling hop and `dwell-expiry`'s notice) instead of a bare period. Absent: ticks are on time. A budget: the map form `{ duration, source }` applies.",
+        "the target's platform file, `measured.timers`",
+        "Release jitter: how late a tick may be released after its nominal instant, measured (a duration, less than one period). A reaction that waits for this timer is charged `period + jitter` (the reaction walk's sampling hop and `dwell-expiry`'s notice) instead of a bare period. Absent: ticks are on time. A budget: the map form `{ duration, source }` applies. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
     live(
         "period",
         Context::TriggerTimer,
-        Kind::Fact,
+        Kind::Design,
         "Timer period, instead of `rate` (one of the two): a duration with its unit (`100ms`), or read from the launch tree (`period: $(param period_s) s`). The trigger is the same timer at `1 / period`.",
     ),
     removed(
@@ -1170,13 +1174,13 @@ pub const FIELDS: &[Field] = &[
     live(
         "policy",
         Context::Sync,
-        Kind::Fact,
+        Kind::Design,
         "Fan-in policy. Required.",
     ),
     live(
         "max_interval",
         Context::Sync,
-        Kind::Fact,
+        Kind::Design,
         "Widest permitted spread between matched inputs.",
     ),
     removed(
@@ -1187,7 +1191,7 @@ pub const FIELDS: &[Field] = &[
     live(
         "timeout",
         Context::Sync,
-        Kind::Fact,
+        Kind::Design,
         "How long to wait for the remaining inputs.",
     ),
     removed(
@@ -1223,26 +1227,26 @@ pub const FIELDS: &[Field] = &[
     live(
         "reliability",
         Context::Qos,
-        Kind::Fact,
+        Kind::Design,
         "reliable | best_effort | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them.",
     ),
     live(
         "durability",
         Context::Qos,
-        Kind::Fact,
+        Kind::Design,
         "volatile | transient_local | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them.",
     ),
     live("depth", Context::Qos, Kind::Fact, "History depth."),
     live(
         "history",
         Context::Qos,
-        Kind::Fact,
+        Kind::Design,
         "keep_last | keep_all | system_default, or `$(var <arg>)` naming an arg whose `choices:` are among them.",
     ),
     live(
         "lifespan",
         Context::Qos,
-        Kind::Fact,
+        Kind::Design,
         "How long a message stays valid after publication.",
     ),
     removed(
@@ -1253,19 +1257,19 @@ pub const FIELDS: &[Field] = &[
     live(
         "liveliness",
         Context::Qos,
-        Kind::Fact,
+        Kind::Design,
         "automatic | manual_by_topic | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them.",
     ),
     live(
         "deadline",
         Context::Qos,
-        Kind::Fact,
+        Kind::Design,
         "QoS deadline between consecutive messages.",
     ),
     live(
         "lease_duration",
         Context::Qos,
-        Kind::Fact,
+        Kind::Design,
         "Liveliness lease: how often a publisher must assert it is alive. Checked pub against sub by `qos-match`.",
     ),
     // ── miss ──
@@ -1306,7 +1310,7 @@ pub const FIELDS: &[Field] = &[
     live(
         "exclusive",
         Context::Concurrency,
-        Kind::Fact,
+        Kind::Design,
         "Groups of path names that may not run at the same time.",
     ),
     // -- params.<name> --
@@ -1448,7 +1452,7 @@ pub const FIELDS: &[Field] = &[
     live(
         "dwell",
         Context::Mode,
-        Kind::Requirement,
+        Kind::Design,
         "A transitional degradation level's dwell time, the least time in a mode before the next (the switched-systems dwell time; renamed in v0.3.3 and v0.3.33): `{ min, max, param, source }`. While the level stays available the system stays AT LEAST `min` (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level, unless a transition's guard holds first. `max` (optional, at least `min`) is the longest the level lasts while available, and every level below is charged it (`min` when absent). The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock). When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. `param` binds the dwell to `<node>.<parameter>`, the parameter that enforces it, whose value must lie between `min` and `max` (`dwell-param`); unbound is `dwell-unbound`. Never on the minimal risk condition (`dwell-at-mrc`).",
     ),
     removed(
@@ -1464,7 +1468,7 @@ pub const FIELDS: &[Field] = &[
     live(
         "transitions",
         Context::Mode,
-        Kind::Requirement,
+        Kind::Design,
         "The ways out of this level other than losing it (a statechart's transitions, each with its guard: Harel 1987; v0.3.33, play_launch phase 107 D), a list of `{ to: <mode>, guard: { holds: <capability> } }`. While the level is active, the capability holding takes the system to `to`. Only on a level with a dwell (a parse error otherwise): a level without one is left at once anyway. A transition whose `to` is this level's next level in the fallback sequence leaves the dwell early, downward (a deadline shortened by the situation); it only shortens the level, so what the levels below are charged is unchanged. Any other `to` ends the fallback sequence there: a mode outside every `fallback:` list, or a level above this one in a sequence that lists both, which is re-entered with its dwell restarted (`transition-target`). Some node implementing the level must take each guard's capability's topic on a path trigger (`transition-unwired`). At most one transition of each of the two kinds per level; a level that is the next level of two different ones in two fallback sequences cannot say which its downward transition means (a parse error). Losing a capability is not a guard: what a loss does is `fallback:`.",
     ),
     removed(
@@ -1633,19 +1637,19 @@ pub const FIELDS: &[Field] = &[
     live(
         "min",
         Context::Dwell,
-        Kind::Requirement,
+        Kind::Design,
         "The least time the level lasts while available, positive, with a unit or read from the launch tree (`$(param ...) s`): the promise to whoever it waits for. The level below starts no sooner, unless a transition's guard holds. Required.",
     ),
     live(
         "max",
         Context::Dwell,
-        Kind::Requirement,
+        Kind::Design,
         "The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it. Absent: `min`.",
     ),
     live(
         "param",
         Context::Dwell,
-        Kind::Fact,
+        Kind::Design,
         "`<node>.<parameter>`, the parameter that enforces the dwell; its value, in seconds, must lie between `min` and `max` (`dwell-param`). Absent: unbound (`dwell-unbound`).",
     ),
     live(
@@ -1664,14 +1668,14 @@ pub const FIELDS: &[Field] = &[
     live(
         "guard",
         Context::Transition,
-        Kind::Fact,
+        Kind::Design,
         "When the transition is taken: `{ holds: <capability> }`. Required.",
     ),
     // -- modes.<name>.transitions[].guard --
     live(
         "holds",
         Context::Guard,
-        Kind::Fact,
+        Kind::Design,
         "The capability whose holding takes the transition. Some node implementing the level must take its topic on a path trigger (`transition-unwired`).",
     ),
     // -- modes.<name>.requires[], map item --
@@ -1682,42 +1686,37 @@ pub const FIELDS: &[Field] = &[
         "A capability (or bare topic) of which at least one must be LOST for this level to be available.",
     ),
     // -- modes.<name>.exit --
-    live(
+    removed(
         "holds",
         Context::Exit,
-        Kind::Fact,
-        "The capability whose holding ends the fallback sequence. Some node implementing the level must take its topic on a path trigger (`transition-unwired`).",
+        "Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.exit` is a `transitions:` entry, `{ to, guard: { holds } }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
     removed(
         "on",
         Context::Exit,
         "Removed in v0.3.15 (renamed `holds:` in v0.1.59, phase 90 G4), so that `on` names fault classes only. Write `holds: <capability>`; `play_launch migrate <contract> --write` rewrites it.",
     ),
-    live(
+    removed(
         "to",
         Context::Exit,
-        Kind::Meta,
-        "The mode the exit ends in: one outside every `fallback:` list, or (since v0.3.18) a level above this one in a fallback sequence that lists both, re-entered with its dwell restarted (`transition-target`).",
+        "Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.exit` is a `transitions:` entry, `{ to, guard: { holds } }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
     // -- modes.<name>.advance --
-    live(
+    removed(
         "holds",
         Context::Advance,
-        Kind::Fact,
-        "The capability whose holding leaves the dwelling level early, to the next level of the fallback sequence. Some node implementing the level must take its topic on a path trigger (`transition-unwired`).",
+        "Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.advance` is a `transitions:` entry to the next level. `play_launch migrate <contract> --write` rewrites it.",
     ),
     // -- modes.<name>.min_dwell.duration, range form --
-    live(
+    removed(
         "min",
         Context::DwellRange,
-        Kind::Requirement,
-        "The least time the level lasts while available (positive): the promise to whoever it waits for. The level below starts no sooner, unless `advance` holds.",
+        "Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.min_dwell` is `dwell: { min, max }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
-    live(
+    removed(
         "max",
         Context::DwellRange,
-        Kind::Requirement,
-        "The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it.",
+        "Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.min_dwell` is `dwell: { min, max }`. `play_launch migrate <contract> --write` rewrites it.",
     ),
     // -- safe_state.settle (map form) --
     live(
@@ -1770,41 +1769,41 @@ pub const FIELDS: &[Field] = &[
         "The runtime checks the bound while the system runs and a miss starts a fallback: `{ reaction: <path> | enters: <mode>, mechanism: executor | timer }`. The consumer derives the detection delay and checks that the overrun case (the bound + the detection + the fallback's route and settle) fits the hazard's FTTI. A bound's level is derived from this and `source`: analysed -> bound; supervised; measured alone -> unsupervised. Not on a `min_dwell` (a least time).",
     )),
     // -- source: { measured: ... } --
-    live(
+    deprecated(
         "max",
         Context::Measured,
-        Kind::Fact,
-        "Single-term form: the largest value observed (a duration). For a timer tick with `period`, the largest lateness beyond the period.",
+        "the target's platform file, under `measured:`",
+        "Single-term form: the largest value observed (a duration). For a timer tick with `period`, the largest lateness beyond the period. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
-    live(
+    deprecated(
         "n",
         Context::Measured,
-        Kind::Fact,
-        "Single-term form: how many samples the maximum is over.",
+        "the target's platform file, under `measured:`",
+        "Single-term form: how many samples the maximum is over. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
-    live(
+    deprecated(
         "period",
         Context::Measured,
-        Kind::Fact,
-        "Single-term form: a timer tick's period, charged without margin: the term is `period + max x (1 + margin)`.",
+        "the target's platform file, under `measured:`",
+        "Single-term form: a timer tick's period, charged without margin: the term is `period + max x (1 + margin)`. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
-    live(
+    deprecated(
         "margin",
         Context::Measured,
-        Kind::Requirement,
-        "The margin over the observed maximum, a fraction (`0.2` = 20 %). Required with `max` or `terms`.",
+        "the target's platform file, under `measured:`",
+        "The margin over the observed maximum, a fraction (`0.2` = 20 %). Required with `max` or `terms`. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
-    live(
+    deprecated(
         "run",
         Context::Measured,
-        Kind::Meta,
-        "Where the observations were made (since v0.3.4): a run directory, a date, a method, free text. `play_launch measure` writes the run it read.",
+        "the target's platform file, under `measured:`",
+        "Where the observations were made (since v0.3.4): a run directory, a date, a method, free text. `play_launch measure` writes the run it read. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
-    live(
+    deprecated(
         "terms",
         Context::Measured,
-        Kind::Fact,
-        "Several terms summed, a map of name -> `{ max, n, period }`: each is rounded up to the next ms on its own, then they are added (`tick: { period: 100ms, max: 14.84ms }`, `work: { max: 25.04ms }` -> 118 + 31 = 149 ms). Refused beside `max`.",
+        "the target's platform file, under `measured:`",
+        "Several terms summed, a map of name -> `{ max, n, period }`: each is rounded up to the next ms on its own, then they are added (`tick: { period: 100ms, max: 14.84ms }`, `work: { max: 25.04ms }` -> 118 + 31 = 149 ms). Refused beside `max`. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
     live(
         "by",
@@ -1836,23 +1835,23 @@ pub const FIELDS: &[Field] = &[
         Kind::Fact,
         "The derivation's steps, a list of lines, printed by `--explain`.",
     ),
-    live(
+    deprecated(
         "max",
         Context::MeasuredTerm,
-        Kind::Fact,
-        "The largest value observed for this term (a duration). Required.",
+        "the target's platform file, under `measured:`",
+        "The largest value observed for this term (a duration). Required. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
-    live(
+    deprecated(
         "n",
         Context::MeasuredTerm,
-        Kind::Fact,
-        "How many samples the maximum is over.",
+        "the target's platform file, under `measured:`",
+        "How many samples the maximum is over. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
-    live(
+    deprecated(
         "period",
         Context::MeasuredTerm,
-        Kind::Fact,
-        "A timer tick's period, charged without margin.",
+        "the target's platform file, under `measured:`",
+        "A timer tick's period, charged without margin. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target.",
     ),
     // -- <bound>.supervise (phase 93) --
     live(
@@ -1893,7 +1892,7 @@ pub const FIELDS: &[Field] = &[
         "max_transport",
         Context::Link,
         Kind::Requirement,
-        "The bound on one message's transport across the link, from the publish to the subscriber's take. Required. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case: state it measured, with `source: { measured: { max, n, margin, run } }` (`link-unsourced` otherwise). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`.",
+        "The bound on one message's transport across the link, from the publish to the subscriber's take. Required. It is the designed bound, the same on every target. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case, so each target's platform file states what was measured there, under `measured.links.<n>` (`link-unsourced` otherwise, and `link-measured-exceeds` where the measurement breaks the design; registers K11, K25). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`.",
     ),
     live(
         "clock",
@@ -2135,8 +2134,9 @@ pub fn render_markdown() -> String {
                 (Status::Removed | Status::DeprecatedAlias | Status::Deprecated, _) => "",
                 (_, Kind::Meta) => "meta",
                 (_, Kind::Fact) => "fact",
+                (_, Kind::Design) => "design",
                 (_, Kind::Requirement) => "requirement",
-                (_, Kind::ByEndpoint) => "fact (pub) / requirement (sub)",
+                (_, Kind::ByEndpoint) => "design (pub) / requirement (sub)",
                 (_, Kind::Consequence) => "**consequence**",
             };
             let status = match since(context, f.key) {
@@ -2250,7 +2250,19 @@ fn render_bounds() -> String {
 /// stays deprecated past its schedule (`rule_names::overdue`): the five
 /// aliases v0.3.15 removed had been "removed in the next grammar release"
 /// since v0.1.59 and v0.1.60.
-pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[(Context::Manifest, "version", "0.3.42")];
+pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[
+    (Context::Manifest, "version", "0.3.42"),
+    (Context::Measured, "max", "0.3.37"),
+    (Context::Measured, "n", "0.3.37"),
+    (Context::Measured, "period", "0.3.37"),
+    (Context::Measured, "margin", "0.3.37"),
+    (Context::Measured, "run", "0.3.37"),
+    (Context::Measured, "terms", "0.3.37"),
+    (Context::MeasuredTerm, "max", "0.3.37"),
+    (Context::MeasuredTerm, "n", "0.3.37"),
+    (Context::MeasuredTerm, "period", "0.3.37"),
+    (Context::TriggerTimer, "jitter", "0.3.37"),
+];
 
 /// Deprecations no row can carry, because the key stays live in another use
 /// (play_launch phase 104 S1: value- and rule-level deprecations are where

@@ -289,8 +289,8 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K21 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K22 | Fixed (v0.3.42): 4.3 amended to the count form; a window is never a time |
 | K23 | Fixed (play_launch 78584f1a): `latency-unverified`, once, after 20 outputs with no input's stamp |
-| K24 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K25 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K24 | Fixed (v0.3.42): the five rows are `removed`, naming the parent key that replaced them and `migrate` |
+| K25 | Fixed (v0.3.42): (a) the measured rows and `trigger.timer.jitter` are `deprecated` in the table since v0.3.37, naming the platform file's `measured:`; (b) `links.<n>.max_transport` says the measurement goes in each target's platform file; (c) `Kind::Design` exists, and QoS, triggers, `sync`, `concurrency`, a mode's `dwell` and `transitions` and a guard's `holds` are Design, a publisher's rates Design and a subscriber's Requirement |
 | K26 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K27 | Partly fixed (v0.3.42): `version` deprecated, `migrate` deletes it. Open: a rule that reads `external.on_silence.after` |
 | K28 | Fixed (play_launch 78584f1a): without a stated detector the silence is not judged; `detection-unverified`, once |

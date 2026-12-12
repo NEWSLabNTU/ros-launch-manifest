@@ -65,9 +65,9 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `min_rate_hz` |  | core | **removed** | Renamed `min_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`min_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `min_rate` | fact (pub) / requirement (sub) | core | since v0.3.21 | Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21. |
+| `min_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21. |
 | `max_rate_hz` |  | core | **removed** | Renamed `max_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`max_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `max_rate` | fact (pub) / requirement (sub) | core | since v0.3.21 | Upper bound on this endpoint's rate. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
+| `max_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Upper bound on this endpoint's rate. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
 | `max_age` | requirement | core |  | Subscriber: maximum data age at receive (now - header.stamp). |
 | `max_age_ms` |  | core | **removed** | Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 | `state` |  | core | **removed** | Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N6): write `sampled: true`, the communication semantics of cause-effect chain analysis (the input is read when the path runs, not a trigger). `play_launch migrate <contract> --write` rewrites it. |
@@ -187,17 +187,17 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `timer` | fact | core |  | Periodic self-clocked callback. |
-| `input` | fact | core |  | Output caused by these input endpoints or topics. |
+| `timer` | design | core |  | Periodic self-clocked callback. |
+| `input` | design | core |  | Output caused by these input endpoints or topics. |
 
 ## `trigger.timer`
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `rate_hz` |  | core | **removed** | Renamed `rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`trigger: { timer: { rate: 100Hz } }`). `play_launch migrate <contract> --write` rewrites it. |
-| `rate` | fact | core | since v0.3.21 | Timer rate. Required unless `period` is written (one of the two, since v0.3.31), and must be greater than zero. A frequency with its unit (`10Hz`; a bare number is refused), or the map form `{ value, source }` (since v0.1.61) to say where the rate comes from: `source: allocated` lets the consumer refuse a period outside the range it derives. A reference the checker cannot evaluate (`$(param rate) Hz` with no launch tree) still makes the path timer-triggered; only the period is unknown, and a rule that needs it says the comparison was not made. `rate_hz` (a number of Hz) before v0.3.21. |
-| `jitter` | fact | core | since v0.1.49 | Release jitter: how late a tick may be released after its nominal instant, measured (a duration, less than one period). A reaction that waits for this timer is charged `period + jitter` (the reaction walk's sampling hop and `dwell-expiry`'s notice) instead of a bare period. Absent: ticks are on time. A budget: the map form `{ duration, source }` applies. |
-| `period` | fact | core | since v0.3.31 | Timer period, instead of `rate` (one of the two): a duration with its unit (`100ms`), or read from the launch tree (`period: $(param period_s) s`). The trigger is the same timer at `1 / period`. |
+| `rate` | design | core | since v0.3.21 | Timer rate. Required unless `period` is written (one of the two, since v0.3.31), and must be greater than zero. A frequency with its unit (`10Hz`; a bare number is refused), or the map form `{ value, source }` (since v0.1.61) to say where the rate comes from: `source: allocated` lets the consumer refuse a period outside the range it derives. A reference the checker cannot evaluate (`$(param rate) Hz` with no launch tree) still makes the path timer-triggered; only the period is unknown, and a rule that needs it says the comparison was not made. `rate_hz` (a number of Hz) before v0.3.21. |
+| `jitter` |  | core | deprecated — use `the target's platform file, `measured.timers`` | Release jitter: how late a tick may be released after its nominal instant, measured (a duration, less than one period). A reaction that waits for this timer is charged `period + jitter` (the reaction walk's sampling hop and `dwell-expiry`'s notice) instead of a bare period. Absent: ticks are on time. A budget: the map form `{ duration, source }` applies. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `period` | design | core | since v0.3.31 | Timer period, instead of `rate` (one of the two): a duration with its unit (`100ms`), or read from the launch tree (`period: $(param period_s) s`). The trigger is the same timer at `1 / period`. |
 | `param` |  | core | **removed** | Refused since v0.3.36 (deprecated in v0.3.31, play_launch phase 107 A4): the value grammar reads a parameter directly, so the rate is written once, `rate: $(param <name>) Hz`. `play_launch migrate <contract> --write` rewrites it. |
 | `period_param` |  | core | **removed** | Refused since v0.3.36 (deprecated in v0.3.31, play_launch phase 107 A4): write `period: $(param <name>) s`. `play_launch migrate <contract> --write` rewrites it. |
 
@@ -205,10 +205,10 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `policy` | fact | core |  | Fan-in policy. Required. |
-| `max_interval` | fact | core |  | Widest permitted spread between matched inputs. |
+| `policy` | design | core |  | Fan-in policy. Required. |
+| `max_interval` | design | core |  | Widest permitted spread between matched inputs. |
 | `max_interval_ms` |  | core | **removed** | Removed in phase 70 — write `max_interval: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `timeout` | fact | core |  | How long to wait for the remaining inputs. |
+| `timeout` | design | core |  | How long to wait for the remaining inputs. |
 | `timeout_ms` |  | core | **removed** | Removed in phase 70 — write `timeout: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 
 ## `drop`
@@ -224,15 +224,15 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `reliability` | fact | core |  | reliable | best_effort | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `durability` | fact | core |  | volatile | transient_local | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `reliability` | design | core |  | reliable | best_effort | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `durability` | design | core |  | volatile | transient_local | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
 | `depth` | fact | core |  | History depth. |
-| `history` | fact | core |  | keep_last | keep_all | system_default, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `lifespan` | fact | core |  | How long a message stays valid after publication. |
+| `history` | design | core |  | keep_last | keep_all | system_default, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `lifespan` | design | core |  | How long a message stays valid after publication. |
 | `lifespan_ms` |  | core | **removed** | Removed in phase 70 — write `lifespan: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `liveliness` | fact | core |  | automatic | manual_by_topic | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `deadline` | fact | core |  | QoS deadline between consecutive messages. |
-| `lease_duration` | fact | core |  | Liveliness lease: how often a publisher must assert it is alive. Checked pub against sub by `qos-match`. |
+| `liveliness` | design | core |  | automatic | manual_by_topic | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
+| `deadline` | design | core |  | QoS deadline between consecutive messages. |
+| `lease_duration` | design | core |  | Liveliness lease: how often a publisher must assert it is alive. Checked pub against sub by `qos-match`. |
 
 ## `miss`
 
@@ -249,7 +249,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `exclusive` | fact | core |  | Groups of path names that may not run at the same time. |
+| `exclusive` | design | core |  | Groups of path names that may not run at the same time. |
 
 ## `params.<name>`
 
@@ -288,10 +288,10 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `fallback` | requirement | safety |  | Modes to fall to, in order, when this one is lost: the fallback sequence of degradation levels. The last is the minimal risk condition (MRC) and must require nothing losable. |
 | `reaction` | meta | safety |  | The event chain that reaches this mode's safe state. |
 | `overrides` | requirement | safety |  | Requirement values that apply IN THIS MODE, pinned over the scalar declared elsewhere. |
-| `dwell` | requirement | safety | since v0.3.33 | A transitional degradation level's dwell time, the least time in a mode before the next (the switched-systems dwell time; renamed in v0.3.3 and v0.3.33): `{ min, max, param, source }`. While the level stays available the system stays AT LEAST `min` (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level, unless a transition's guard holds first. `max` (optional, at least `min`) is the longest the level lasts while available, and every level below is charged it (`min` when absent). The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock). When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. `param` binds the dwell to `<node>.<parameter>`, the parameter that enforces it, whose value must lie between `min` and `max` (`dwell-param`); unbound is `dwell-unbound`. Never on the minimal risk condition (`dwell-at-mrc`). |
+| `dwell` | design | safety | since v0.3.33 | A transitional degradation level's dwell time, the least time in a mode before the next (the switched-systems dwell time; renamed in v0.3.3 and v0.3.33): `{ min, max, param, source }`. While the level stays available the system stays AT LEAST `min` (the time the level promises whoever it waits for, a driver's takeover time), then takes the next level, unless a transition's guard holds first. `max` (optional, at least `min`) is the longest the level lasts while available, and every level below is charged it (`min` when absent). The level below starts no sooner than the deadline and within its own reaction route after it, and that route is where the deadline's notice is charged (`dwell-expiry`); its first hop crosses no link (the owner reads its own clock). When a timer path of the owner reaches the level below, the route starts there, its tick charged on the first hop, whichever node detected the fault. `param` binds the dwell to `<node>.<parameter>`, the parameter that enforces it, whose value must lie between `min` and `max` (`dwell-param`); unbound is `dwell-unbound`. Never on the minimal risk condition (`dwell-at-mrc`). |
 | `min_dwell` |  | safety | **removed** | Refused since v0.3.36 (deprecated in v0.3.33, play_launch phase 107 D): a dwell is `dwell: { min, max, param, source }`. `play_launch migrate <contract> --write` rewrites it. |
 | `window` |  | safety | **removed** | Renamed `min_dwell:` in v0.3.3 (phase 98): a least time in a mode before the next is the switched-systems dwell time. `play_launch migrate <contract> --write` rewrites it. |
-| `transitions` | requirement | safety | since v0.3.33 | The ways out of this level other than losing it (a statechart's transitions, each with its guard: Harel 1987; v0.3.33, play_launch phase 107 D), a list of `{ to: <mode>, guard: { holds: <capability> } }`. While the level is active, the capability holding takes the system to `to`. Only on a level with a dwell (a parse error otherwise): a level without one is left at once anyway. A transition whose `to` is this level's next level in the fallback sequence leaves the dwell early, downward (a deadline shortened by the situation); it only shortens the level, so what the levels below are charged is unchanged. Any other `to` ends the fallback sequence there: a mode outside every `fallback:` list, or a level above this one in a sequence that lists both, which is re-entered with its dwell restarted (`transition-target`). Some node implementing the level must take each guard's capability's topic on a path trigger (`transition-unwired`). At most one transition of each of the two kinds per level; a level that is the next level of two different ones in two fallback sequences cannot say which its downward transition means (a parse error). Losing a capability is not a guard: what a loss does is `fallback:`. |
+| `transitions` | design | safety | since v0.3.33 | The ways out of this level other than losing it (a statechart's transitions, each with its guard: Harel 1987; v0.3.33, play_launch phase 107 D), a list of `{ to: <mode>, guard: { holds: <capability> } }`. While the level is active, the capability holding takes the system to `to`. Only on a level with a dwell (a parse error otherwise): a level without one is left at once anyway. A transition whose `to` is this level's next level in the fallback sequence leaves the dwell early, downward (a deadline shortened by the situation); it only shortens the level, so what the levels below are charged is unchanged. Any other `to` ends the fallback sequence there: a mode outside every `fallback:` list, or a level above this one in a sequence that lists both, which is re-entered with its dwell restarted (`transition-target`). Some node implementing the level must take each guard's capability's topic on a path trigger (`transition-unwired`). At most one transition of each of the two kinds per level; a level that is the next level of two different ones in two fallback sequences cannot say which its downward transition means (a parse error). Losing a capability is not a guard: what a loss does is `fallback:`. |
 | `exit` |  | safety | **removed** | Refused since v0.3.36 (deprecated in v0.3.33, play_launch phase 107 D): `{ holds: <capability>, to: <mode> }` is a transition of `transitions:`, `{ to: <mode>, guard: { holds: <capability> } }`. `play_launch migrate <contract> --write` rewrites it. |
 | `commands` | requirement | safety | since v0.3.13 | What this level commands: `{ <topic>: [<predicate>, ...] }`, each predicate in the `when:` shape (`{ field, <op>: <constant> }`; since v0.3.18 the value may read the launch tree, as in `when:`). While the level is active, every message on the topic satisfies every predicate (`safe-state-violated`). A topic named here is a final element: it has one publisher, its arbiter (`arbiter-bypass`); the level's reaction reaches it (`commands-unreached`); silence on it is judged by its consumer (`final-element-silent`). |
 | `requires_lost` |  | safety | **removed** | Refused since v0.3.36 (deprecated in v0.3.33, play_launch phase 107 D): a capability that must be lost is an item of `requires:`, `{ lost: <capability> }`. `play_launch migrate <contract> --write` rewrites it. |
@@ -354,9 +354,9 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `min` | requirement | safety | since v0.3.33 | The least time the level lasts while available, positive, with a unit or read from the launch tree (`$(param ...) s`): the promise to whoever it waits for. The level below starts no sooner, unless a transition's guard holds. Required. |
-| `max` | requirement | safety | since v0.3.33 | The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it. Absent: `min`. |
-| `param` | fact | safety | since v0.3.33 | `<node>.<parameter>`, the parameter that enforces the dwell; its value, in seconds, must lie between `min` and `max` (`dwell-param`). Absent: unbound (`dwell-unbound`). |
+| `min` | design | safety | since v0.3.33 | The least time the level lasts while available, positive, with a unit or read from the launch tree (`$(param ...) s`): the promise to whoever it waits for. The level below starts no sooner, unless a transition's guard holds. Required. |
+| `max` | design | safety | since v0.3.33 | The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it. Absent: `min`. |
+| `param` | design | safety | since v0.3.33 | `<node>.<parameter>`, the parameter that enforces the dwell; its value, in seconds, must lie between `min` and `max` (`dwell-param`). Absent: unbound (`dwell-unbound`). |
 | `source` | meta | safety | since v0.3.33 | Where the dwell's numbers come from, as a bound's `source:`. Not beside a value read from the launch tree. |
 
 ## `modes.<name>.transitions[]`
@@ -364,13 +364,13 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `to` | meta | safety | since v0.3.33 | The mode the transition takes: this level's next level in the fallback sequence (leaving the dwell early), a mode outside every `fallback:` list, or a level above this one in a sequence that lists both (`transition-target`). Required. |
-| `guard` | fact | safety | since v0.3.33 | When the transition is taken: `{ holds: <capability> }`. Required. |
+| `guard` | design | safety | since v0.3.33 | When the transition is taken: `{ holds: <capability> }`. Required. |
 
 ## `modes.<name>.transitions[].guard`
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `holds` | fact | safety | since v0.3.33 | The capability whose holding takes the transition. Some node implementing the level must take its topic on a path trigger (`transition-unwired`). |
+| `holds` | design | safety | since v0.3.33 | The capability whose holding takes the transition. Some node implementing the level must take its topic on a path trigger (`transition-unwired`). |
 
 ## `modes.<name>.requires[] (map item)`
 
@@ -382,22 +382,22 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `holds` | fact | safety | since v0.1.59 | The capability whose holding ends the fallback sequence. Some node implementing the level must take its topic on a path trigger (`transition-unwired`). |
+| `holds` |  | safety | **removed** | Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.exit` is a `transitions:` entry, `{ to, guard: { holds } }`. `play_launch migrate <contract> --write` rewrites it. |
 | `on` |  | safety | **removed** | Removed in v0.3.15 (renamed `holds:` in v0.1.59, phase 90 G4), so that `on` names fault classes only. Write `holds: <capability>`; `play_launch migrate <contract> --write` rewrites it. |
-| `to` | meta | safety |  | The mode the exit ends in: one outside every `fallback:` list, or (since v0.3.18) a level above this one in a fallback sequence that lists both, re-entered with its dwell restarted (`transition-target`). |
+| `to` |  | safety | **removed** | Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.exit` is a `transitions:` entry, `{ to, guard: { holds } }`. `play_launch migrate <contract> --write` rewrites it. |
 
 ## `modes.<name>.advance`
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `holds` | fact | safety | since v0.3.18 | The capability whose holding leaves the dwelling level early, to the next level of the fallback sequence. Some node implementing the level must take its topic on a path trigger (`transition-unwired`). |
+| `holds` |  | safety | **removed** | Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.advance` is a `transitions:` entry to the next level. `play_launch migrate <contract> --write` rewrites it. |
 
 ## `modes.<name>.min_dwell.duration (range form)`
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `min` | requirement | safety | since v0.3.18 | The least time the level lasts while available (positive): the promise to whoever it waits for. The level below starts no sooner, unless `advance` holds. |
-| `max` | requirement | safety | since v0.3.18 | The longest the level lasts while available, at least `min`: the level below starts no later than this plus its own route, and every level below is charged it. |
+| `min` |  | safety | **removed** | Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.min_dwell` is `dwell: { min, max }`. `play_launch migrate <contract> --write` rewrites it. |
+| `max` |  | safety | **removed** | Unreachable since v0.3.36, when its parent key was refused (register K24): `modes.<m>.min_dwell` is `dwell: { min, max }`. `play_launch migrate <contract> --write` rewrites it. |
 
 ## `safe_state.settle`
 
@@ -421,12 +421,12 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `max` | fact | core | since v0.1.58 | Single-term form: the largest value observed (a duration). For a timer tick with `period`, the largest lateness beyond the period. |
-| `n` | fact | core | since v0.1.58 | Single-term form: how many samples the maximum is over. |
-| `period` | fact | core | since v0.1.58 | Single-term form: a timer tick's period, charged without margin: the term is `period + max x (1 + margin)`. |
-| `margin` | requirement | core | since v0.1.58 | The margin over the observed maximum, a fraction (`0.2` = 20 %). Required with `max` or `terms`. |
-| `run` | meta | core | since v0.3.4 | Where the observations were made (since v0.3.4): a run directory, a date, a method, free text. `play_launch measure` writes the run it read. |
-| `terms` | fact | core | since v0.1.58 | Several terms summed, a map of name -> `{ max, n, period }`: each is rounded up to the next ms on its own, then they are added (`tick: { period: 100ms, max: 14.84ms }`, `work: { max: 25.04ms }` -> 118 + 31 = 149 ms). Refused beside `max`. |
+| `max` |  | core | deprecated — use `the target's platform file, under `measured:`` | Single-term form: the largest value observed (a duration). For a timer tick with `period`, the largest lateness beyond the period. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `n` |  | core | deprecated — use `the target's platform file, under `measured:`` | Single-term form: how many samples the maximum is over. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `period` |  | core | deprecated — use `the target's platform file, under `measured:`` | Single-term form: a timer tick's period, charged without margin: the term is `period + max x (1 + margin)`. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `margin` |  | core | deprecated — use `the target's platform file, under `measured:`` | The margin over the observed maximum, a fraction (`0.2` = 20 %). Required with `max` or `terms`. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `run` |  | core | deprecated — use `the target's platform file, under `measured:`` | Where the observations were made (since v0.3.4): a run directory, a date, a method, free text. `play_launch measure` writes the run it read. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `terms` |  | core | deprecated — use `the target's platform file, under `measured:`` | Several terms summed, a map of name -> `{ max, n, period }`: each is rounded up to the next ms on its own, then they are added (`tick: { period: 100ms, max: 14.84ms }`, `work: { max: 25.04ms }` -> 118 + 31 = 149 ms). Refused beside `max`. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
 
 ## `source.derived`
 
@@ -442,9 +442,9 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `max` | fact | core | since v0.1.58 | The largest value observed for this term (a duration). Required. |
-| `n` | fact | core | since v0.1.58 | How many samples the maximum is over. |
-| `period` | fact | core | since v0.1.58 | A timer tick's period, charged without margin. |
+| `max` |  | core | deprecated — use `the target's platform file, under `measured:`` | The largest value observed for this term (a duration). Required. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `n` |  | core | deprecated — use `the target's platform file, under `measured:`` | How many samples the maximum is over. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
+| `period` |  | core | deprecated — use `the target's platform file, under `measured:`` | A timer tick's period, charged without margin. Deprecated in a contract since v0.3.37 (registers K12, K25): an observation holds for the target it was taken on, and a contract is read for every target. |
 
 ## `<bound>.supervise`
 
@@ -461,7 +461,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `max_transport` | requirement | core | since v0.3.4 | The bound on one message's transport across the link, from the publish to the subscriber's take. Required. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case: state it measured, with `source: { measured: { max, n, margin, run } }` (`link-unsourced` otherwise). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`. |
+| `max_transport` | requirement | core | since v0.3.4 | The bound on one message's transport across the link, from the publish to the subscriber's take. Required. It is the designed bound, the same on every target. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case, so each target's platform file states what was measured there, under `measured.links.<n>` (`link-unsourced` otherwise, and `link-measured-exceeds` where the measurement breaks the design; registers K11, K25). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`. |
 | `clock` | fact | core | since v0.3.4 | `synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. |
 | `monitor` |  | core | **removed** | Removed in v0.3.15: it was parsed and read by nothing (play_launch phase 97 P5, a runtime link monitor, was not adopted). A link's bound is measured and sourced, and `check --against` holds it against runs; a fault on the link is detected by the receiver's own silence detector. |
 
@@ -561,7 +561,7 @@ Every key below is a spelling of one bound: a value with a unit, what it limits 
 | `max_latency` | `paths.<name> / event_chains.<name>` | latency | at most | duration | `{ duration, source }` |
 | `min_latency` | `paths.<name> / event_chains.<name>` | latency | at least | duration |  |
 | `max_jitter` | `paths.<name> / event_chains.<name>` | jitter | at most | duration | `{ duration, source }` |
-| `jitter` | `trigger.timer` | jitter | at most | duration | `{ duration, source }` |
+| `jitter` | `trigger.timer` | jitter | at most | duration | `{ duration, source }` **deprecated** (phase 90 G3) |
 | `min_rate` | `pub/sub/cli.<endpoint>` | rate | at least | Hz |  |
 | `max_rate` | `pub/sub/cli.<endpoint>` | rate | at most | Hz |  |
 | `max_age` | `pub/sub/cli.<endpoint>` | age | at most | duration | `{ duration, source, param }`; `param`: a parameter of the subscriber's node, seconds (`max-age-param`) |
