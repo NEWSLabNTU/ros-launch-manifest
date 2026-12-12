@@ -1,0 +1,17 @@
+# Register K18 and composition-proofs.md theorem 5: equal ratios over
+# different windows are not equal bounds. The hop's 10 in 100 may lose 10
+# consecutive messages, past the chain's 1 in any 10.
+nodes:
+  filter:
+    sub: { raw: {} }
+    pub: { filtered: {} }
+    paths: { main: { trigger: { input: [raw] }, output: [filtered], max_latency: 10ms } }
+topics:
+  /sensor/raw: { type: sensor_msgs/msg/PointCloud2, sub: [filter/raw] }
+  filtered: { type: std_msgs/msg/String, pub: [filter/filtered], drop: 10 / 100 }
+event_chains:
+  e2e:
+    trigger: { input: [/sensor/raw] }
+    output: [filtered]
+    max_latency: 100ms
+    drop: 1 / 10

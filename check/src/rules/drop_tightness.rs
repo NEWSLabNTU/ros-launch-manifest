@@ -34,18 +34,24 @@ impl ValidationRule for DropTightnessRule {
                 ros_launch_manifest_types::EffectiveTrigger::Input(eps) => eps,
                 _ => Vec::new(),
             };
-            let parts: Vec<(String, DropCount)> =
-                route_topics(manifest, graph, &inputs, &path.output)
-                    .into_iter()
-                    .filter_map(|topic| {
-                        let part = manifest.topics[&topic]
-                            .drop
-                            .as_ref()
-                            .and_then(|d| d.max_count.count_per())?
-                            .clone();
-                        Some((topic, part))
-                    })
-                    .collect();
+            let route = route_topics(manifest, graph, &inputs, &path.output);
+            // Theorem 5 composes only over 1:1 forwarding: a route through a
+            // resampling node is skipped, the chain's drop being then the
+            // downstream topic's own (register K18).
+            if crosses_resampling(manifest, &inputs, &route) {
+                continue;
+            }
+            let parts: Vec<(String, DropCount)> = route
+                .into_iter()
+                .filter_map(|topic| {
+                    let part = manifest.topics[&topic]
+                        .drop
+                        .as_ref()
+                        .and_then(|d| d.max_count.count_per())?
+                        .clone();
+                    Some((topic, part))
+                })
+                .collect();
             for finding in judge_route(whole, &parts) {
                 ctx.warning(
                     self.id(),
@@ -63,42 +69,80 @@ impl ValidationRule for DropTightnessRule {
 /// topic on its route. Returns one message tail per finding, to follow
 /// "event chain '<name>' ".
 ///
-/// Two clauses, from composition-proofs.md theorem 5 (the union bound over a
-/// common window, sound for a route that forwards each message once):
-/// - a part looser than the whole: one hop alone may lose more than the
-///   whole chain permits;
-/// - otherwise, parts whose rates sum past the whole: the hops together may.
-///   The bound is then not guaranteed by its parts, though a run may still
-///   meet it.
+/// composition-proofs.md theorem 5 composes COUNTS over a COMMON window, the
+/// whole's `W` (register K18): a hop bounded by `{ max: n, in: w }` may lose
+/// at most [`losses_in`]`(W)` of any `W` consecutive messages, and the route
+/// at most their sum (the union bound, sound for a route that forwards each
+/// message once). Two clauses:
+/// - a part looser than the whole: one hop alone may lose more of `W` than
+///   the whole permits;
+/// - otherwise, parts whose counts sum past the whole: the hops together
+///   may. The bound is then not guaranteed by its parts, though a run may
+///   still meet it.
+///
+/// Comparing the RATIOS `n / w` instead, as this did before v0.3.42, read
+/// a chain `{ max: 1, in: 10 }` over a hop `{ max: 10, in: 100 }` as tight,
+/// though the hop may lose ten consecutive messages.
 pub fn judge_route(whole: &DropCount, parts: &[(String, DropCount)]) -> Vec<String> {
     let mut out = Vec::new();
+    let w = whole.w;
     for (topic, part) in parts {
-        if part.drop_rate() > whole.drop_rate() {
+        let l = losses_in(part, w);
+        if l > whole.n {
             out.push(format!(
-                "permits a loss of {whole} ({:.2}%) end to end, but topic '{topic}' on its \
-                 route permits {part} ({:.2}%) on one hop: a part looser than the whole. \
-                 Tighten `topics.{topic}.drop` or loosen the event chain's",
-                whole.drop_rate() * 100.0,
-                part.drop_rate() * 100.0
+                "permits a loss of {whole} end to end, but topic '{topic}' on its route \
+                 permits {part}, which may lose {l} of any {w} consecutive messages on one \
+                 hop: a part looser than the whole. Tighten `topics.{topic}.drop` or loosen \
+                 the event chain's"
             ));
         }
     }
     if out.is_empty() && parts.len() > 1 {
-        let sum: f64 = parts.iter().map(|(_, p)| p.drop_rate()).sum();
-        if sum > whole.drop_rate() + 1e-12 {
+        let sum: u64 = parts.iter().map(|(_, p)| u64::from(losses_in(p, w))).sum();
+        if sum > u64::from(whole.n) {
             let names: Vec<&str> = parts.iter().map(|(t, _)| t.as_str()).collect();
             out.push(format!(
-                "permits a loss of {whole} ({:.2}%) end to end, but the topics on its route \
-                 ({}) together permit {:.2}%: a message lost on any hop is lost end to end, \
-                 so their bounds do not guarantee the whole. Tighten their `drop:` or loosen \
-                 the event chain's",
-                whole.drop_rate() * 100.0,
-                names.join(", "),
-                sum * 100.0
+                "permits a loss of {whole} end to end, but the topics on its route ({}) \
+                 together may lose {sum} of any {w} consecutive messages: a message lost on \
+                 any hop is lost end to end, so their bounds do not guarantee the whole. \
+                 Tighten their `drop:` or loosen the event chain's",
+                names.join(", ")
             ));
         }
     }
     out
+}
+
+/// The most a stream bounded by `part` (`{ max: n, in: w }`) may lose in any
+/// `window` consecutive messages: those messages lie in at most
+/// `ceil(window / w)` consecutive windows of `w`, each losing at most `n`,
+/// and no more than `window` can be lost.
+pub fn losses_in(part: &DropCount, window: u32) -> u32 {
+    if part.w == 0 {
+        return window;
+    }
+    let windows = u64::from(window).div_ceil(u64::from(part.w));
+    (windows * u64::from(part.n)).min(u64::from(window)) as u32
+}
+
+/// Whether a node publishes a route topic (other than the chain's inputs)
+/// from a path that resamples ([`ros_launch_manifest_types::PathDecl::resamples`]).
+fn crosses_resampling(manifest: &Manifest, inputs: &[String], route: &BTreeSet<String>) -> bool {
+    let ins: HashSet<String> = inputs
+        .iter()
+        .filter_map(|t| topic_key(manifest, t))
+        .collect();
+    manifest.nodes.iter().any(|(node, decl)| {
+        decl.paths.values().filter(|p| p.resamples()).any(|p| {
+            p.output.iter().any(|ep| {
+                let r = format!("{node}/{ep}");
+                route
+                    .iter()
+                    .filter(|t| !ins.contains(*t))
+                    .any(|t| manifest.topics[t].publishers.contains(&r))
+            })
+        })
+    })
 }
 
 /// The key under `topics:` that `name` (a path's input or output) names:
@@ -202,13 +246,36 @@ mod tests {
             &[("/a".into(), c(1, 20)), ("/b".into(), c(1, 15))],
         );
         assert_eq!(f.len(), 1, "{f:?}");
-        assert!(f[0].contains("together permit 11.67%"), "{f:?}");
+        assert!(f[0].contains("together may lose 2 of any 10"), "{f:?}");
+    }
+
+    /// Register K18: equal ratios over different windows are not equal
+    /// bounds. A hop `{ max: 10, in: 100 }` may lose 10 in a row, past a
+    /// chain's `{ max: 1, in: 10 }`.
+    #[test]
+    fn a_wider_hop_window_is_counted_in_the_chains() {
+        let f = judge_route(&c(1, 10), &[("/a".into(), c(10, 100))]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].contains("may lose 10 of any 10"), "{f:?}");
+        assert_eq!(losses_in(&c(1, 20), 10), 1);
+        assert_eq!(losses_in(&c(1, 15), 10), 1);
+        assert_eq!(losses_in(&c(2, 5), 12), 6);
+        assert_eq!(losses_in(&c(9, 10), 4), 4);
     }
 
     #[test]
     fn parts_within_the_whole_together_are_clean() {
         assert!(
             judge_route(
+                &c(2, 10),
+                &[("/a".into(), c(1, 20)), ("/b".into(), c(1, 20))]
+            )
+            .is_empty()
+        );
+        // Two hops of 1 in 20 may each lose one of the same 10 messages:
+        // 2 > 1 (the ratio sum, 5% + 5% = 10%, read this as clean).
+        assert!(
+            !judge_route(
                 &c(1, 10),
                 &[("/a".into(), c(1, 20)), ("/b".into(), c(1, 20))]
             )

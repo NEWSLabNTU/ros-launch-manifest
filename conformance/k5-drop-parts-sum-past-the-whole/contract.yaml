@@ -1,5 +1,5 @@
 # Register K5 and composition-proofs.md theorem 5: each hop within the
-# chain's bound, but together past it (1/20 + 1/15 > 1/10).
+# chain's bound, but together past it: each may lose 1 of any 10, 2 > 1.
 nodes:
   filter:
     sub: { raw: {} }

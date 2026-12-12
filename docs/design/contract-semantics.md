@@ -283,7 +283,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K15 | Fixed (play_launch 78584f1a): a publish or take is matched to its declared endpoint through the node that created it, and judged by that endpoint's own `min_rate`, `max_age` or `arrival_curve`; an undeclared endpoint by nothing; with no owner known, by the weakest bound on the topic |
 | K16 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K17 | Fixed (play_launch 78584f1a): a supervised settle's observation reads `effective_topic_rate`. Decided: `declared_rate_facts` keeps the written rate, since its subject is the author's promise compared with an override's priority and it feeds no derivation; a written rate the graph contradicts is judged by `rate-mismatch` |
-| K18 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K18 | Fixed (v0.3.42): `judge_route` composes counts over the chain's window, each hop's `losses_in(W)` = min(W, ⌈W/w⌉·n), and the union bound over them; a route through a resampling path (`PathDecl::resamples`: a timer or `sync:`) is not judged. Cases `k18-*`; play_launch's merged-graph rule skips resampling routes from its bump |
 | K19 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K20 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K21 | Open (F1a audit, [audit.md](audit.md) section 5) |

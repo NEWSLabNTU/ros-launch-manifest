@@ -16,6 +16,16 @@ GRAMMAR_VERSION 0.3.42.
   reads with one `deprecated-spelling` warning, and `migrate` deletes it
   (`manifest-version`). Every fixture and documentation example is
   migrated.
+- **`drop-tightness` follows theorem 5 (K18).** `judge_route` compares
+  loss COUNTS over the event chain's own window. A hop bounded at
+  `{ max: n, in: w }` may lose `losses_in(W)` = min(W, ⌈W/w⌉·n) of any W
+  consecutive messages. It used to compare the ratios `n / w`, which read
+  a chain `1 / 10` over a hop `10 / 100` as tight. A route through a
+  resampling path (`PathDecl::resamples`: a timer, or `sync:`) is no
+  longer judged, since a loss upstream is not a loss downstream there. A
+  consumer's merged-graph rule must skip such a route too. Two hops of
+  `1 / 20` under a chain's `1 / 10` are now reported, because each may
+  lose one of the same 10 messages.
 - **The field table says what the parser does (K24, K25).** Rows that
   can no longer be reached (`exit`, `advance`, the `min_dwell` range) are
   `removed`. The contract-side measured rows and `trigger.timer.jitter`

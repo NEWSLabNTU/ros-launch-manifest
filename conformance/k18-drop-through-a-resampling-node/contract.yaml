@@ -1,0 +1,23 @@
+# Register K18 and composition-proofs.md theorem 5 (not composable, i): the
+# tracker runs on a timer and reads the latest filtered message, so its
+# output does not correspond to its input message for message. A loss on
+# `filtered` is not a loss on `tracks`, and the route is not judged.
+nodes:
+  filter:
+    sub: { raw: {} }
+    pub: { filtered: {} }
+    paths: { main: { trigger: { input: [raw] }, output: [filtered], max_latency: 10ms } }
+  tracker:
+    sub: { filtered: {} }
+    pub: { tracks: {} }
+    paths: { main: { trigger: { timer: { rate: 10Hz } }, output: [tracks], max_latency: 20ms } }
+topics:
+  /sensor/raw: { type: sensor_msgs/msg/PointCloud2, sub: [filter/raw] }
+  filtered: { type: std_msgs/msg/String, pub: [filter/filtered], sub: [tracker/filtered], drop: 10 / 100 }
+  tracks: { type: std_msgs/msg/String, pub: [tracker/tracks] }
+event_chains:
+  e2e:
+    trigger: { input: [/sensor/raw] }
+    output: [tracks]
+    max_latency: 200ms
+    drop: 1 / 10

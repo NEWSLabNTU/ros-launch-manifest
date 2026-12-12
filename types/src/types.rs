@@ -2081,6 +2081,15 @@ pub struct PathDecl {
 }
 
 impl PathDecl {
+    /// Whether the path resamples: a timer reading a cache, or a `sync:`
+    /// path emitting one output per matched set. Its outputs do not
+    /// correspond to its inputs message for message, so a loss upstream is
+    /// not a loss downstream (composition-proofs.md theorem 5, register
+    /// K18).
+    pub fn resamples(&self) -> bool {
+        self.sync.is_some() || matches!(self.effective_trigger(), EffectiveTrigger::Timer { .. })
+    }
+
     /// The release jitter of this path's timer trigger (`trigger: { timer: {
     /// rate_hz, jitter } }`, v0.1.49), or `None` for any other trigger or a
     /// timer that states none. Kept off [`EffectiveTrigger`] on purpose:
