@@ -184,19 +184,29 @@ and without a margin:
 measured:
   links:                              # links.<name> in the contract
     host_serial: { max: 46.42ms, n: 4800, run: play_log/2026-12-10_10-00 }
+    tsn_bus: { max: 2ms, configured: "TSN schedule, 1 ms cycle" }
   timers:                             # <node>/<path>: a timer path's release jitter
     /control/loop/tick: { jitter: 1.8ms, n: 9000 }
   paths:                              # <node>/<path>: take to publish
-    /control/loop/tick: { max: 3.1ms, n: 9000 }
+    /control/loop/tick: { max: 3.1ms, min: 0.4ms, n: 9000 }
   ages:                               # <node>/<subscriber>: data age at the take
     /control/loop/odom: { max: 12ms, n: 9000 }
 ```
 
-A node is named by FQN or bare name, as in `overrides:`. A consumer judges
-each link on the target (`link-unsourced` where the target measures nothing,
-`link-measured-exceeds` where the measurement is over the designed bound)
-and reads a timer's jitter from here, which replaces a contract's own
-(deprecated) `trigger.timer.jitter`.
+A node is named by FQN or bare name, as in `overrides:`.
+
+A consumer judges each link on the target. It reports `link-unsourced`
+where the target neither measures the link nor states a bound its
+configuration guarantees (`configured:` names what guarantees it, in place
+of `n` and `run`). It reports `link-measured-exceeds` where the measured or
+configured maximum is over the designed bound. The consumer also judges
+each path and age: `path-measured-exceeds` and `age-measured-exceeds`
+report a maximum over the path's `max_latency` or the subscriber's
+`max_age`.
+
+The consumer reads two values from here that replace deprecated contract
+keys: a timer's jitter (replacing `trigger.timer.jitter`) and a path's
+best case, `min` (replacing `min_latency`).
 
 `early` and `resume` are read by the contract grammar's own rules
 (`parse_realization_str`), so a value refused in a contract is refused here

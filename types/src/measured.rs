@@ -9,7 +9,8 @@
 //!
 //! ```yaml
 //! measured:
-//!   links:  { host_serial:    { max: 46.42ms, n: 4800, run: play_log/2026-12-10_10-00 } }
+//!   links:  { host_serial:    { max: 46.42ms, n: 4800, run: play_log/2026-12-10_10-00 },
+//!             tsn:            { max: 2ms, configured: "TSN schedule, 1 ms cycle" } }
 //!   timers: { /ctrl/loop/tick: { jitter: 1.8ms, n: 9000, run: ... } }
 //!   paths:  { /ctrl/loop/tick: { max: 3.1ms, min: 0.4ms, n: 9000, run: ... } }
 //!   ages:   { /ctrl/loop/cmd:  { max: 12ms, n: 9000, run: ... } }
@@ -35,6 +36,12 @@ pub struct Observed {
     /// K19); read where a rule needs a floor, as `jitter-range` does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<Duration>,
+    /// What guarantees `max` on this target, when it is configured rather
+    /// than observed: a TSN schedule, a serial line's fixed rate
+    /// (contract-semantics.md section 7 decision 4, register K32). Such a
+    /// link is not unverified, and its `n` and `run` are absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configured: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

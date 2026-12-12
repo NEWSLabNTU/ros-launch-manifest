@@ -297,7 +297,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K29 | Fixed (v0.3.42, play_launch 78584f1a): `dwell` static-only on Linux by decision (no topic carries the system's mode); `dwell-runtime` deleted; 4.3 states an absent `max` is no ceiling |
 | K30 | Fixed (v0.3.42): `guard.holds` static-only on Linux by decision, as K29 |
 | K31 | Fixed (play_launch 78584f1a): `reaction-within-runtime`, from the detector's bound running out, including no reaction at all |
-| K32 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K32 | Fixed (v0.3.42): `measured.links.<n>.configured` names what guarantees a configured bound; such a link is sourced, and judged against the design as a measured one is |
 | K33 | Fixed in rlm (v0.3.42): `path-measured-exceeds` and `age-measured-exceeds` (`judge_measured_on_target`), cases `k33-*`. Open in play_launch until its bump: `measure` writes `measured.paths` (with `min`) and `measured.ages`, and the loader calls the rule |
 
 ## 6. Plan
@@ -338,7 +338,7 @@ Decided 2026-12-10:
    ```
 
    - `max_transport` is the designed bound. Its `source:` keeps `requirement`, `derived`, `analysed` and `allocated`; `source: { measured: … }` on it is deprecated at R and refused at R+1, and `budget-rule` no longer applies to a link.
-   - The platform file's `measured.links.<n>: { max, n, run }` is the Fact for that target. `play_launch measure` writes it into the platform file for the target the run was on, never into the contract. A link whose transport a target's configuration guarantees (TSN, a fixed CAN schedule, one process) states that in the same file instead of a measurement.
+   - The platform file's `measured.links.<n>: { max, n, run }` is the Fact for that target. `play_launch measure` writes it into the platform file for the target the run was on, never into the contract. A link whose transport a target's configuration guarantees (TSN, a fixed CAN schedule, one process) states that in the same file instead of a measurement: `measured.links.<n>: { max, configured: <what guarantees it> }` (v0.3.42, register K32).
    - `link-unsourced` keeps its id and fires, per target, on a best-effort link that target's file neither measures nor bounds by configuration: the bound is *unverified* there.
    - A new rule, `link-measured-exceeds` (a warning), reports *fact against design* on a target whose `measured.max` > `max_transport`. The chain rules charge `max_transport` where it is stated and the target's `measured.max` where only the fact is.
    - `migrate` reports (rewrite `contract-measured`) every `source: { measured: { max, n, margin, run } } }` and every timer `jitter` with the `measured:` entry to write in the platform file of the target the run was on, since a contract does not know which target that was; the bound keeps its number as the designed value. Implemented in v0.3.37, with `link-unsourced` and `link-measured-exceeds` judged by `check::judge_links_on_target`.

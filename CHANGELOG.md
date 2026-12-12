@@ -25,6 +25,11 @@ GRAMMAR_VERSION 0.3.42.
   case, which `Measured::fold_paths` folds over the path's `min_latency`.
   A contract's `min_latency` and a link's `clock` are deprecated: a best
   case and a clock hold for one target.
+- **A configured link bound (K32).** `measured.links.<n>` takes
+  `configured: <what guarantees it>` in place of `n` and `run`, for a
+  transport the target's configuration guarantees (TSN, a fixed CAN
+  schedule). Such a link is not `link-unsourced`, and its `max` is judged
+  against the design as a measured one is.
 - **`drop-tightness` follows theorem 5 (K18).** `judge_route` compares
   loss COUNTS over the event chain's own window. A hop bounded at
   `{ max: n, in: w }` may lose `losses_in(W)` = min(W, ⌈W/w⌉·n) of any W
