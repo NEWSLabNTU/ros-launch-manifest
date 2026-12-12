@@ -1,0 +1,7 @@
+{ "register": "K33", "rules": ["path-measured-exceeds", "age-measured-exceeds"],
+  "target": { "name": "nucleo", "measured": {
+    "paths": { "ctrl/loop": { "max": "7ms" } },
+    "ages": { "ctrl/odom": { "max": "25ms" } } } },
+  "expect": [
+    { "rule": "path-measured-exceeds", "path": "nodes.ctrl.paths.loop.max_latency" },
+    { "rule": "age-measured-exceeds", "path": "nodes.ctrl.sub.odom.max_age" } ] }

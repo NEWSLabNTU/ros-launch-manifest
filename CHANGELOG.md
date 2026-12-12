@@ -16,6 +16,15 @@ GRAMMAR_VERSION 0.3.42.
   reads with one `deprecated-spelling` warning, and `migrate` deletes it
   (`manifest-version`). Every fixture and documentation example is
   migrated.
+- **Measured paths and ages are judged, and the last target facts leave
+  the contract (K33, K19).** `judge_measured_on_target` reports
+  `path-measured-exceeds` and `age-measured-exceeds` when a target's
+  `measured.paths` or `measured.ages` maximum breaks the designed
+  `max_latency` or `max_age`. A consumer calls it beside
+  `judge_links_on_target`. `measured.paths.<p>` takes a `min`, the best
+  case, which `Measured::fold_paths` folds over the path's `min_latency`.
+  A contract's `min_latency` and a link's `clock` are deprecated: a best
+  case and a clock hold for one target.
 - **`drop-tightness` follows theorem 5 (K18).** `judge_route` compares
   loss COUNTS over the event chain's own window. A hop bounded at
   `{ max: n, in: w }` may lose `losses_in(W)` = min(W, ⌈W/w⌉·n) of any W

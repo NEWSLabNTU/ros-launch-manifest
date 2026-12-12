@@ -178,7 +178,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `trigger` | fact | core |  | What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `sampled: true` subscriber, a latched service request) is where a reaction waits for a tick. |
 | `sync` | fact | core |  | Fan-in synchronization policy for an input trigger with two or more endpoints. |
 | `max_jitter` | requirement | core |  | Permitted variation in this path's latency. |
-| `min_latency` | fact | core |  | Best-case latency. Exists so that `max_jitter` is falsifiable. |
+| `min_latency` |  | core | deprecated — use ``measured.paths.<node>/<path>.min` in the platform file` | Best-case latency. Exists so that `max_jitter` is falsifiable. Deprecated in a contract in v0.3.42 (register K19): a best case is measured on one target. |
 | `safe_state` | fact | safety |  | What this path produces when it is a reaction: the endpoint it commands, and the plant's settle time. |
 | `miss` | requirement | core |  | What a missed deadline costs and what to do about it. |
 | `segments` |  | core | **removed** | Removed in phase 68 with `chains:` — a written route is a second copy of the graph. |
@@ -462,7 +462,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `max_transport` | requirement | core | since v0.3.4 | The bound on one message's transport across the link, from the publish to the subscriber's take. Required. It is the designed bound, the same on every target. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case, so each target's platform file states what was measured there, under `measured.links.<n>` (`link-unsourced` otherwise, and `link-measured-exceeds` where the measurement breaks the design; registers K11, K25). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`. |
-| `clock` | fact | core | since v0.3.4 | `synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. |
+| `clock` |  | core | deprecated — use `nothing (a target fact no rule reads)` | `synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. Deprecated in v0.3.42 (register K19): whether two ends share a clock is the target's. |
 | `monitor` |  | core | **removed** | Removed in v0.3.15: it was parsed and read by nothing (play_launch phase 97 P5, a runtime link monitor, was not adopted). A link's bound is measured and sourced, and `check --against` holds it against runs; a fault on the link is detected by the receiver's own silence detector. |
 
 ## `<bound>.supervise.resume`
@@ -559,7 +559,7 @@ Every key below is a spelling of one bound: a value with a unit, what it limits 
 | key | where | kind | limit | unit | map form |
 |---|---|---|---|---|---|
 | `max_latency` | `paths.<name> / event_chains.<name>` | latency | at most | duration | `{ duration, source }` |
-| `min_latency` | `paths.<name> / event_chains.<name>` | latency | at least | duration |  |
+| `min_latency` | `paths.<name> / event_chains.<name>` | latency | at least | duration |  **deprecated** (phase 90 G3) |
 | `max_jitter` | `paths.<name> / event_chains.<name>` | jitter | at most | duration | `{ duration, source }` |
 | `jitter` | `trigger.timer` | jitter | at most | duration | `{ duration, source }` **deprecated** (phase 90 G3) |
 | `min_rate` | `pub/sub/cli.<endpoint>` | rate | at least | Hz |  |

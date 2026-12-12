@@ -1100,11 +1100,11 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "Permitted variation in this path's latency.",
     ),
-    live(
+    deprecated(
         "min_latency",
         Context::Path,
-        Kind::Fact,
-        "Best-case latency. Exists so that `max_jitter` is falsifiable.",
+        "`measured.paths.<node>/<path>.min` in the platform file",
+        "Best-case latency. Exists so that `max_jitter` is falsifiable. Deprecated in a contract in v0.3.42 (register K19): a best case is measured on one target.",
     ),
     safety(live(
         "safe_state",
@@ -1894,11 +1894,11 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "The bound on one message's transport across the link, from the publish to the subscriber's take. Required. It is the designed bound, the same on every target. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case, so each target's platform file states what was measured there, under `measured.links.<n>` (`link-unsourced` otherwise, and `link-measured-exceeds` where the measurement breaks the design; registers K11, K25). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`.",
     ),
-    live(
+    deprecated(
         "clock",
         Context::Link,
-        Kind::Fact,
-        "`synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound.",
+        "nothing (a target fact no rule reads)",
+        "`synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. Deprecated in v0.3.42 (register K19): whether two ends share a clock is the target's.",
     ),
     removed(
         "monitor",
@@ -2252,6 +2252,8 @@ fn render_bounds() -> String {
 /// since v0.1.59 and v0.1.60.
 pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[
     (Context::Manifest, "version", "0.3.42"),
+    (Context::Path, "min_latency", "0.3.42"),
+    (Context::Link, "clock", "0.3.42"),
     (Context::Measured, "max", "0.3.37"),
     (Context::Measured, "n", "0.3.37"),
     (Context::Measured, "period", "0.3.37"),

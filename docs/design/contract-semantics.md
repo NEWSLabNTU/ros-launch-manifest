@@ -284,7 +284,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K16 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K17 | Fixed (play_launch 78584f1a): a supervised settle's observation reads `effective_topic_rate`. Decided: `declared_rate_facts` keeps the written rate, since its subject is the author's promise compared with an override's priority and it feeds no derivation; a written rate the graph contradicts is judged by `rate-mismatch` |
 | K18 | Fixed (v0.3.42): `judge_route` composes counts over the chain's window, each hop's `losses_in(W)` = min(W, ⌈W/w⌉·n), and the union bound over them; a route through a resampling path (`PathDecl::resamples`: a timer or `sync:`) is not judged. Cases `k18-*`; play_launch's merged-graph rule skips resampling routes from its bump |
-| K19 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K19 | Fixed (v0.3.42): a contract's `min_latency` and a link's `clock` are deprecated. A best case is `measured.paths.<node>/<path>.min`, folded by `Measured::fold_paths` for `jitter-range`; `clock` has no reader and no replacement until one needs it |
 | K20 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K21 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K22 | Fixed (v0.3.42): 4.3 amended to the count form; a window is never a time |
@@ -298,7 +298,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K30 | Fixed (v0.3.42): `guard.holds` static-only on Linux by decision, as K29 |
 | K31 | Fixed (play_launch 78584f1a): `reaction-within-runtime`, from the detector's bound running out, including no reaction at all |
 | K32 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K33 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K33 | Fixed in rlm (v0.3.42): `path-measured-exceeds` and `age-measured-exceeds` (`judge_measured_on_target`), cases `k33-*`. Open in play_launch until its bump: `measure` writes `measured.paths` (with `min`) and `measured.ages`, and the loader calls the rule |
 
 ## 6. Plan
 

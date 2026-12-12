@@ -1,0 +1,5 @@
+{ "register": "K33", "rules": ["path-measured-exceeds", "age-measured-exceeds"],
+  "target": { "name": "nucleo", "measured": {
+    "paths": { "ctrl/loop": { "max": "4ms" } },
+    "ages": { "ctrl/odom": { "max": "19ms" } } } },
+  "expect": [] }

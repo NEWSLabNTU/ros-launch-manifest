@@ -1,0 +1,10 @@
+# Register K33 and contract-semantics.md 2.3: a target's measured response
+# and data age, each within its designed bound, is clean.
+nodes:
+  ctrl:
+    sub: { odom: { max_age: 20ms } }
+    pub: { cmd: {} }
+    paths: { loop: { trigger: { input: [odom] }, output: [cmd], max_latency: 5ms } }
+topics:
+  odom: { type: nav_msgs/msg/Odometry, external: pub, sub: [ctrl/odom] }
+  cmd: { type: std_msgs/msg/Float64, external: sub, pub: [ctrl/cmd] }

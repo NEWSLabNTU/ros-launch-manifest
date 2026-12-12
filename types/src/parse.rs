@@ -860,6 +860,14 @@ fn parse_links(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, LinkDecl>, Pars
                  `source:` (`{ duration: 56ms, source: { measured: ... } }`)",
                 )
             })?;
+        if !v["clock"].is_badvalue() {
+            note_deprecated(
+                format_path(lctx, "clock"),
+                "clock",
+                "nothing: whether a link's ends share a clock is the target's",
+                "a target fact, and no rule reads it (register K19)",
+            );
+        }
         let clock = match yaml_string(v, "clock", lctx)?.as_deref() {
             None | Some("unsynced") => LinkClock::Unsynced,
             Some("synced") => LinkClock::Synced,
@@ -4131,7 +4139,19 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
         trigger,
         sync,
         max_jitter: yaml_bound(yaml, "max_jitter", ctx, Context::Path)?,
-        min_latency: yaml_bound(yaml, "min_latency", ctx, Context::Path)?,
+        min_latency: {
+            let b = yaml_bound(yaml, "min_latency", ctx, Context::Path)?;
+            if b.is_some() {
+                note_deprecated(
+                    format_path(ctx, "min_latency"),
+                    "min_latency",
+                    "`measured.paths.<node>/<path>.min` in the target's platform file",
+                    "a best case is measured, and holds for the target it was measured on; a \
+                     contract is read for every target (register K19)",
+                );
+            }
+            b
+        },
         miss: parse_miss_spec(yaml, ctx)?,
         safe_state: parse_safe_state(yaml, ctx)?,
         // `trigger.timer.param` / `period_param` are refused since v0.3.36

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::{judge_links_on_target, run_checks};
+use crate::{judge_links_on_target, judge_measured_on_target, run_checks};
 use ros_launch_manifest_types::{OptBound, measured::Measured, parse::parse_manifest_str};
 
 /// The suite's directory, in whatever checkout cargo produced.
@@ -134,7 +134,16 @@ pub fn run_case(dir: &Path) -> Result<(), String> {
         .chain(
             case.target
                 .as_ref()
-                .map(|t| judge_links_on_target(&manifest, &t.name, &t.measured))
+                .map(|t| {
+                    let mut d = judge_links_on_target(&manifest, &t.name, &t.measured);
+                    d.extend(judge_measured_on_target(
+                        &manifest,
+                        &t.name,
+                        &t.measured,
+                        "",
+                    ));
+                    d
+                })
                 .unwrap_or_default(),
         )
         .filter(|d| case.rules.contains(&d.rule_id))

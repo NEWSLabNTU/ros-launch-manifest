@@ -9,6 +9,7 @@ mod endpoint_unique;
 mod explicit_trigger;
 mod jitter_range;
 pub mod links;
+pub mod measured;
 mod once_durability;
 mod qos_compat;
 mod qos_match;

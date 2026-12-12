@@ -11,7 +11,7 @@
 //! measured:
 //!   links:  { host_serial:    { max: 46.42ms, n: 4800, run: play_log/2026-12-10_10-00 } }
 //!   timers: { /ctrl/loop/tick: { jitter: 1.8ms, n: 9000, run: ... } }
-//!   paths:  { /ctrl/loop/tick: { max: 3.1ms, n: 9000, run: ... } }
+//!   paths:  { /ctrl/loop/tick: { max: 3.1ms, min: 0.4ms, n: 9000, run: ... } }
 //!   ages:   { /ctrl/loop/cmd:  { max: 12ms, n: 9000, run: ... } }
 //! ```
 //!
@@ -31,6 +31,10 @@ use crate::duration::Duration;
 #[serde(deny_unknown_fields)]
 pub struct Observed {
     pub max: Duration,
+    /// The smallest value observed (a path's best-case response, register
+    /// K19); read where a rule needs a floor, as `jitter-range` does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<Duration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +98,22 @@ impl Measured {
 
     pub fn link_max_ms(&self, link: &str) -> Option<f64> {
         self.links.get(link).map(|o| o.max.as_millis_f64())
+    }
+
+    /// Fold this target's measured best-case responses over a contract's
+    /// paths (register K19): where the target measured a path's `min`, it
+    /// is the `min_latency` every rule reads (`jitter-range`); where it did
+    /// not, the contract's own (deprecated) `min_latency` stays.
+    pub fn fold_paths(&self, manifest: &mut crate::Manifest, ns: &str) {
+        use crate::{field_table::Context, spelled};
+        for (node_name, node) in manifest.nodes.iter_mut() {
+            let fqn = qualify(ns, node_name);
+            for (path_name, path) in node.paths.iter_mut() {
+                if let Some(min) = Self::lookup(&self.paths, &fqn, path_name).and_then(|o| o.min) {
+                    path.min_latency = Some(spelled(Context::Path, "min_latency", min));
+                }
+            }
+        }
     }
 
     /// Fold this target's measured timer jitter over a contract's timer
