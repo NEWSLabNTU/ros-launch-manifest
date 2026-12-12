@@ -6,10 +6,23 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.42 (unreleased)
+## v0.3.42 - 2026-12-12
 
 F6, the contract-semantics register's open entries (K14 to K33).
-GRAMMAR_VERSION 0.3.42.
+GRAMMAR_VERSION 0.3.42. Workspace version 0.26.0, because the API changed:
+- `measured::Observed` gains `min` and `configured`;
+- `model::Meta` gains `target`;
+- `field_table::Kind` gains `Design`;
+- `check` exports `judge_measured_on_target` and `drop_tightness::losses_in`;
+- `PathDecl` gains `resamples`;
+- `Measured` gains `fold_paths`.
+
+What each consumer does at its bump:
+- call `judge_measured_on_target` beside `judge_links_on_target`;
+- skip a resampling route in a merged-graph `drop-tightness`;
+- fold `measured.paths` with `fold_paths`;
+- write `meta.target`;
+- run `migrate` over its contracts, for `version`.
 
 - **`version` is deprecated (K27).** A contract's root `version` was read
   by nothing; `rlm:` names the grammar a contract is written for. It
