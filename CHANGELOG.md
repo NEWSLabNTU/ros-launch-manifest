@@ -30,6 +30,10 @@ GRAMMAR_VERSION 0.3.42.
   transport the target's configuration guarantees (TSN, a fixed CAN
   schedule). Such a link is not `link-unsourced`, and its `max` is judged
   against the design as a measured one is.
+- **A model names its target (K20).** `meta.target` names the target
+  whose platform file's `measured:` facts the resolver folded into the
+  model. A realizer building for another target reads its own instead.
+  The field is optional and absent on older models.
 - **`drop-tightness` follows theorem 5 (K18).** `judge_route` compares
   loss COUNTS over the event chain's own window. A hop bounded at
   `{ max: n, in: w }` may lose `losses_in(W)` = min(W, ⌈W/w⌉·n) of any W

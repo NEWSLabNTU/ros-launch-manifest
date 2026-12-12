@@ -123,3 +123,17 @@ the shared layers, and this crate owns its format.**
 Into each realizer's own layer, which it writes beside the model it
 resolves, from its own tables in the same `system.toml`. A realizer with no
 such facts has nothing to move.
+
+## A target's measured facts (2026-12-12, register K20)
+
+The contract is platform-agnostic. The resolver nevertheless folds one
+target's `measured:` facts into it before lowering: a timer's release
+jitter (`Measured::fold_timers`) and a path's best case
+(`Measured::fold_paths`). A model built that way carries those facts for
+that target only. A realizer building for another board would read them as
+its own and judge itself with the wrong numbers.
+
+`meta.target` names the target whose platform file the model was resolved
+with, and it is absent when no target's facts were folded in. A realizer
+building for a different target reads its own platform file's `measured:`
+in place of the folded values.

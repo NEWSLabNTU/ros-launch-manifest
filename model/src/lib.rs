@@ -270,6 +270,14 @@ pub struct Meta {
     /// Checker warnings embedded at resolve time (Errors refuse emission).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<String>,
+    /// The target whose platform file the model was resolved with, when one
+    /// was: its `measured:` facts (timer jitter, a path's best case) are
+    /// folded into the contracts below, so they hold for THIS target only
+    /// (register K20, model-boundary.md). A realizer building for another
+    /// target reads its own platform file's `measured:` instead of those
+    /// values. Absent: no target's facts were folded in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     // The `record` field (a bound `record.json`
     // companion) is retired: the producer only ever wrote `None`, the files it
     // named were never committed, and its sole reader was a round-trip test.
