@@ -1,5 +1,4 @@
 # Subscriber side with WRONG type (consistency rule should error).
-version: 1
 
 nodes:
   bad_consumer:

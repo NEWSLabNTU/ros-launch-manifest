@@ -184,9 +184,9 @@ Each timing key has one definition, here and nowhere else. The static rule, the 
 | `paths.max_jitter` | Requirement | max − min of the chain latencies over instances ≤ max_jitter |
 | `min_rate: f` | Design on `pub`, Requirement on `sub` | In every window of length 1/f + tol, at least one event. `tol` is a Fact: the producer timer's `trigger.timer.jitter` plus the link's transport variation and clock relation, all from the target's platform file. Without those facts the check is unverified (2.3 rule 3), not judged with a default |
 | `arrival_curve { rate, burst, min_interarrival }` | Requirement | ∀ s ≤ t: count(s, t) ≤ burst + rate·(t − s), and consecutive arrivals at least `min_interarrival` apart. A network-calculus arrival curve |
-| `drop { max: N, in: W, max_consecutive: K }` | Requirement | In every window of W consecutive messages at most N are lost, and no run of more than K consecutive messages is lost: a deterministic weakly-hard bound, monitored per window and per run. W counts messages; a time window `in: 1 s` is converted with the stream's rate, ⌊rate · W⌋, and refused where no rate exists (an aperiodic stream states a time gap with `max_age` or `on_silence` instead). Measured loss is a Fact (`source: { measured }`, a loss rate and the longest run); a bound a link's measurement already breaks is *fact against design*. The Bernoulli and Poisson models in `contract-theory.md` estimate whether a link can meet the bound when no run lengths are measured; they are not its meaning |
+| `drop { max: N, in: W, max_consecutive: K }` | Requirement | In every window of W consecutive messages at most N are lost, and no run of more than K consecutive messages is lost: a deterministic weakly-hard bound, monitored per window and per run. W counts messages, and only messages: a window is never a time (register K22). A time gap on a stream is stated with `max_age` or `on_silence` instead. Measured loss is a Fact (`source: { measured }`, a loss rate and the longest run); a bound a link's measurement already breaks is *fact against design*. The Bernoulli and Poisson models in `contract-theory.md` estimate whether a link can meet the bound when no run lengths are measured; they are not its meaning |
 | `miss { max, in, max_consecutive }` on a path | Requirement | The `drop` definition over deadline misses of the path's activations |
-| `modes.dwell { min, max }` | Design | For every visit to mode M from t_in to t_out: min ≤ t_out − t_in ≤ max (`max` only on a transitional level) |
+| `modes.dwell { min, max }` | Design | For every visit to mode M from t_in to t_out: min ≤ t_out − t_in ≤ max (`max` only on a transitional level). An absent `max` is no ceiling: the visit may last indefinitely, never `min` read again as one (register K29) |
 | `transitions[].guard.holds` | Design | The mode automaton moves from M to M' only while the guard holds: a timed automaton edge |
 | `hazards.ftti` | Requirement | fdti + frti ≤ ftti, where fdti bounds detect − fault and frti bounds react − detect plus settle |
 | `fault_reaction.within` | Requirement | ∀ violation at t: a reaction event follows by t + within |
@@ -280,23 +280,23 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K12 | Fixed (v0.3.37): `measured:` in the platform file; a contract's observations deprecated, reported by `migrate`. The fold of a target's measured timers is one function, `Measured::fold_timers` (v0.3.40). Cases `k12-*`; open remainders K19, K20 |
 | K13 | Fixed (play_launch, v0.3.40): `max_jitter`, `arrival_curve`, the `dwell` ceiling, `sub.min_rate` (a gap bound at the take, tolerance `consequence::sub_rate_tolerance_ms`: the producing timers' jitter plus the link's measured transport, which bounds its variation; judged per topic by the most permissive subscriber, as K15 records) and an event chain's `miss` window (an activation misses when no output carrying its stamp comes within `max_latency`, counted from the chain's first matched output). Decided static-only: the `dwell` floor, and a node path's `miss` on Linux, where rcl hooks see neither a timer's tick nor a take that publishes nothing (nano-ros realizes it in the image). Cases `k13-*`; keys K13 did not list are K21, K30, K31 |
 | K14 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K15 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K15 | Fixed (play_launch 78584f1a): a publish or take is matched to its declared endpoint through the node that created it, and judged by that endpoint's own `min_rate`, `max_age` or `arrival_curve`; an undeclared endpoint by nothing; with no owner known, by the weakest bound on the topic |
 | K16 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K17 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K17 | Fixed (play_launch 78584f1a): a supervised settle's observation reads `effective_topic_rate`. Decided: `declared_rate_facts` keeps the written rate, since its subject is the author's promise compared with an override's priority and it feeds no derivation; a written rate the graph contradicts is judged by `rate-mismatch` |
 | K18 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K19 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K20 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K21 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K22 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K23 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K22 | Fixed (v0.3.42): 4.3 amended to the count form; a window is never a time |
+| K23 | Fixed (play_launch 78584f1a): `latency-unverified`, once, after 20 outputs with no input's stamp |
 | K24 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K25 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K26 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K27 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K28 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K29 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K30 | Open (F1a audit, [audit.md](audit.md) section 5) |
-| K31 | Open (F1a audit, [audit.md](audit.md) section 5) |
+| K27 | Partly fixed (v0.3.42): `version` deprecated, `migrate` deletes it. Open: a rule that reads `external.on_silence.after` |
+| K28 | Fixed (play_launch 78584f1a): without a stated detector the silence is not judged; `detection-unverified`, once |
+| K29 | Fixed (v0.3.42, play_launch 78584f1a): `dwell` static-only on Linux by decision (no topic carries the system's mode); `dwell-runtime` deleted; 4.3 states an absent `max` is no ceiling |
+| K30 | Fixed (v0.3.42): `guard.holds` static-only on Linux by decision, as K29 |
+| K31 | Fixed (play_launch 78584f1a): `reaction-within-runtime`, from the detector's bound running out, including no reaction at all |
 | K32 | Open (F1a audit, [audit.md](audit.md) section 5) |
 | K33 | Open (F1a audit, [audit.md](audit.md) section 5) |
 

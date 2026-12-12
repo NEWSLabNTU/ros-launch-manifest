@@ -1,7 +1,6 @@
 # Register K10: a rule reads the rate the manifest derives from its timers.
 # The written rates are wrong on purpose (100 Hz would pass a 50 ms window);
 # the 2 Hz timer makes the window too small for its input.
-version: 1
 nodes:
   x:
     pub: { a: {}, b: {} }

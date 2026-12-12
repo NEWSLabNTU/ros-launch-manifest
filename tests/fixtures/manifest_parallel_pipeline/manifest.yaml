@@ -6,7 +6,6 @@
 #
 # Critical path: max(50, 30) + 20 = 70ms
 # Sum of all nodes (incorrect old check): 50 + 30 + 20 = 100ms
-version: 1
 
 nodes:
   lidar_detector:

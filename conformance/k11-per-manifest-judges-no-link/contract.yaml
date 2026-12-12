@@ -1,5 +1,4 @@
 # Register K11: without a target the per-manifest checker judges no link.
-version: 1
 links:
   ser: { max_transport: 5ms }
 nodes:

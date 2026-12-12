@@ -14,7 +14,6 @@
 # NOT exercised by planning_simulator (dummy_perception_publisher
 # publishes /perception/obstacle_segmentation/pointcloud directly).
 # Authored for production-Autoware contract completeness.
-version: 1
 
 nodes:
   scan_ground_filter:

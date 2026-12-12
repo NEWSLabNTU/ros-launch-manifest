@@ -5,7 +5,6 @@ args:
   use_feature_b:
   sensor_model:
 
-version: 1
 
 nodes:
   always_present:

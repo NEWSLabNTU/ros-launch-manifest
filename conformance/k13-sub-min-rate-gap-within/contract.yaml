@@ -3,7 +3,6 @@
 # transport variation. A target states transport only as its measured
 # maximum, which bounds the variation (transport is never negative).
 # Jitter 5ms and transport 3ms measured: a 107 ms gap holds (bound 108 ms).
-version: 1
 links:
   ser: { max_transport: 5ms }
 nodes:

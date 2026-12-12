@@ -1,6 +1,5 @@
 # Nested includes with imports/exports wiring across scope boundaries.
 # Tests: inline includes, external includes, import/export resolution.
-version: 1
 
 nodes:
   driver:

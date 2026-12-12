@@ -1,5 +1,4 @@
 # Simple talker/listener — clean manifest, no violations expected.
-version: 1
 
 nodes:
   talker:

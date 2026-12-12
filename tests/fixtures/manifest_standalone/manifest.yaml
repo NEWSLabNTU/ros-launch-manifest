@@ -9,7 +9,6 @@
 # When merged with a publisher manifest declaring the same topic, the
 # checker verifies type agreement and wires up pub/sub for the graph
 # traversal.
-version: 1
 
 nodes:
   consumer:

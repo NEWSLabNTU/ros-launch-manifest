@@ -1,5 +1,4 @@
 # Child scope with the same path boundaries, tighter budget — OK.
-version: 1
 
 event_chains:
   pipeline:

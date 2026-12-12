@@ -605,7 +605,18 @@ fn parse_manifest_yaml(doc: &Yaml, ctx: &str) -> Result<Manifest, ParseError> {
         lets,
         value_refs: Vec::new(),
         deprecated_spellings: Vec::new(),
-        version: yaml_u32(doc, "version", ctx)?.unwrap_or(1),
+        version: {
+            let v = yaml_u32(doc, "version", ctx)?;
+            if v.is_some() {
+                note_deprecated(
+                    format_path(ctx, "version"),
+                    "version",
+                    "no key: `rlm:` names the grammar a contract is written for",
+                    "the manifest format version is read by nothing (register K27)",
+                );
+            }
+            v.unwrap_or(1)
+        },
         rlm: if ctx.is_empty() {
             doc["rlm"].as_str().map(str::to_string)
         } else {
@@ -5212,7 +5223,6 @@ mod tests {
     #[test]
     fn functions_modes_and_overrides_parse() {
         let yaml = r#"
-version: 1
 capabilities:
   pose_estimation: { all_of: [/loc/ndt, /loc/gnss] }
   trajectory: [/planning/trajectory]
@@ -5285,17 +5295,15 @@ hazards:
             format!(">= v{ours}"),
             "v0.1.0".into(),
         ] {
-            let m = super::parse_manifest_str(&format!("version: 1\nrlm: \"{ok}\"\n"))
+            let m = super::parse_manifest_str(&format!("rlm: \"{ok}\"\n"))
                 .unwrap_or_else(|e| panic!("{ok}: {e}"));
             assert_eq!(m.rlm.as_deref(), Some(ok.as_str()));
         }
         // Newer than this grammar: refused even though the body also carries
         // a key this grammar does not know -- the header is read first.
-        let err = super::parse_manifest_str(
-            "version: 1\nrlm: v99.0.0\nhazards:\n  h:\n    not_a_key_yet: 1\n",
-        )
-        .unwrap_err()
-        .to_string();
+        let err = super::parse_manifest_str("rlm: v99.0.0\nhazards:\n  h:\n    not_a_key_yet: 1\n")
+            .unwrap_err()
+            .to_string();
         assert!(
             err.contains(&format!(
                 "this contract needs rlm >= v99.0.0; this checker reads rlm v{ours}"
@@ -5372,7 +5380,7 @@ hazards:
         );
         assert_eq!(m.acknowledged[1].at, "topics./a.rate_hz");
         assert!(
-            super::parse_manifest_str("version: 1\n")
+            super::parse_manifest_str("")
                 .unwrap()
                 .acknowledged
                 .is_empty()
@@ -5945,7 +5953,6 @@ hazards:
     #[test]
     fn hazards_on_violation_and_safe_state_parse() {
         let yaml = r#"
-version: 1
 hazards:
   drive_blind:
     integrity: ASIL_D
@@ -6155,7 +6162,6 @@ nodes:
     #[test]
     fn test_minimal_manifest() {
         let yaml = r#"
-version: 1
 nodes:
   talker:
     pub: [chatter]
@@ -6185,7 +6191,6 @@ topics:
     #[test]
     fn test_endpoint_properties() {
         let yaml = r#"
-version: 1
 nodes:
   ndt:
     sub:
@@ -6220,7 +6225,6 @@ nodes:
     #[test]
     fn test_lifecycle_node() {
         let yaml = r#"
-version: 1
 nodes:
   lidar_driver:
     lifecycle: true
@@ -6239,7 +6243,6 @@ nodes:
     #[test]
     fn test_node_criticality() {
         let yaml = r#"
-version: 1
 nodes:
   control_node:
     criticality: high
@@ -6255,7 +6258,6 @@ nodes:
     #[test]
     fn test_paths() {
         let yaml = r#"
-version: 1
 nodes:
   ndt:
     sub: [sensor_points]
@@ -6304,7 +6306,6 @@ event_chains:
     #[test]
     fn test_topic_with_contract() {
         let yaml = r#"
-version: 1
 topics:
   pointcloud:
     type: sensor_msgs/msg/PointCloud2
@@ -6339,7 +6340,6 @@ topics:
     #[test]
     fn test_includes() {
         let yaml = r#"
-version: 1
 includes:
   safety:
     nodes:
@@ -6363,8 +6363,8 @@ includes:
     #[test]
     fn test_include_file_reference_is_removed() {
         for yaml in [
-            "version: 1\nincludes:\n  lidar:\n    manifest: lidar.yaml\n",
-            "version: 1\nincludes:\n  lidar:\n    manifest: lidar.yaml\n    if: use_lidar\n",
+            "includes:\n  lidar:\n    manifest: lidar.yaml\n",
+            "includes:\n  lidar:\n    manifest: lidar.yaml\n    if: use_lidar\n",
         ] {
             let e = parse_manifest_str(yaml).unwrap_err().to_string();
             assert!(e.contains("includes.lidar.manifest"), "{e}");
@@ -6380,7 +6380,6 @@ includes:
         // Issue #0043: the inline form IS a nested manifest, so the
         // condition is at its root.
         let yaml = r#"
-version: 1
 includes:
   lidar:
     if: use_lidar
@@ -6417,7 +6416,7 @@ includes:
     fn test_root_condition_on_standalone_manifest_refused() {
         // A condition at the root of a file nobody includes selects nothing.
         for key in ["if", "unless"] {
-            let yaml = format!("version: 1\n{key}: use_lidar\nnodes:\n  a:\n    pub: [out]\n");
+            let yaml = format!("{key}: use_lidar\nnodes:\n  a:\n    pub: [out]\n");
             let err = parse_manifest_str(&yaml).unwrap_err().to_string();
             assert!(
                 err.contains("belongs to the `includes:` entry"),
@@ -6429,7 +6428,6 @@ includes:
     #[test]
     fn test_scope_paths() {
         let yaml = r#"
-version: 1
 event_chains:
   main:
     trigger: { input: [raw_data] }
@@ -6450,7 +6448,6 @@ event_chains:
     #[test]
     fn test_multi_input_path() {
         let yaml = r#"
-version: 1
 nodes:
   fusion:
     sub: [lidar_objects, camera_objects]
@@ -6472,7 +6469,6 @@ nodes:
     #[test]
     fn test_endpoint_uniqueness_violation() {
         let yaml = r#"
-version: 1
 nodes:
   relay:
     pub: [data]
@@ -6487,7 +6483,6 @@ nodes:
     #[test]
     fn test_services_and_actions() {
         let yaml = r#"
-version: 1
 services:
   configure:
     type: std_srvs/srv/SetBool
@@ -6519,7 +6514,6 @@ actions:
     #[test]
     fn test_endpoint_qos_override() {
         let yaml = r#"
-version: 1
 nodes:
   lidar:
     pub:
@@ -6596,7 +6590,7 @@ links:
     /// each entry goes (deprecated since v0.1.59).
     #[test]
     fn test_external_topics_block_is_refused() {
-        let yaml = "version: 1\nexternal_topics:\n  /tf:\n    external: pub\n";
+        let yaml = "external_topics:\n  /tf:\n    external: pub\n";
         let err = parse_manifest_str(yaml).unwrap_err().to_string();
         assert!(err.contains("Removed in v0.3.15"), "got: {err}");
         assert!(err.contains("topics.<name>.external"), "got: {err}");
@@ -6606,7 +6600,6 @@ links:
     fn test_topic_external_flag() {
         use crate::types::ExternalSide;
         let yaml = r#"
-version: 1
 nodes:
   consumer:
     sub: [data]
@@ -6624,7 +6617,6 @@ topics:
     #[test]
     fn test_external_invalid_side_errors() {
         let yaml = r#"
-version: 1
 topics:
   /tf: { type: tf2_msgs/msg/TFMessage, external: maybe }
 "#;
@@ -6639,7 +6631,6 @@ topics:
     #[test]
     fn test_drop_shorthand() {
         let yaml = r#"
-version: 1
 topics:
   pointcloud:
     type: sensor_msgs/msg/PointCloud2
@@ -6655,7 +6646,6 @@ topics:
     // ── phase 67 vocabulary ──
 
     const P67: &str = r#"
-version: 1
 nodes:
   detector:
     sub: { image: { min_rate: 30Hz } }
@@ -6734,7 +6724,7 @@ topics:
     fn a_new_duration_field_rejects_a_bare_number() {
         for field in ["max_jitter", "min_latency"] {
             let yaml = format!(
-                "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        \
+                "nodes:\n  n:\n    paths:\n      p:\n        \
                  output: [o]\n        {field}: 4\n"
             );
             let err = parse_manifest_str(&yaml).unwrap_err().to_string();
@@ -6762,7 +6752,7 @@ topics:
     /// arithmetic, different event, so the author learns one spelling.
     #[test]
     fn miss_accepts_the_drop_shorthand() {
-        let yaml = "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        \
+        let yaml = "nodes:\n  n:\n    paths:\n      p:\n        \
                     output: [o]\n        miss: 3 / 50\n";
         let m = parse_manifest_str(yaml).unwrap();
         let miss = m.nodes["n"].paths["p"].miss.as_ref().unwrap();
@@ -6778,12 +6768,11 @@ topics:
     #[test]
     fn absent_concurrency_differs_from_an_empty_exclusive_list() {
         let absent =
-            parse_manifest_str("version: 1\nnodes:\n  n:\n    paths:\n      p: { output: [o] }\n")
-                .unwrap();
+            parse_manifest_str("nodes:\n  n:\n    paths:\n      p: { output: [o] }\n").unwrap();
         assert!(absent.nodes["n"].concurrency.is_none());
 
         let empty = parse_manifest_str(
-            "version: 1\nnodes:\n  n:\n    concurrency: { exclusive: [] }\n    \
+            "nodes:\n  n:\n    concurrency: { exclusive: [] }\n    \
              paths:\n      p: { output: [o] }\n",
         )
         .unwrap();
@@ -6804,7 +6793,6 @@ topics:
     #[test]
     fn the_four_takeover_keys_parse() {
         let yaml = r#"
-version: 1
 capabilities:
   hpc_alive: [/system/operation_mode/availability]
   hpc_in_odd:
@@ -6924,7 +6912,7 @@ nodes:
     #[test]
     fn a_literal_settle_still_parses_as_before() {
         let m = parse_manifest_str(
-            "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
+            "nodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
              safe_state: { emits: o, settle: 2034ms }\n",
         )
         .unwrap();
@@ -6936,9 +6924,7 @@ nodes:
     #[test]
     fn a_predicate_has_exactly_one_operator_and_a_fitting_constant() {
         let h = |when: &str| {
-            format!(
-                "version: 1\nhazards:\n  h:\n    monitors: [/t]\n    on: reported\n    when: {when}\n"
-            )
+            format!("hazards:\n  h:\n    monitors: [/t]\n    on: reported\n    when: {when}\n")
         };
         let e = err_of(&h("{ field: autonomous }"));
         assert!(e.contains("no operator"), "{e}");
@@ -6987,7 +6973,7 @@ nodes:
 
     #[test]
     fn a_function_map_is_closed() {
-        let f = |body: &str| format!("version: 1\ncapabilities:\n  f: {body}\n");
+        let f = |body: &str| format!("capabilities:\n  f: {body}\n");
         let e = err_of(&f("{ of: [/t] }"));
         assert!(e.contains("without `when:`"), "{e}");
         let e = err_of(&f("{ when: { field: a, equals: 1 } }"));
@@ -7010,22 +6996,22 @@ nodes:
     fn every_n6_spelling_is_refused_naming_its_replacement() {
         for (doc, at, new) in [
             (
-                "version: 1\nhazards:\n  h: { guards: [a], ftti: 1s }\n",
+                "hazards:\n  h: { guards: [a], ftti: 1s }\n",
                 "hazards.h",
                 "`monitors:`",
             ),
             (
-                "version: 1\nnodes:\n  n:\n    pub:\n      cmd: { on_demand: true }\n",
+                "nodes:\n  n:\n    pub:\n      cmd: { on_demand: true }\n",
                 "nodes.n.pub.cmd",
                 "`aperiodic:`",
             ),
             (
-                "version: 1\nnodes:\n  n:\n    sub:\n      in: { ingress: { rate: 10Hz, burst: 2 } }\n",
+                "nodes:\n  n:\n    sub:\n      in: { ingress: { rate: 10Hz, burst: 2 } }\n",
                 "nodes.n.sub.in",
                 "`arrival_curve:`",
             ),
             (
-                "version: 1\nnodes:\n  n:\n    paths:\n      p: { trigger: spontaneous }\n",
+                "nodes:\n  n:\n    paths:\n      p: { trigger: spontaneous }\n",
                 "nodes.n.paths.p",
                 "`trigger: aperiodic`",
             ),
@@ -7036,7 +7022,7 @@ nodes:
                 "{e}"
             );
         }
-        let n = parse_manifest_str("version: 1\nhazards:\n  h: { monitors: [a], ftti: 1s }\nnodes:\n  n:\n    pub:\n      cmd: { aperiodic: true }\n    sub:\n      in: { arrival_curve: { rate: 10Hz, burst: 2 } }\n    paths:\n      p: { trigger: aperiodic, output: [cmd] }\n").unwrap();
+        let n = parse_manifest_str("hazards:\n  h: { monitors: [a], ftti: 1s }\nnodes:\n  n:\n    pub:\n      cmd: { aperiodic: true }\n    sub:\n      in: { arrival_curve: { rate: 10Hz, burst: 2 } }\n    paths:\n      p: { trigger: aperiodic, output: [cmd] }\n").unwrap();
         assert_eq!(n.hazards["h"].monitors.len(), 1);
         assert_eq!(n.nodes["n"].publishers["cmd"].aperiodic, Some(true));
         assert_eq!(
@@ -7054,18 +7040,14 @@ nodes:
     #[test]
     fn every_key_renamed_in_phase_98_is_refused_naming_its_replacement() {
         for (doc, at, new) in [
+            ("modes:\n  m:\n    window: 10s\n", "modes.m", "`min_dwell:`"),
             (
-                "version: 1\nmodes:\n  m:\n    window: 10s\n",
-                "modes.m",
-                "`min_dwell:`",
-            ),
-            (
-                "version: 1\nhazards:\n  h:\n    severity: QM\n",
+                "hazards:\n  h:\n    severity: QM\n",
                 "hazards.h",
                 "`integrity:`",
             ),
             (
-                "version: 1\nseverity_levels: [a, b]\n",
+                "severity_levels: [a, b]\n",
                 "severity_levels",
                 "`integrity_levels:`",
             ),
@@ -7076,8 +7058,7 @@ nodes:
                 "{e}"
             );
         }
-        let new =
-            parse_manifest_str("version: 1\nmodes:\n  m:\n    dwell: { min: 10s }\n").unwrap();
+        let new = parse_manifest_str("modes:\n  m:\n    dwell: { min: 10s }\n").unwrap();
         assert!(new.modes["m"].min_dwell.is_some());
     }
 
@@ -7085,14 +7066,14 @@ nodes:
     #[test]
     fn a_mode_commands_its_topics() {
         let ok = parse_manifest_str(
-            "version: 1\nmodes:\n  stopped:\n    requires: []\n    commands:\n      /cmd_vel:\n        - { field: linear.x, equals: 0 }\n        - { field: angular.z, equals: 0 }\n      /lamp: { field: on, equals: true }\n",
+            "modes:\n  stopped:\n    requires: []\n    commands:\n      /cmd_vel:\n        - { field: linear.x, equals: 0 }\n        - { field: angular.z, equals: 0 }\n      /lamp: { field: on, equals: true }\n",
         )
         .unwrap();
         let c = &ok.modes["stopped"].commands;
         assert_eq!(c["/cmd_vel"].len(), 2);
         assert_eq!(c["/cmd_vel"][0].field, "linear.x");
         assert_eq!(c["/lamp"].len(), 1, "one mapping is a list of one");
-        let m = |body: &str| format!("version: 1\nmodes:\n  s:\n    commands:\n{body}");
+        let m = |body: &str| format!("modes:\n  s:\n    commands:\n{body}");
         let e = err_of(&m("      /cmd_vel: []\n"));
         assert!(e.contains("no predicate"), "{e}");
         let e = err_of(&m("      /cmd_vel: [{ field: x }]\n"));
@@ -7104,7 +7085,7 @@ nodes:
         assert!(e.contains("exactly one"), "{e}");
         let e = err_of(&m("      /cmd_vel: [{ fild: x, equals: 0 }]\n"));
         assert!(e.contains("fild"), "{e}");
-        let e = err_of("version: 1\nmodes:\n  s:\n    commands: {}\n");
+        let e = err_of("modes:\n  s:\n    commands: {}\n");
         assert!(e.contains("empty mapping"), "{e}");
     }
 
@@ -7112,7 +7093,7 @@ nodes:
     #[test]
     fn a_hazard_names_its_requirement() {
         let ok = parse_manifest_str(
-            "version: 1\nhazards:\n  h:\n    requirement: { id: R1, source: \"HARA rev 3\" }\n",
+            "hazards:\n  h:\n    requirement: { id: R1, source: \"HARA rev 3\" }\n",
         )
         .unwrap();
         let r = ok.hazards["h"].requirement.as_ref().unwrap();
@@ -7120,31 +7101,29 @@ nodes:
             (r.id.as_str(), r.source.as_deref()),
             ("R1", Some("HARA rev 3"))
         );
-        let e = err_of("version: 1\nhazards:\n  h:\n    requirement: { source: x }\n");
+        let e = err_of("hazards:\n  h:\n    requirement: { source: x }\n");
         assert!(
             e.contains("hazards.h.requirement.id") && e.contains("required"),
             "{e}"
         );
-        let e = err_of("version: 1\nhazards:\n  h:\n    requirement: R1\n");
+        let e = err_of("hazards:\n  h:\n    requirement: R1\n");
         assert!(e.contains("a mapping"), "{e}");
     }
 
     /// v0.3.13 (phase 101): `m` on a redundant group.
     #[test]
     fn a_redundant_group_states_its_count() {
-        let ok = parse_manifest_str(
-            "version: 1\ncapabilities:\n  att:\n    all_of: [/a, /b, /c]\n    m: 2\n",
-        )
-        .unwrap();
+        let ok = parse_manifest_str("capabilities:\n  att:\n    all_of: [/a, /b, /c]\n    m: 2\n")
+            .unwrap();
         assert_eq!(ok.functions["att"].m, Some(2));
         for (m, needle) in [("0", "1 to 3"), ("4", "1 to 3")] {
             let e = err_of(&format!(
-                "version: 1\ncapabilities:\n  att:\n    all_of: [/a, /b, /c]\n    m: {m}\n"
+                "capabilities:\n  att:\n    all_of: [/a, /b, /c]\n    m: {m}\n"
             ));
             assert!(e.contains(needle), "{e}");
         }
         let e = err_of(
-            "version: 1\ncapabilities:\n  v:\n    of: [/a]\n    when: { field: x, equals: 1 }\n    m: 1\n",
+            "capabilities:\n  v:\n    of: [/a]\n    when: { field: x, equals: 1 }\n    m: 1\n",
         );
         assert!(e.contains("only beside `all_of:`"), "{e}");
     }
@@ -7153,26 +7132,23 @@ nodes:
     #[test]
     fn independence_names_deployment_facts() {
         let ok = parse_manifest_str(
-            "version: 1\nindependence:\n  - of: [/a, /b]\n    coupling_factors: [process, cpus, process]\n",
+            "independence:\n  - of: [/a, /b]\n    coupling_factors: [process, cpus, process]\n",
         )
         .unwrap();
         assert_eq!(
             ok.independence[0].not_sharing,
             vec![SharedFact::Process, SharedFact::Cpus]
         );
-        let e =
-            err_of("version: 1\nindependence:\n  - of: [/a, /b]\n    coupling_factors: [host]\n");
+        let e = err_of("independence:\n  - of: [/a, /b]\n    coupling_factors: [host]\n");
         assert!(
             e.contains("one resolved model runs on one host") || e.contains("one host"),
             "{e}"
         );
-        let e =
-            err_of("version: 1\nindependence:\n  - of: [/a]\n    coupling_factors: [process]\n");
+        let e = err_of("independence:\n  - of: [/a]\n    coupling_factors: [process]\n");
         assert!(e.contains("at least two"), "{e}");
-        let e =
-            err_of("version: 1\nindependence:\n  - of: [/a, /b]\n    coupling_factors: [power]\n");
+        let e = err_of("independence:\n  - of: [/a, /b]\n    coupling_factors: [power]\n");
         assert!(e.contains("accepted: process, container, cpus"), "{e}");
-        let e = err_of("version: 1\nindependence:\n  - of: [/a, /b]\n");
+        let e = err_of("independence:\n  - of: [/a, /b]\n");
         assert!(
             e.contains("coupling_factors") && e.contains("required"),
             "{e}"
@@ -7183,9 +7159,7 @@ nodes:
     #[test]
     fn an_external_consumer_states_what_it_does_on_silence() {
         let t = |ext: &str| {
-            format!(
-                "version: 1\ntopics:\n  /cmd:\n    type: geometry_msgs/msg/Twist\n    external: {ext}\n"
-            )
+            format!("topics:\n  /cmd:\n    type: geometry_msgs/msg/Twist\n    external: {ext}\n")
         };
         let ok = parse_manifest_str(&t("{ side: sub, on_silence: { after: 500ms } }")).unwrap();
         let topic = &ok.topics["/cmd"];
@@ -7204,10 +7178,9 @@ nodes:
     /// v0.3.13 (phase 101): three communication fault classes.
     #[test]
     fn three_communication_fault_classes_parse() {
-        let ok = parse_manifest_str(
-            "version: 1\nhazards:\n  h:\n    on: [repetition, resequencing, insertion]\n",
-        )
-        .unwrap();
+        let ok =
+            parse_manifest_str("hazards:\n  h:\n    on: [repetition, resequencing, insertion]\n")
+                .unwrap();
         assert_eq!(
             ok.hazards["h"].on,
             vec![
@@ -7216,13 +7189,13 @@ nodes:
                 FaultKind::Insertion
             ]
         );
-        let e = err_of("version: 1\nhazards:\n  h:\n    on: corruption\n");
+        let e = err_of("hazards:\n  h:\n    on: corruption\n");
         assert!(e.contains("insertion"), "{e}");
     }
 
     #[test]
     fn a_dwell_is_positive_and_names_its_parameter() {
-        let m = |mode: &str| format!("version: 1\nmodes:\n  m:\n{mode}");
+        let m = |mode: &str| format!("modes:\n  m:\n{mode}");
         let e = err_of(&m("    dwell: { min: 10 }\n"));
         assert!(
             e.contains("modes.m.dwell.min") && e.contains("no unit"),
@@ -7256,7 +7229,7 @@ nodes:
 
     #[test]
     fn an_exit_needs_a_window_and_both_ends() {
-        let m = |mode: &str| format!("version: 1\nmodes:\n  m:\n{mode}");
+        let m = |mode: &str| format!("modes:\n  m:\n{mode}");
         let e = err_of(&m(
             "    transitions: [{ to: manual, guard: { holds: driver } }]\n",
         ));
@@ -7276,7 +7249,7 @@ nodes:
     /// the new one.
     #[test]
     fn exit_on_is_refused_naming_holds() {
-        let m = |exit: &str| format!("version: 1\nmodes:\n  m:\n    dwell: {{ min: 10s }}\n{exit}");
+        let m = |exit: &str| format!("modes:\n  m:\n    dwell: {{ min: 10s }}\n{exit}");
         let new = parse_manifest_str(&m(
             "    transitions: [{ to: manual, guard: { holds: driver } }]\n",
         ))
@@ -7293,7 +7266,7 @@ nodes:
     /// sits in the bound; `max` is what the levels below are charged.
     #[test]
     fn a_dwell_may_be_a_range() {
-        let m = |d: &str| format!("version: 1\nmodes:\n  m:\n    dwell: {d}\n");
+        let m = |d: &str| format!("modes:\n  m:\n    dwell: {d}\n");
         let ok = parse_manifest_str(&m(
             "{ min: 8s, max: 15s, param: n.t_hold, source: requirement }",
         ))
@@ -7316,9 +7289,8 @@ nodes:
     /// next level), a required loss and `within`.
     #[test]
     fn a_level_may_advance_require_a_loss_and_state_a_deadline() {
-        let m = |body: &str| {
-            format!("version: 1\nmodes:\n  a: {{ fallback: [m, n] }}\n  n: {{}}\n  m:\n{body}")
-        };
+        let m =
+            |body: &str| format!("modes:\n  a: {{ fallback: [m, n] }}\n  n: {{}}\n  m:\n{body}");
         let ok = parse_manifest_str(&m("    dwell: { min: 10s }\n    transitions: [{ to: n, guard: { holds: exhausted } }]\n\
              \x20   requires: [cam, { lost: hpc }]\n    within: { duration: 70ms, source: requirement }\n"))
         .unwrap();
@@ -7348,7 +7320,7 @@ nodes:
     /// v0.3.36).
     #[test]
     fn modes_are_guarded_transitions() {
-        let new = "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    dwell: { min: 8s, max: 15s, param: h.t }\n    transitions:\n      - { to: manual, guard: { holds: driver } }\n      - { to: hold, guard: { holds: margin } }\n  hold:\n    requires: [steer, { lost: hpc }]\n    dwell: { min: 2s }\n  stop: {}\n  manual: {}\n";
+        let new = "modes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    dwell: { min: 8s, max: 15s, param: h.t }\n    transitions:\n      - { to: manual, guard: { holds: driver } }\n      - { to: hold, guard: { holds: margin } }\n  hold:\n    requires: [steer, { lost: hpc }]\n    dwell: { min: 2s }\n  stop: {}\n  manual: {}\n";
         let n = parse_manifest_str(new).unwrap();
         let t = &n.modes["takeover"];
         assert_eq!(t.exit.as_ref().unwrap().to, "manual");
@@ -7369,7 +7341,7 @@ nodes:
 
     #[test]
     fn a_transition_is_refused_where_it_cannot_be_read() {
-        let m = |body: &str| format!("version: 1\nmodes:\n{body}");
+        let m = |body: &str| format!("modes:\n{body}");
         // Two fallback sequences give `t` two next levels.
         let e = err_of(&m(
             "  a: { fallback: [t, x] }\n  b: { fallback: [t, y] }\n  t:\n    dwell: { min: 2s }\n    transitions: [{ to: x, guard: { holds: c } }]\n  x: {}\n  y: {}\n",
@@ -7422,7 +7394,7 @@ nodes:
     /// lookup.
     #[test]
     fn a_hazard_leaves_a_mode_or_reacts_by_a_path_not_both() {
-        let h = |body: &str| format!("version: 1\nhazards:\n  h:\n{body}");
+        let h = |body: &str| format!("hazards:\n  h:\n{body}");
         {
             let m = parse_manifest_str(&h("    leaves: driving\n")).unwrap();
             let d = &m.hazards["h"];
@@ -7448,15 +7420,15 @@ nodes:
     /// the extension's to check); any other unknown key is still refused.
     #[test]
     fn the_legacy_vehicle_keys_are_extension_keys_without_use() {
-        let h = |v: &str| format!("version: 1\nhazards:\n  h:\n    entry_speed: {v}\n");
+        let h = |v: &str| format!("hazards:\n  h:\n    entry_speed: {v}\n");
         for v in ["16.7", "8", "30 km/h"] {
             let m = parse_manifest_str(&h(v)).unwrap();
             assert_eq!(m.hazards["h"].ext[0].value, ExtValue::Scalar(v.into()));
         }
-        let e = err_of("version: 1\nhazards:\n  h:\n    max_altitude: 120 m\n");
+        let e = err_of("hazards:\n  h:\n    max_altitude: 120 m\n");
         assert!(e.contains("unknown key"), "{e}");
         let e = err_of(
-            "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
+            "nodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
              safe_state: { emits: o, settle: { decel: a, slow: b } }\n",
         );
         assert!(e.contains("unknown key") && e.contains("slow"), "{e}");
@@ -7469,7 +7441,7 @@ nodes:
     fn g6_settle_takes_one_map_form() {
         let ss = |settle: &str| {
             let m = parse_manifest_str(&format!(
-                "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
+                "nodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
                  safe_state: {{ emits: o, settle: {settle} }}\n"
             ))
             .unwrap();
@@ -7496,7 +7468,7 @@ nodes:
         assert_eq!(prof.response_ms(), 300.0);
         assert_eq!(prof.settle_ext.len(), 2);
         let keys: Vec<String> = parse_manifest_str(
-            "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
+            "nodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
              safe_state: { emits: o, settle: { duration: 2s, response: 300ms, source: measured } }\n",
         )
         .unwrap()
@@ -7517,7 +7489,7 @@ nodes:
     fn g6_a_settle_map_states_a_duration_or_a_profile() {
         let p = |settle: &str| {
             format!(
-                "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
+                "nodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
                  safe_state: {{ emits: o, settle: {settle} }}\n"
             )
         };
@@ -7538,7 +7510,7 @@ nodes:
     #[test]
     fn g3_a_node_path_drop_is_refused() {
         let e = err_of(
-            "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
+            "nodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
              drop: 1 / 10\n",
         );
         assert!(
@@ -7547,10 +7519,8 @@ nodes:
                 && e.contains("play_launch migrate"),
             "{e}"
         );
-        let m = parse_manifest_str(
-            "version: 1\nevent_chains:\n  e2e:\n    output: [o]\n    drop: 1 / 10\n",
-        )
-        .unwrap();
+        let m = parse_manifest_str("event_chains:\n  e2e:\n    output: [o]\n    drop: 1 / 10\n")
+            .unwrap();
         assert!(m.paths["e2e"].drop.is_some());
     }
 
@@ -7558,7 +7528,7 @@ nodes:
     /// since v0.1.60), naming the subscriber.
     #[test]
     fn g3_a_topic_max_transport_is_refused() {
-        let e = parse_manifest_str("version: 1\ntopics:\n  /t: { type: T, max_transport: 5ms }\n")
+        let e = parse_manifest_str("topics:\n  /t: { type: T, max_transport: 5ms }\n")
             .unwrap_err()
             .to_string();
         assert!(
@@ -7571,7 +7541,7 @@ nodes:
     fn a_settle_map_takes_the_legacy_keys_and_nothing_else() {
         let p = |settle: &str| {
             format!(
-                "version: 1\nnodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
+                "nodes:\n  n:\n    paths:\n      p:\n        output: [o]\n        \
                  safe_state: {{ emits: o, settle: {settle} }}\n"
             )
         };
@@ -7596,9 +7566,7 @@ nodes:
             ("cli", "{ ns/call: {} }"),
             ("srv", "{ /abs/serve: {} }"),
         ] {
-            let e = err_of(&format!(
-                "version: 1\nnodes:\n  n:\n    {section}: {body}\n"
-            ));
+            let e = err_of(&format!("nodes:\n  n:\n    {section}: {body}\n"));
             assert!(e.contains("contains `/`"), "{section} {body}: {e}");
             assert!(e.contains("an endpoint key is a local name"), "{e}");
             assert!(
@@ -7608,7 +7576,7 @@ nodes:
             assert!(e.contains(&format!("at 'nodes.n.{section}.")), "{e}");
         }
         // A local name is unaffected.
-        let m = parse_manifest_str("version: 1\nnodes:\n  n:\n    pub: { scan: {} }\n").unwrap();
+        let m = parse_manifest_str("nodes:\n  n:\n    pub: { scan: {} }\n").unwrap();
         assert!(m.nodes["n"].publishers.contains_key("scan"));
     }
 
@@ -7616,7 +7584,7 @@ nodes:
     /// refusal, and `max_rates` suggests `max_rate`.
     #[test]
     fn every_unknown_key_is_named_at_once() {
-        let yaml = "version: 1\nnodes:\n  n:\n    pub:\n      a: { max_rates: 10Hz }\n    \
+        let yaml = "nodes:\n  n:\n    pub:\n      a: { max_rates: 10Hz }\n    \
                     paths:\n      p: { max_latencyy: 5ms }\ntopics:\n  /t: { type: std_msgs/msg/String, ratee: 1Hz }\n";
         let e = err_of(yaml);
         assert!(e.contains("at 'nodes.n.pub.a.max_rates'"), "{e}");
@@ -7628,10 +7596,10 @@ nodes:
         );
         assert!(e.contains("ratee") && e.contains("`rate`"), "{e}");
         // One unknown key reads as it always did.
-        let one = err_of("version: 1\ntopics:\n  /t: { type: std_msgs/msg/String, ratee: 1Hz }\n");
+        let one = err_of("topics:\n  /t: { type: std_msgs/msg/String, ratee: 1Hz }\n");
         assert!(!one.contains("Also refused"), "{one}");
         // The collection does not leak into the next parse.
-        assert!(parse_manifest_str("version: 1\n").is_ok());
+        assert!(parse_manifest_str("").is_ok());
     }
 
     /// Phase 10 B1, B2, B7: a timer and a `max_age` bound to their
@@ -7640,7 +7608,6 @@ nodes:
     fn phase10_budget_keys_parse() {
         let m = parse_manifest_str(
             r#"
-version: 1
 hazards:
   h:
     monitors: [/a]
@@ -7760,7 +7727,7 @@ nodes:
     fn phase10_budget_keys_refuse_nonsense() {
         let base = |body: &str| {
             parse_manifest_str(&format!(
-                "version: 1\nnodes:\n  n:\n    sub:\n      a: {{}}\n    paths:\n      p:\n{body}"
+                "nodes:\n  n:\n    sub:\n      a: {{}}\n    paths:\n      p:\n{body}"
             ))
         };
         let err = |body: &str| base(body).unwrap_err().to_string();
@@ -8301,7 +8268,7 @@ nodes:
     }
 
     fn qos_err(qos: &str, args: &str) -> String {
-        let yaml = format!("version: 1\n{args}topics:\n  /t:\n    type: T\n    qos: {{ {qos} }}\n");
+        let yaml = format!("{args}topics:\n  /t:\n    type: T\n    qos: {{ {qos} }}\n");
         match parse_manifest_str(&yaml) {
             Err(e) => e.to_string(),
             Ok(_) => panic!("`{qos}` parsed"),
@@ -8327,7 +8294,7 @@ nodes:
             assert!(e.contains(needle), "{q}: {e}");
         }
         // The ROS 2 defaults are values.
-        let yaml = "version: 1\ntopics:\n  /t:\n    type: T\n    qos: { reliability: system_default, durability: best_available, history: system_default, liveliness: best_available }\n";
+        let yaml = "topics:\n  /t:\n    type: T\n    qos: { reliability: system_default, durability: best_available, history: system_default, liveliness: best_available }\n";
         assert!(parse_manifest_str(yaml).is_ok());
     }
 
@@ -8353,11 +8320,11 @@ nodes:
         assert!(e.contains("choice `transient-local`"), "{e}");
         assert!(e.contains("topics./t.qos.durability"), "{e}");
         // On an endpoint, the path names the endpoint.
-        let yaml = "version: 1\nnodes:\n  n:\n    sub:\n      s:\n        qos: { reliability: $(var r) }\n";
+        let yaml = "nodes:\n  n:\n    sub:\n      s:\n        qos: { reliability: $(var r) }\n";
         let e = parse_manifest_str(yaml).unwrap_err().to_string();
         assert!(e.contains("nodes.n.sub.s.qos.reliability"), "{e}");
         // Choices from the set parse.
-        let yaml = "version: 1\nargs:\n  d: { choices: [volatile, transient_local] }\ntopics:\n  /t:\n    type: T\n    qos: { durability: $(var d) }\n";
+        let yaml = "args:\n  d: { choices: [volatile, transient_local] }\ntopics:\n  /t:\n    type: T\n    qos: { durability: $(var d) }\n";
         assert!(parse_manifest_str(yaml).is_ok());
     }
 

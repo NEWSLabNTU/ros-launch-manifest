@@ -4,7 +4,6 @@
 # maximum, which bounds the variation (transport is never negative).
 # The target measured the timer but not the link: unverified, not judged
 # with the designed 5ms standing in for the fact.
-version: 1
 links:
   ser: { max_transport: 5ms }
 nodes:

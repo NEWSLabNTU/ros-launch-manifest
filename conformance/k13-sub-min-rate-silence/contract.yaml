@@ -3,7 +3,6 @@
 # transport variation. A target states transport only as its measured
 # maximum, which bounds the variation (transport is never negative).
 # The subscription stops taking: the silence to the end is a gap.
-version: 1
 links:
   ser: { max_transport: 5ms }
 nodes:

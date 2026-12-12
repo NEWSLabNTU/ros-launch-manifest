@@ -1,7 +1,6 @@
 # Subscriber demanding rate from a topic published in a different scope.
 # When merged with manifest_rate_pub_slow, the cross-scope check verifies
 # the publisher can sustain the channel rate.
-version: 1
 
 nodes:
   consumer:

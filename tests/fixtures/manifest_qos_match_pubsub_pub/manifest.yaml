@@ -4,7 +4,6 @@
 # `best_effort` on `/sensor/data`. The subscriber in the sibling scope
 # requests `reliable` via per-endpoint override. After cross-scope merge
 # the qos-match rule should emit a `reliability` incompatibility error.
-version: 1
 
 nodes:
   lidar_driver:

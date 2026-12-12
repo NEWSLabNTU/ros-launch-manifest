@@ -2,7 +2,6 @@
 # timer's release jitter on the target, judged on every gap and on silence.
 # Fifty publishes at 20 Hz, one 400 ms stall, then more. The mean rate since
 # the first publish stays above 10 Hz, which is what the old rule judged.
-version: 1
 nodes:
   p:
     pub: { out: { min_rate: 10Hz } }

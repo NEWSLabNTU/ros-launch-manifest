@@ -40,7 +40,6 @@ must hold. Here is a real one, from Autoware's ground-segmentation node
 (`types/tests/fixtures/scan_ground_filter.contract.yaml`, trimmed):
 
 ```yaml
-version: 1
 
 nodes:
   scan_ground_filter:
@@ -107,7 +106,6 @@ is a composition algebra, and two of its results are the ones people get wrong.
 This fixture (`tests/fixtures/manifest_parallel_pipeline/`) exists to pin it:
 
 ```yaml
-version: 1
 
 nodes:
   lidar_detector:

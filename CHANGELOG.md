@@ -6,6 +6,25 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.42 (unreleased)
+
+F6, the contract-semantics register's open entries (K14 to K33).
+GRAMMAR_VERSION 0.3.42.
+
+- **`version` is deprecated (K27).** A contract's root `version` was read
+  by nothing; `rlm:` names the grammar a contract is written for. It
+  reads with one `deprecated-spelling` warning, and `migrate` deletes it
+  (`manifest-version`). Every fixture and documentation example is
+  migrated.
+- **The definitions follow the code (K22, K29, K30, K31, K15, K23, K28).**
+  A drop window `in` counts messages and is never a time. An absent
+  `dwell.max` is no ceiling. `dwell` and `transitions[].guard.holds` are
+  static-only on Linux, because no topic carries the system's mode.
+  `dynamic.md` names play_launch's monitors for `fault_reaction.within`
+  (`reaction-within-runtime`) and the unverified notes
+  `latency-unverified` and `detection-unverified`, and says that a take
+  is judged by its own subscription's bounds.
+
 ## v0.3.41 - 2026-12-10
 
 `migrate` moves a realization key out of the contract instead of leaving

@@ -1,6 +1,5 @@
 # NDT localization with state feedback, required endpoints.
 # Tests: state edges, required markers, feedback cycle (not a causal cycle).
-version: 1
 
 nodes:
   voxel_grid:

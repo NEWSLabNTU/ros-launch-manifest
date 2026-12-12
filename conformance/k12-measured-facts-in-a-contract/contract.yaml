@@ -3,7 +3,6 @@
 # `source: { measured }` still read this release, each with a deprecation
 # naming the target's platform file (`measured:`); the bound keeps its number
 # as the designed value.
-version: 1
 nodes:
   n:
     sub: { a: {} }

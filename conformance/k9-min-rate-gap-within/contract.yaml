@@ -1,7 +1,6 @@
 # Register K9: `min_rate: 10Hz` is a gap bound, 1 / min_rate plus the producing
 # timer's release jitter on the target, judged on every gap and on silence.
 # Jitter 5ms measured on the target: gaps up to 105 ms hold; 104 does.
-version: 1
 nodes:
   p:
     pub: { out: { min_rate: 10Hz } }

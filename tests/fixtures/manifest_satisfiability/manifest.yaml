@@ -14,7 +14,6 @@ args:
   use_twist:
     type: bool
 
-version: 1
 
 nodes:
   ndt_node:

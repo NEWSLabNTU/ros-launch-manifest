@@ -2,7 +2,6 @@
 # timer's release jitter on the target, judged on every gap and on silence.
 # No jitter is stated for this target: the bound is unverified, never judged
 # with a constant standing in for the fact, and never a violation.
-version: 1
 nodes:
   p:
     pub: { out: { min_rate: 10Hz } }

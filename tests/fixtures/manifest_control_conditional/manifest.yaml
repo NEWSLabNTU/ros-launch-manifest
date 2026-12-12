@@ -14,7 +14,6 @@ args:
   launch_collision:
     type: bool
 
-version: 1
 
 nodes:
   # Always-present controller

@@ -381,6 +381,15 @@ pub const REWRITES: &[Rewrite] = &[
         find: contract_realization,
     },
     Rewrite {
+        id: "manifest-version",
+        unit: "F6 K27",
+        since: "0.3.42",
+        from: "version: <n> (a contract's root)",
+        to: "nothing: `rlm:` names the grammar a contract is written for",
+        when: "deleted; the key is read by nothing",
+        find: manifest_version,
+    },
+    Rewrite {
         id: "contract-measured",
         unit: "K12",
         since: "0.3.37",
@@ -2622,6 +2631,23 @@ fn contract_reservation(doc: &Doc) -> Vec<Edit> {
 /// to print: the contract does not say which targets there are. A target
 /// whose platform file states none of them is reported by the checker as
 /// `realization-unstated`, so a deletion nobody carries over is not silent.
+/// Register K27 (v0.3.42): a contract's root `version` is read by nothing
+/// (`rlm:` superseded it), so it is deleted.
+fn manifest_version(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "manifest-version";
+    let path = vec!["version".to_string()];
+    if doc.yaml["version"].is_badvalue() {
+        return Vec::new();
+    }
+    match doc.entry_range(&path) {
+        Some(range) => vec![doc.edit(ID, "version", range, String::new())],
+        None => {
+            doc.skip(ID, "version", "cannot locate the key: delete it by hand");
+            Vec::new()
+        }
+    }
+}
+
 fn contract_realization(doc: &Doc) -> Vec<Edit> {
     const ID: &str = "contract-realization";
     /// Where the key at `path` (relative to one manifest level) goes in a
@@ -4184,7 +4210,6 @@ mod tests {
     use super::*;
 
     const LADDER: &str = "\
-version: 1
 # the ladder -- comments survive
 modes:
   driving:
@@ -4219,14 +4244,18 @@ hazards:
             ids,
             vec![
                 ("use-implicit", "use", 2),
-                ("min-dwell-dwell", "modes.tor.min_dwell", 8),
-                ("exit-on-holds", "modes.tor.exit.on", 9),
-                ("hazard-reaction-enters", "hazards.blind.reaction", 18),
+                ("min-dwell-dwell", "modes.tor.min_dwell", 7),
+                ("exit-on-holds", "modes.tor.exit.on", 8),
+                ("hazard-reaction-enters", "hazards.blind.reaction", 17),
             ]
         );
         // E8: `severity: ASIL_D` on the implicit scale names it.
         let want = LADDER
-            .replace("version: 1\n", "version: 1\nuse:\n  iso26262: \"^1\"\n")
+            .replacen(
+                "# the ladder -- comments survive\n",
+                "# the ladder -- comments survive\nuse:\n  iso26262: \"^1\"\n",
+                1,
+            )
             .replace("exit: { on: driver", "exit: { holds: driver")
             .replace("    min_dwell: 10s\n", "    dwell: { min: 10s }\n")
             .replace("reaction: driving ", "leaves: driving ");
@@ -4250,8 +4279,7 @@ hazards:
     /// a client's event chain stays `reaction:`.
     #[test]
     fn s3_renames_capabilities_leaves_and_call_enters() {
-        let src = "version: 1
-functions:
+        let src = "functions:
   loc: [/loc/pose]
 modes:
   driving: { requires: [loc], fallback: [stop] }
@@ -4324,8 +4352,7 @@ nodes:
     /// acknowledged path through the old key follows.
     #[test]
     fn s3_root_paths_become_event_chains() {
-        let src = "version: 1
-event_chains_note: 0
+        let src = "event_chains_note: 0
 nodes:
   n:
     paths:
@@ -4400,8 +4427,7 @@ includes:
     /// `Hz`; a reference keeps its text; `acknowledged:` paths follow.
     #[test]
     fn s3_rates_gain_their_unit() {
-        let src = "version: 1
-nodes:
+        let src = "nodes:
   n:
     pub:
       o: { min_rate_hz: 10, max_rate_hz: 2.5 }
@@ -4460,7 +4486,7 @@ acknowledged:
 
     #[test]
     fn non_ascii_before_a_key_keeps_byte_offsets_right() {
-        let src = "version: 1\n# déjà vu — em dash\nmodes:\n  a:\n    min_dwell: 1s\n    exit:\n      on: f\n      to: b\n  b: {}\n";
+        let src = "# déjà vu — em dash\nmodes:\n  a:\n    min_dwell: 1s\n    exit:\n      on: f\n      to: b\n  b: {}\n";
         let m = migrate_str(src).unwrap();
         // `exit-advance-transitions` waits for `exit-on-holds` (next pass).
         assert_eq!(
@@ -4472,7 +4498,7 @@ acknowledged:
 
     #[test]
     fn quoted_keys_keep_their_quotes() {
-        let src = "version: 1\nmodes:\n  a:\n    min_dwell: 1s\n    exit: { \"on\": f, to: b }\n  b: {}\n";
+        let src = "modes:\n  a:\n    min_dwell: 1s\n    exit: { \"on\": f, to: b }\n  b: {}\n";
         let m = migrate_str(src).unwrap();
         assert_eq!(
             m.output,
@@ -4481,9 +4507,23 @@ acknowledged:
         );
     }
 
+    /// Register K27: a root `version` is deleted, the rest is untouched,
+    /// and a second run changes nothing.
+    #[test]
+    fn a_root_version_is_deleted() {
+        let src = "# head\nversion: 1\nrlm: \"0.3.42\"\ntopics: {}\n";
+        let m = migrate_str(src).unwrap();
+        assert_eq!(m.output, "# head\nrlm: \"0.3.42\"\ntopics: {}\n");
+        assert_eq!(m.edits.len(), 1);
+        assert_eq!(m.edits[0].rewrite, "manifest-version");
+        assert!(!migrate_str(&m.output).unwrap().changed());
+        let n = crate::parse_manifest_str(src).unwrap();
+        assert!(n.deprecated_spellings.iter().any(|d| d.old == "version"));
+    }
+
     #[test]
     fn a_file_with_nothing_to_rewrite_is_unchanged() {
-        let src = "version: 1\nhazards:\n  h:\n    leaves: d\nmodes:\n  d: {}\n";
+        let src = "hazards:\n  h:\n    leaves: d\nmodes:\n  d: {}\n";
         let m = migrate_str(src).unwrap();
         assert!(!m.changed());
         assert_eq!(m.output, src);
@@ -4496,7 +4536,6 @@ acknowledged:
     #[test]
     fn g3_path_input_becomes_a_trigger_in_every_value_shape() {
         let src = "\
-version: 1
 nodes:
   n:
     paths:
@@ -4567,7 +4606,6 @@ includes:
     #[test]
     fn g3_external_topics_become_the_topics_section_when_there_is_none() {
         let src = "\
-version: 1
 nodes:
   c: { sub: [d] }
 external_topics:
@@ -4588,7 +4626,6 @@ external_topics:
     #[test]
     fn g3_external_topics_move_under_topics_and_merge_into_a_declared_topic() {
         let src = "\
-version: 1
 nodes:
   c:
     sub: [d, e]
@@ -4614,7 +4651,6 @@ services: {}
         let m = migrate_str(src).unwrap();
         assert!(m.skipped.is_empty(), "{:?}", m.skipped);
         let want = "\
-version: 1
 nodes:
   c:
     sub: [d, e]
@@ -4643,7 +4679,6 @@ services: {}
     #[test]
     fn g3_external_topics_that_disagree_with_topics_are_left_for_a_hand_edit() {
         let src = "\
-version: 1
 topics:
   /in:
     type: a/msg/A
@@ -4659,7 +4694,7 @@ external_topics:
 
     #[test]
     fn g3_an_untyped_external_topic_is_left_for_a_hand_edit() {
-        let m = migrate_str("version: 1\nexternal_topics:\n  /in: { external: pub }\n").unwrap();
+        let m = migrate_str("external_topics:\n  /in: { external: pub }\n").unwrap();
         assert!(!m.changed());
         assert!(
             m.skipped[0].contains("`/in` states no `type:`"),
@@ -4671,7 +4706,6 @@ external_topics:
     #[test]
     fn g7_inline_all_of_guards_become_functions() {
         let src = "\
-version: 1
 hazards:
   blind:
     guards:
@@ -4688,7 +4722,6 @@ modes: {}
         let m = migrate_str(src).unwrap();
         assert!(m.skipped.is_empty(), "{:?}", m.skipped);
         let want = "\
-version: 1
 hazards:
   blind:
     monitors:
@@ -4712,7 +4745,6 @@ modes: {}
     #[test]
     fn g7_a_function_goes_into_an_existing_functions_block() {
         let src = "\
-version: 1
 functions:
   pose: [/ndt]
 hazards:
@@ -4724,7 +4756,6 @@ hazards:
         assert_eq!(
             m.output,
             "\
-version: 1
 capabilities:
   pose: [/ndt]
   h_all_of: { all_of: [/a, /b] }
@@ -4737,7 +4768,6 @@ hazards:
     }
 
     const TRANSPORT: &str = "\
-version: 1
 nodes:
   near:
     sub:
@@ -4766,7 +4796,6 @@ topics:
     #[test]
     fn observes_becomes_a_map_and_drop_decrease() {
         let src = "\
-version: 1
 nodes:
   op:
     paths:
@@ -4821,7 +4850,6 @@ nodes:
     #[test]
     fn integrity_levels_become_use_of_the_profile() {
         let src = "\
-version: 1
 use:
   vehicle.braking: \"^1\"
 
@@ -4832,7 +4860,7 @@ hazards:
         let m = migrate_str(src).unwrap();
         assert!(m.output.contains("  iso26262: \"^1\"\n"), "{}", m.output);
         assert!(!m.output.contains("integrity_levels"), "{}", m.output);
-        let src = "version: 1\nintegrity_levels: [low, high]\nhazards: {}\n";
+        let src = "integrity_levels: [low, high]\nhazards: {}\n";
         let m = migrate_str(src).unwrap();
         assert!(m.output.contains("integrity_levels"), "{}", m.output);
         assert!(
@@ -4848,7 +4876,6 @@ hazards:
     #[test]
     fn a_clients_transport_becomes_a_link_and_a_services_is_reported() {
         let src = "\
-version: 1
 nodes:
   caller:
     cli:
@@ -4858,7 +4885,6 @@ services:
 ";
         let m = migrate_str(src).unwrap();
         let want = "\
-version: 1
 nodes:
   caller:
     cli:
@@ -4901,7 +4927,6 @@ links:
         let m = migrate_str(TRANSPORT).unwrap();
         assert!(ids(&m).iter().all(|i| *i == "max-transport-link"));
         let want = "\
-version: 1
 nodes:
   near:
     sub:
@@ -4958,7 +4983,6 @@ links:
     #[test]
     fn s1_inline_transports_join_an_existing_links_block_under_fresh_names() {
         let src = "\
-version: 1
 links:
   a_in: { max_transport: { duration: 1ms, source: requirement } }
 nodes:
@@ -4975,7 +4999,6 @@ nodes:
         assert_eq!(
             m.output,
             "\
-version: 1
 links:
   a_in: { max_transport: { duration: 1ms, source: requirement } }
   a_in_2: { max_transport: 2ms }
@@ -4995,7 +5018,6 @@ nodes:
     }
 
     const TOLERANCE: &str = "\
-version: 1
 nodes:
   n:
     paths:
@@ -5019,7 +5041,6 @@ nodes:
         assert_eq!(
             m.output,
             "\
-version: 1
 nodes:
   n:
     paths:
@@ -5059,14 +5080,13 @@ nodes:
 
     #[test]
     fn g3b_a_subscriber_in_another_file_leaves_the_topic_alone() {
-        let src = "version: 1\ntopics:\n  /t:\n    type: T\n    sub: [elsewhere/in]\n    max_transport: 5ms\n";
+        let src = "topics:\n  /t:\n    type: T\n    sub: [elsewhere/in]\n    max_transport: 5ms\n";
         let m = migrate_str(src).unwrap();
         assert!(!m.changed());
         assert!(m.skipped[0].contains("elsewhere/in"), "{:?}", m.skipped);
     }
 
     const NODE_DROP: &str = "\
-version: 1
 nodes:
   a:
     pub:
@@ -5106,7 +5126,6 @@ event_chains:
         let m = migrate_str(NODE_DROP).unwrap();
         assert!(ids(&m).iter().all(|i| *i == "node-path-drop-topic"));
         let want = "\
-version: 1
 nodes:
   a:
     pub:
@@ -5172,7 +5191,6 @@ mod phase94_tests {
     #[test]
     fn ext_param_read_rewrites_bare_names_only() {
         let src = "\
-version: 1
 use: { vehicle.braking: \"^1\", my.ext: \"^1\" }
 nodes:
   op:
@@ -5217,13 +5235,12 @@ mod e8_tests {
         migrate_str(src).unwrap()
     }
 
-    /// The vehicle keys without `use:`: the extension is added after
-    /// `version:`, the entry speed gains its unit, and the severity's scale
+    /// The vehicle keys without `use:`: the extension is added at the top
+    /// of the body, the entry speed gains its unit, and the severity's scale
     /// is named; a second run changes nothing.
     #[test]
     fn e8_names_what_the_checker_would_load_implicitly() {
         let src = "\
-version: 1
 # braking
 hazards:
   blind:
@@ -5241,11 +5258,10 @@ nodes:
         assert_eq!(
             m.output,
             "\
-version: 1
+# braking
 use:
   vehicle.braking: \"^1\"
   iso26262: \"^1\"
-# braking
 hazards:
   blind:
     integrity: ASIL_B
@@ -5276,28 +5292,26 @@ nodes:
     /// `integrity_levels:`, means the scale is named already.
     #[test]
     fn e8_extends_a_use_in_both_forms_and_respects_a_named_scale() {
-        let flow =
-            "version: 1\nuse: { machine.iso13855: \"^1\" }\nhazards:\n  h:\n    integrity: SIL_2\n";
+        let flow = "use: { machine.iso13855: \"^1\" }\nhazards:\n  h:\n    integrity: SIL_2\n";
         assert_eq!(
             run(flow).output,
-            "version: 1\nuse: { machine.iso13855: \"^1\", iso26262: \"^1\" }\nhazards:\n  h:\n    integrity: SIL_2\n"
+            "use: { machine.iso13855: \"^1\", iso26262: \"^1\" }\nhazards:\n  h:\n    integrity: SIL_2\n"
         );
         // Another extension may declare `entry_speed` itself: reported,
         // not guessed.
-        let rail = "version: 1\nuse: { rail.ebd: \"^0.1\", en50129: \"^1\" }\nhazards:\n  h:\n    integrity: SIL_4\n    entry_speed: 160 km/h\n";
+        let rail = "use: { rail.ebd: \"^0.1\", en50129: \"^1\" }\nhazards:\n  h:\n    integrity: SIL_4\n    entry_speed: 160 km/h\n";
         let m = run(rail);
         assert!(!m.changed());
         assert!(m.skipped[0].contains("rail.ebd"), "{:?}", m.skipped);
-        let block = "version: 1\nuse:\n  iec61508: \"^1\"\nhazards:\n  h:\n    integrity: SIL_2\n    entry_speed: 3 m/s\n";
+        let block = "use:\n  iec61508: \"^1\"\nhazards:\n  h:\n    integrity: SIL_2\n    entry_speed: 3 m/s\n";
         assert_eq!(
             run(block).output,
-            "version: 1\nuse:\n  iec61508: \"^1\"\n  vehicle.braking: \"^1\"\nhazards:\n  h:\n    integrity: SIL_2\n    entry_speed: 3 m/s\n"
+            "use:\n  iec61508: \"^1\"\n  vehicle.braking: \"^1\"\nhazards:\n  h:\n    integrity: SIL_2\n    entry_speed: 3 m/s\n"
         );
-        let levels =
-            "version: 1\nintegrity_levels: [low, high]\nhazards:\n  h:\n    integrity: high\n";
+        let levels = "integrity_levels: [low, high]\nhazards:\n  h:\n    integrity: high\n";
         assert!(!run(levels).changed());
         // An undotted name that is not a reference profile may be one.
-        let local = "version: 1\nuse: { site_scale: \"^1\" }\nhazards:\n  h:\n    integrity: S2\n";
+        let local = "use: { site_scale: \"^1\" }\nhazards:\n  h:\n    integrity: S2\n";
         let m = run(local);
         assert!(!m.changed());
         assert!(m.skipped[0].contains("may be a profile"), "{:?}", m.skipped);
@@ -5312,10 +5326,10 @@ nodes:
             run(src).output,
             "# c\nuse:\n  iso26262: \"^1\"\nhazards:\n  h:\n    integrity: ASIL_A\n"
         );
-        let src = "version: 1\nrlm: v0.1.49\n\nhazards:\n  h:\n    integrity: ASIL_A\n";
+        let src = "rlm: v0.1.49\n\nhazards:\n  h:\n    integrity: ASIL_A\n";
         assert_eq!(
             run(src).output,
-            "version: 1\nrlm: v0.1.49\nuse:\n  iso26262: \"^1\"\n\nhazards:\n  h:\n    integrity: ASIL_A\n"
+            "rlm: v0.1.49\nuse:\n  iso26262: \"^1\"\n\nhazards:\n  h:\n    integrity: ASIL_A\n"
         );
     }
 
@@ -5323,11 +5337,11 @@ nodes:
     /// the root and in an inline include.
     #[test]
     fn s4_renames_window_to_min_dwell() {
-        let src = "version: 1\nmodes:\n  tor:\n    window: { duration: 10s, param: h.t }\n  slow: { window: 2s, requires: [] }\nincludes:\n  sub:\n    modes:\n      m:\n        window: 1s\n";
+        let src = "modes:\n  tor:\n    window: { duration: 10s, param: h.t }\n  slow: { window: 2s, requires: [] }\nincludes:\n  sub:\n    modes:\n      m:\n        window: 1s\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nmodes:\n  tor:\n    min_dwell: { duration: 10s, param: h.t }\n  slow: { min_dwell: 2s, requires: [] }\nincludes:\n  sub:\n    modes:\n      m:\n        min_dwell: 1s\n"
+            "modes:\n  tor:\n    min_dwell: { duration: 10s, param: h.t }\n  slow: { min_dwell: 2s, requires: [] }\nincludes:\n  sub:\n    modes:\n      m:\n        min_dwell: 1s\n"
         );
         assert!(
             m.edits.iter().all(|e| e.rewrite == "window-min-dwell"),
@@ -5350,11 +5364,11 @@ nodes:
     /// include too; a mapping writing both spellings is left.
     #[test]
     fn n6_renames_reach_every_level_and_form() {
-        let src = "version: 1\nhazards:\n  h: { guards: [a], ftti: 1s }\nnodes:\n  n:\n    pub:\n      cmd: { on_demand: true }\n    sub:\n      in:\n        ingress: { rate_hz: 10, burst: 2 }\n    paths:\n      p: { trigger: spontaneous, output: [cmd] }\n      q:\n        trigger: \"spontaneous\"\nincludes:\n  sub:\n    hazards:\n      g:\n        guards: [b]\n        monitors: [c]\n";
+        let src = "hazards:\n  h: { guards: [a], ftti: 1s }\nnodes:\n  n:\n    pub:\n      cmd: { on_demand: true }\n    sub:\n      in:\n        ingress: { rate_hz: 10, burst: 2 }\n    paths:\n      p: { trigger: spontaneous, output: [cmd] }\n      q:\n        trigger: \"spontaneous\"\nincludes:\n  sub:\n    hazards:\n      g:\n        guards: [b]\n        monitors: [c]\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nhazards:\n  h: { monitors: [a], ftti: 1s }\nnodes:\n  n:\n    pub:\n      cmd: { aperiodic: true }\n    sub:\n      in:\n        arrival_curve: { rate: 10Hz, burst: 2 }\n    paths:\n      p: { trigger: aperiodic, output: [cmd] }\n      q:\n        trigger: \"aperiodic\"\nincludes:\n  sub:\n    hazards:\n      g:\n        guards: [b]\n        monitors: [c]\n"
+            "hazards:\n  h: { monitors: [a], ftti: 1s }\nnodes:\n  n:\n    pub:\n      cmd: { aperiodic: true }\n    sub:\n      in:\n        arrival_curve: { rate: 10Hz, burst: 2 }\n    paths:\n      p: { trigger: aperiodic, output: [cmd] }\n      q:\n        trigger: \"aperiodic\"\nincludes:\n  sub:\n    hazards:\n      g:\n        guards: [b]\n        monitors: [c]\n"
         );
         assert_eq!(m.edits.len(), 7, "{:?}", m.edits);
         assert_eq!(m.skipped.len(), 1, "{:?}", m.skipped);
@@ -5371,11 +5385,11 @@ nodes:
     /// deprecated spelling.
     #[test]
     fn a_timer_param_becomes_the_read_form() {
-        let src = "version: 1\nnodes:\n  n:\n    paths:\n      tick:\n        trigger: { timer: { rate: 10Hz, param: update_rate, jitter: 2ms } }\n        output: [b]\n      slow:\n        trigger:\n          timer:\n            rate: 2Hz\n            period_param: period_s   # seconds\n        output: [b]\n      last:\n        trigger: { timer: { rate: 5Hz, param: r } }\n        output: [b]\n      kept:\n        trigger: { timer: { rate: { value: 4Hz, source: allocated }, param: k } }\n        output: [b]\n    pub:\n      b: {}\n";
+        let src = "nodes:\n  n:\n    paths:\n      tick:\n        trigger: { timer: { rate: 10Hz, param: update_rate, jitter: 2ms } }\n        output: [b]\n      slow:\n        trigger:\n          timer:\n            rate: 2Hz\n            period_param: period_s   # seconds\n        output: [b]\n      last:\n        trigger: { timer: { rate: 5Hz, param: r } }\n        output: [b]\n      kept:\n        trigger: { timer: { rate: { value: 4Hz, source: allocated }, param: k } }\n        output: [b]\n    pub:\n      b: {}\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nnodes:\n  n:\n    paths:\n      tick:\n        trigger: { timer: { rate: $(param update_rate) Hz, jitter: 2ms } }\n        output: [b]\n      slow:\n        trigger:\n          timer:\n            period: $(param period_s) s\n        output: [b]\n      last:\n        trigger: { timer: { rate: $(param r) Hz } }\n        output: [b]\n      kept:\n        trigger: { timer: { rate: { value: 4Hz, source: allocated }, param: k } }\n        output: [b]\n    pub:\n      b: {}\n"
+            "nodes:\n  n:\n    paths:\n      tick:\n        trigger: { timer: { rate: $(param update_rate) Hz, jitter: 2ms } }\n        output: [b]\n      slow:\n        trigger:\n          timer:\n            period: $(param period_s) s\n        output: [b]\n      last:\n        trigger: { timer: { rate: $(param r) Hz } }\n        output: [b]\n      kept:\n        trigger: { timer: { rate: { value: 4Hz, source: allocated }, param: k } }\n        output: [b]\n    pub:\n      b: {}\n"
         );
         assert!(
             m.edits.iter().all(|e| e.rewrite == "timer-param-read"),
@@ -5403,7 +5417,7 @@ nodes:
     /// reported with the platform-file `measured:` entry, never written.
     #[test]
     fn contract_measured_is_reported_with_the_platform_entry() {
-        let src = "version: 1\nlinks:\n  ser:\n    max_transport: { duration: 56ms, source: { measured: { max: 46.42ms, n: 12, margin: 0.2, run: r1 } } }\nnodes:\n  n:\n    sub:\n      a: { max_age: { duration: 30ms, source: { measured: { max: 25ms, margin: 0.2 } } } }\n";
+        let src = "links:\n  ser:\n    max_transport: { duration: 56ms, source: { measured: { max: 46.42ms, n: 12, margin: 0.2, run: r1 } } }\nnodes:\n  n:\n    sub:\n      a: { max_age: { duration: 30ms, source: { measured: { max: 25ms, margin: 0.2 } } } }\n";
         let m = run(src);
         assert_eq!(m.output, src, "nothing is written");
         let got: Vec<_> = m
@@ -5429,11 +5443,11 @@ nodes:
     /// `arrival_curve:`, creating it, or adding to a flow or a block map.
     #[test]
     fn min_interarrival_moves_under_the_arrival_curve() {
-        let src = "version: 1\nnodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, min_interarrival: 50ms }\n      b: { arrival_curve: { rate: 20Hz, burst: 2 }, min_interarrival: 10ms }\n      c:\n        arrival_curve:\n          rate: 5Hz\n          burst: 1\n        min_interarrival: 100ms\n    srv:\n      s: { max_response: 5ms, min_interarrival: 20ms }\n";
+        let src = "nodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, min_interarrival: 50ms }\n      b: { arrival_curve: { rate: 20Hz, burst: 2 }, min_interarrival: 10ms }\n      c:\n        arrival_curve:\n          rate: 5Hz\n          burst: 1\n        min_interarrival: 100ms\n    srv:\n      s: { max_response: 5ms, min_interarrival: 20ms }\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nnodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, arrival_curve: { min_interarrival: 50ms } }\n      b: { arrival_curve: { rate: 20Hz, burst: 2, min_interarrival: 10ms } }\n      c:\n        arrival_curve:\n          rate: 5Hz\n          burst: 1\n          min_interarrival: 100ms\n    srv:\n      s: { max_response: 5ms, arrival_curve: { min_interarrival: 20ms } }\n"
+            "nodes:\n  n:\n    sub:\n      a: { min_rate: 10Hz, arrival_curve: { min_interarrival: 50ms } }\n      b: { arrival_curve: { rate: 20Hz, burst: 2, min_interarrival: 10ms } }\n      c:\n        arrival_curve:\n          rate: 5Hz\n          burst: 1\n          min_interarrival: 100ms\n    srv:\n      s: { max_response: 5ms, arrival_curve: { min_interarrival: 20ms } }\n"
         );
         assert!(m.skipped.is_empty(), "{:?}", m.skipped);
         let back = crate::parse_manifest_str(&m.output).unwrap();
@@ -5469,11 +5483,11 @@ nodes:
     /// the shorthand is left. The parsed bounds do not move.
     #[test]
     fn drop_and_miss_take_the_weakly_hard_shape() {
-        let src = "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max_count: \"1 / 10\"\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n";
+        let src = "topics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max_count: \"1 / 10\"\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\ntopics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max: 1\n      in: 10\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n"
+            "topics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max: 1\n      in: 10\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n"
         );
         assert!(crate::parse_manifest_str(src).is_err());
         let back = crate::parse_manifest_str(&m.output).unwrap();
@@ -5497,11 +5511,11 @@ nodes:
     /// list's rule ids and paths.
     #[test]
     fn the_standard_names_follow() {
-        let src = "version: 1\nacknowledged:\n  - { rule: ack-stale, at: hazards.h.detection, reason: r }\n  - rule: reaction-unguarded\n    at: nodes.n.sub.a.on_violation.within\n    reason: kept\nhazards:\n  h: { monitors: [/a], ftti: 1s, detection: 100ms, reaction: e }\nindependence:\n  - { of: [n, m], not_sharing: [process] }\nnodes:\n  n:\n    sub:\n      a:\n        state: true\n        on_violation: { on: [late], reaction: r }\n    paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n    pub:\n      o: {}\n  m: {}\n";
+        let src = "acknowledged:\n  - { rule: ack-stale, at: hazards.h.detection, reason: r }\n  - rule: reaction-unguarded\n    at: nodes.n.sub.a.on_violation.within\n    reason: kept\nhazards:\n  h: { monitors: [/a], ftti: 1s, detection: 100ms, reaction: e }\nindependence:\n  - { of: [n, m], not_sharing: [process] }\nnodes:\n  n:\n    sub:\n      a:\n        state: true\n        on_violation: { on: [late], reaction: r }\n    paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n    pub:\n      o: {}\n  m: {}\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\ndeviations:\n  - { rule: deviation-stale, at: hazards.h.fdti, reason: r }\n  - rule: reaction-unguarded\n    at: nodes.n.sub.a.fault_reaction.within\n    reason: kept\nhazards:\n  h: { monitors: [/a], ftti: 1s, fdti: 100ms, reaction: e }\nindependence:\n  - { of: [n, m], coupling_factors: [process] }\nnodes:\n  n:\n    sub:\n      a:\n        sampled: true\n        fault_reaction: { on: [late], reaction: r }\n    paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n    pub:\n      o: {}\n  m: {}\n"
+            "deviations:\n  - { rule: deviation-stale, at: hazards.h.fdti, reason: r }\n  - rule: reaction-unguarded\n    at: nodes.n.sub.a.fault_reaction.within\n    reason: kept\nhazards:\n  h: { monitors: [/a], ftti: 1s, fdti: 100ms, reaction: e }\nindependence:\n  - { of: [n, m], coupling_factors: [process] }\nnodes:\n  n:\n    sub:\n      a:\n        sampled: true\n        fault_reaction: { on: [late], reaction: r }\n    paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n    pub:\n      o: {}\n  m: {}\n"
         );
         assert!(m.skipped.is_empty(), "{:?}", m.skipped);
         let back = crate::parse_manifest_str(&m.output).unwrap();
@@ -5518,11 +5532,11 @@ nodes:
     /// result parses to the same modes.
     #[test]
     fn modes_take_dwell_and_transitions() {
-        let src = "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    min_dwell: { duration: { min: 8s, max: 15s }, param: h.t, source: requirement }\n    advance: { holds: margin }\n    exit: { holds: driver, to: manual }\n  hold:\n    requires: [steer]\n    requires_lost: [hpc]\n    min_dwell: 2s\n  side: { requires_lost: [a, b], min_dwell: { duration: 1s }, exit: { holds: c, to: manual } }\n  stop: {}\n  manual: {}\n";
+        let src = "modes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    min_dwell: { duration: { min: 8s, max: 15s }, param: h.t, source: requirement }\n    advance: { holds: margin }\n    exit: { holds: driver, to: manual }\n  hold:\n    requires: [steer]\n    requires_lost: [hpc]\n    min_dwell: 2s\n  side: { requires_lost: [a, b], min_dwell: { duration: 1s }, exit: { holds: c, to: manual } }\n  stop: {}\n  manual: {}\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nmodes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    dwell: { min: 8s, max: 15s, param: h.t, source: requirement }\n    transitions: [{ to: manual, guard: { holds: driver } }, { to: hold, guard: { holds: margin } }]\n  hold:\n    requires: [steer, { lost: hpc }]\n    dwell: { min: 2s }\n  side: { requires: [{ lost: a }, { lost: b }], dwell: { min: 1s }, transitions: [{ to: manual, guard: { holds: c } }] }\n  stop: {}\n  manual: {}\n",
+            "modes:\n  driving: { requires: [cam], fallback: [takeover, hold, stop] }\n  takeover:\n    requires: [cam]\n    dwell: { min: 8s, max: 15s, param: h.t, source: requirement }\n    transitions: [{ to: manual, guard: { holds: driver } }, { to: hold, guard: { holds: margin } }]\n  hold:\n    requires: [steer, { lost: hpc }]\n    dwell: { min: 2s }\n  side: { requires: [{ lost: a }, { lost: b }], dwell: { min: 1s }, transitions: [{ to: manual, guard: { holds: c } }] }\n  stop: {}\n  manual: {}\n",
             "{:?}",
             m.skipped
         );
@@ -5547,7 +5561,7 @@ nodes:
     /// the next level, are left for a hand edit.
     #[test]
     fn a_transition_the_file_cannot_tell_apart_is_left() {
-        let src = "version: 1\nmodes:\n  a: { fallback: [t, x] }\n  b: { fallback: [t, y] }\n  t:\n    min_dwell: 2s\n    advance: { holds: m }\n  u:\n    min_dwell: 2s\n    exit: { holds: m, to: v }\n  c: { fallback: [u, v] }\n  x: {}\n  y: {}\n  v: {}\n";
+        let src = "modes:\n  a: { fallback: [t, x] }\n  b: { fallback: [t, y] }\n  t:\n    min_dwell: 2s\n    advance: { holds: m }\n  u:\n    min_dwell: 2s\n    exit: { holds: m, to: v }\n  c: { fallback: [u, v] }\n  x: {}\n  y: {}\n  v: {}\n";
         let m = run(src);
         assert!(
             m.edits
@@ -5571,7 +5585,7 @@ nodes:
     /// nothing is written.
     #[test]
     fn a_contract_reservation_is_reported_not_moved() {
-        let src = "version: 1\nnodes:\n  n:\n    sub:\n      a: { budget: 2ms, budget_period: 100ms }\n    srv:\n      t: { max_response: 5ms, budget: 1ms, budget_period: 20ms }\n";
+        let src = "nodes:\n  n:\n    sub:\n      a: { budget: 2ms, budget_period: 100ms }\n    srv:\n      t: { max_response: 5ms, budget: 1ms, budget_period: 20ms }\n";
         let m = run(src);
         assert!(!m.changed(), "{:?}", m.edits);
         assert_eq!(m.skipped.len(), 2, "{:?}", m.skipped);
@@ -5596,11 +5610,11 @@ nodes:
     /// entry to write.
     #[test]
     fn contract_realization_is_moved_out() {
-        let src = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop, mechanism: diagnostics } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop, mechanism: timer } }\n        miss: { max: 1, in: 10, action: skip_next }\nevent_chains:\n  e2e:\n    trigger: { input: [a] }\n    output: [b]\n    max_latency: 9ms\n    miss: { action: abort }\n";
+        let src = "nodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop, mechanism: diagnostics } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop, mechanism: timer } }\n        miss: { max: 1, in: 10, action: skip_next }\nevent_chains:\n  e2e:\n    trigger: { input: [a] }\n    output: [b]\n    max_latency: 9ms\n    miss: { action: abort }\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n        miss: { max: 1, in: 10 }\nevent_chains:\n  e2e:\n    trigger: { input: [a] }\n    output: [b]\n    max_latency: 9ms\n"
+            "nodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n        miss: { max: 1, in: 10 }\nevent_chains:\n  e2e:\n    trigger: { input: [a] }\n    output: [b]\n    max_latency: 9ms\n"
         );
         assert!(
             m.skipped
@@ -5628,11 +5642,11 @@ nodes:
     /// in one flow mapping are removed in one edit.
     #[test]
     fn contract_realization_block_and_shared_flow() {
-        let src = "version: 1\nnodes:\n  h:\n    sub:\n      scan:\n        fault_reaction:\n          on: omission\n          reaction: stop\n          mechanism: diagnostics   # gone\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop, mechanism: timer, early: { after: 2ms } } }\n";
+        let src = "nodes:\n  h:\n    sub:\n      scan:\n        fault_reaction:\n          on: omission\n          reaction: stop\n          mechanism: diagnostics   # gone\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop, mechanism: timer, early: { after: 2ms } } }\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nnodes:\n  h:\n    sub:\n      scan:\n        fault_reaction:\n          on: omission\n          reaction: stop\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n"
+            "nodes:\n  h:\n    sub:\n      scan:\n        fault_reaction:\n          on: omission\n          reaction: stop\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n"
         );
         assert_eq!(m.platform.len(), 3, "{:?}", m.platform);
     }
@@ -5641,7 +5655,7 @@ nodes:
     /// `realization:`, merged into one it has, refused on a conflict.
     #[test]
     fn platform_entries_merge_into_a_platform_file() {
-        let src = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop, mechanism: diagnostics } }\n";
+        let src = "nodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop, mechanism: diagnostics } }\n";
         let m = run(src);
         let (out, changed) =
             merge_platform_entries("priority_assignment: manual\n", &m.platform).unwrap();
@@ -5671,11 +5685,11 @@ nodes:
     /// in block and flow form, quoted or not; other ids are left.
     #[test]
     fn an_acknowledged_old_rule_id_is_rewritten() {
-        let src = "version: 1\nacknowledged:\n  - rule: severity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"severity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.window, reason: w }\n";
+        let src = "acknowledged:\n  - rule: severity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"severity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.window, reason: w }\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\ndeviations:\n  - rule: integrity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"integrity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.dwell, reason: w }\n"
+            "deviations:\n  - rule: integrity-scale-conflict\n    at: integrity_levels\n    reason: kept\n  - { rule: \"integrity-unknown\", at: x, reason: y }\n  - { rule: reaction-unguarded, at: modes.m.dwell, reason: w }\n"
         );
         assert_eq!(m.edits.len(), 4, "{:?} {:?}", m.edits, m.skipped);
         assert!(!run(&m.output).changed());
@@ -5685,11 +5699,11 @@ nodes:
     /// inline include, beside `use-implicit` which reads either spelling.
     #[test]
     fn n1_renames_severity_to_integrity() {
-        let src = "version: 1\nuse: { iso26262: \"^1\" }\nseverity_levels: [QM, ASIL_A, ASIL_B, ASIL_C, ASIL_D]\nhazards:\n  h:\n    severity: ASIL_B   # kept\nincludes:\n  sub:\n    use: { iso26262: \"^1\" }\n    hazards:\n      g: { severity: QM }\n";
+        let src = "use: { iso26262: \"^1\" }\nseverity_levels: [QM, ASIL_A, ASIL_B, ASIL_C, ASIL_D]\nhazards:\n  h:\n    severity: ASIL_B   # kept\nincludes:\n  sub:\n    use: { iso26262: \"^1\" }\n    hazards:\n      g: { severity: QM }\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "version: 1\nuse: { iso26262: \"^1\" }\nintegrity_levels: [QM, ASIL_A, ASIL_B, ASIL_C, ASIL_D]\nhazards:\n  h:\n    integrity: ASIL_B   # kept\nincludes:\n  sub:\n    use: { iso26262: \"^1\" }\n    hazards:\n      g: { integrity: QM }\n"
+            "use: { iso26262: \"^1\" }\nintegrity_levels: [QM, ASIL_A, ASIL_B, ASIL_C, ASIL_D]\nhazards:\n  h:\n    integrity: ASIL_B   # kept\nincludes:\n  sub:\n    use: { iso26262: \"^1\" }\n    hazards:\n      g: { integrity: QM }\n"
         );
         assert!(
             m.edits.iter().all(|e| e.rewrite == "severity-integrity"),
@@ -5713,7 +5727,7 @@ nodes:
             again.output
         );
         // Both spellings: the parser refuses it, migrate leaves it.
-        let both = "version: 1\nhazards:\n  h:\n    severity: QM\n    integrity: QM\n";
+        let both = "hazards:\n  h:\n    severity: QM\n    integrity: QM\n";
         let m = run(both);
         assert!(m.edits.iter().all(|e| e.rewrite != "severity-integrity"));
         assert!(

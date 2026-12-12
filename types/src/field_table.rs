@@ -376,7 +376,6 @@ const fn alias(key: &'static str, context: Context, canonical: &'static str) -> 
     }
 }
 
-#[allow(dead_code)] // the next move's
 const fn deprecated(
     key: &'static str,
     context: Context,
@@ -421,11 +420,12 @@ const fn safety(f: Field) -> Field {
 /// keys.
 pub const FIELDS: &[Field] = &[
     // ── manifest ──
-    live(
+    deprecated(
         "version",
         Context::Manifest,
-        Kind::Meta,
-        "Manifest format version. Absent means 1.",
+        "`rlm:`",
+        "Manifest format version, read by nothing; `rlm:` names the grammar. \
+         Deprecated in v0.3.42 (register K27): `migrate` deletes it.",
     ),
     live(
         "use",
@@ -2250,7 +2250,7 @@ fn render_bounds() -> String {
 /// stays deprecated past its schedule (`rule_names::overdue`): the five
 /// aliases v0.3.15 removed had been "removed in the next grammar release"
 /// since v0.1.59 and v0.1.60.
-pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[];
+pub const DEPRECATED_IN: &[(Context, &str, &str)] = &[(Context::Manifest, "version", "0.3.42")];
 
 /// Deprecations no row can carry, because the key stays live in another use
 /// (play_launch phase 104 S1: value- and rule-level deprecations are where

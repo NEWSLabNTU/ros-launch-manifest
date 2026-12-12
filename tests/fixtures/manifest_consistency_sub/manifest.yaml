@@ -1,6 +1,5 @@
 # Subscriber side of a cross-scope topic.
 # Declares matching type (consistency rule allows this).
-version: 1
 
 nodes:
   consumer:

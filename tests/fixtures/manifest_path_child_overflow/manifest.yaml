@@ -1,5 +1,4 @@
 # Child scope with the same path boundaries but LARGER budget — overflow.
-version: 1
 
 event_chains:
   pipeline:

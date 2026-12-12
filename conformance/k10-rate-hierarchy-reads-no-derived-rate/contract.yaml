@@ -5,7 +5,6 @@
 # topic's source is aperiodic, so its written 500 Hz is the author's
 # assumption, and a 100 Hz promise on it is the contradiction the rule exists
 # for.
-version: 1
 nodes:
   timed:
     pub: { out: { min_rate: 50Hz } }

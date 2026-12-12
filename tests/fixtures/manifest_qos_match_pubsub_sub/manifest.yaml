@@ -4,7 +4,6 @@
 # `reliable` reliability via a per-endpoint override; the matching
 # publisher in the sibling scope offers `best_effort`. The cross-scope
 # qos-match check should report this as an error after merge.
-version: 1
 
 nodes:
   perception:

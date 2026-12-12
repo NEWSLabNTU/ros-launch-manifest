@@ -6,7 +6,6 @@
 # and both sides are declared in different files — which for a lease is the
 # normal case: the party that asserts and the party that times out are
 # rarely in one launch file.
-version: 1
 
 nodes:
   heartbeat:

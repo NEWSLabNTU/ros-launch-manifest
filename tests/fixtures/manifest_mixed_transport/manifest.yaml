@@ -22,7 +22,6 @@
 # The override reflects deployment reality (lidar collocated with fusion
 # while camera arrives over a network bridge). Without it the budget
 # would be inflated by 10ms of phantom transport.
-version: 1
 
 links:
   in_process: { max_transport: { duration: 0ms, source: requirement } }

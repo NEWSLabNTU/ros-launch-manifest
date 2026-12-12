@@ -8,7 +8,6 @@
 #   source: autoware_universe/control/autoware_vehicle_cmd_gate/src/vehicle_cmd_gate.cpp
 #   source: autoware_universe/control/autoware_vehicle_cmd_gate/src/vehicle_cmd_gate.hpp
 #   launch: /opt/autoware/1.5.0/share/tier4_control_launch/launch/control.launch.xml (line 93+)
-version: 1
 
 nodes:
   # Selects between auto / external / emergency control commands and applies

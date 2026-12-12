@@ -8,7 +8,6 @@
 #   [error]   drop-sanity        — drop count N > window W (or other sanity issues)
 #   [warning] scope-budget       — scope latency may be less than sum of node latencies
 #   [warning] wiring             — path endpoint not wired by any topic
-version: 1
 
 nodes:
   slow_driver:

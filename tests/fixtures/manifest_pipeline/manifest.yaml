@@ -5,7 +5,6 @@
 # - Relative (`cropped_points`): resolved against scope ns at check time.
 # - Absolute (`/sensing/lidar/pointcloud`): unchanged, references topics
 #   from a different subsystem.
-version: 1
 
 nodes:
   cropbox:

@@ -1,6 +1,5 @@
 # Register K1: `drop: { max: 1, in: 5 }` bounds every window of 5 consecutive messages.
 # Losses 5 and 10 never share a window of 5: the bound holds.
-version: 1
 nodes:
   p: { pub: { out: {} } }
   s: { sub: { in: {} } }

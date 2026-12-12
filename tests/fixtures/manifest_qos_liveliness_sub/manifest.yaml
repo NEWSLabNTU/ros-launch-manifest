@@ -4,7 +4,6 @@
 # `manual_by_topic` liveliness and declares the publisher dead after 200ms;
 # the publisher in the sibling scope offers `automatic` and asserts only
 # every 500ms. The cross-scope qos-match check must report both.
-version: 1
 
 nodes:
   watchdog:

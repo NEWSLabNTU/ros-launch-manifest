@@ -2,7 +2,6 @@
 # activations: an activation misses when no output carrying its stamp
 # follows within `max_latency`, late or never.
 # One late activation (30 ms) in ten: within one in five.
-version: 1
 nodes:
   a: { pub: { out: {} } }
   b:

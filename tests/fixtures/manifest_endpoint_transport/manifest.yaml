@@ -28,7 +28,6 @@
 #
 # Each scope path's budget is its correct total exactly, so a fixture that
 # fits is the only one that is right.
-version: 1
 
 links:
   in_process: { max_transport: { duration: 0ms, source: requirement } }

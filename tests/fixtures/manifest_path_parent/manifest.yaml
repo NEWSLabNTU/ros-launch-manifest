@@ -1,5 +1,4 @@
 # Parent scope with E2E path budget.
-version: 1
 
 event_chains:
   pipeline:

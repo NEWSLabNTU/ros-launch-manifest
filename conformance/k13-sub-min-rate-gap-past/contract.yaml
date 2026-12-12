@@ -3,7 +3,6 @@
 # transport variation. A target states transport only as its measured
 # maximum, which bounds the variation (transport is never negative).
 # A 109 ms gap is past 100 + 5 + 3 ms.
-version: 1
 links:
   ser: { max_transport: 5ms }
 nodes:

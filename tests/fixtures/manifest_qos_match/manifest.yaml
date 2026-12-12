@@ -9,7 +9,6 @@
 # It also includes one clean topic with the canonical "deliver to late
 # joiners" pattern (reliable + transient_local + keep_last + depth: 1)
 # to verify that legitimate combinations don't trigger warnings.
-version: 1
 
 nodes:
   publisher_ok:

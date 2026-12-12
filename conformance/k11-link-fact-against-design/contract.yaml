@@ -1,5 +1,4 @@
 # Register K11: a link is judged per target, against what that target measured.
-version: 1
 links:
   ser: { max_transport: 5ms }
 nodes:

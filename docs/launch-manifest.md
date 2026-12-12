@@ -1097,7 +1097,6 @@ launch tree. Each scope only references its own nodes in endpoint lists.
 ```yaml
 # tier4_perception_launch/tracking.contract.yaml
 # scope ns (from launch tree): /perception/object_recognition/tracking
-version: 1
 
 nodes:
   multi_object_tracker:
@@ -1119,7 +1118,6 @@ topics:
 ```yaml
 # tier4_perception_launch/prediction.contract.yaml
 # scope ns (from launch tree): /perception/object_recognition/prediction
-version: 1
 
 nodes:
   map_based_prediction:
@@ -1153,7 +1151,6 @@ topics:
 ```yaml
 # tier4_perception_launch/perception.contract.yaml
 # scope ns (from launch tree): /perception/object_recognition
-version: 1
 # The child scopes (tracking, prediction) come from the launch tree's
 # <include>s; each has its own contract file beside its launch file.
 
@@ -1186,7 +1183,6 @@ validator gated by a boolean launch arg:
 ```yaml
 # tier4_control_launch/control.contract.yaml
 # scope ns (from launch tree): /control
-version: 1
 
 args:
   launch_validator:
@@ -1376,7 +1372,6 @@ manifest:
 #   ns: /perception/object_recognition/tracking
 #   parent: perception.yaml
 #   args: { ... }
-version: 1
 
 nodes: { ... }
 topics: { ... }
@@ -2452,7 +2447,6 @@ silence on it.
   `description:`.
 
 ```yaml
-version: 1
 capabilities:
   pose_estimation: { all_of: [/loc/ndt, /loc/gnss] }
   trajectory: [/planning/trajectory]
@@ -2623,7 +2617,6 @@ last is not core grammar: `entry_speed`, `decel` and `jerk` are keys of the
 bundled extension `vehicle.braking`, which the contract names in `use:`.
 
 ```yaml
-version: 1
 use: { vehicle.braking: "^1" }
 capabilities:
   hpc_alive: [/system/operation_mode/availability]

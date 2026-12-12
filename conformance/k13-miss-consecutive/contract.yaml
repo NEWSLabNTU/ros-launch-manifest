@@ -2,7 +2,6 @@
 # activations: an activation misses when no output carrying its stamp
 # follows within `max_latency`, late or never.
 # Two consecutive activations with no output break max_consecutive 1.
-version: 1
 nodes:
   a: { pub: { out: {} } }
   b:

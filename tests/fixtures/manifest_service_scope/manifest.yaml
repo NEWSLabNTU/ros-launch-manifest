@@ -4,7 +4,6 @@
 # Pattern: mission_planner (server) + route_selector (client) in same scope.
 # Topics for intra-container communication. Service clients proxy through
 # route_selector. Full scope interface with pub/sub/srv/cli.
-version: 1
 
 nodes:
   mission_planner:

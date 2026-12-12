@@ -1,6 +1,5 @@
 # Publisher side of a cross-scope topic.
 # Declares full contract (type + rate).
-version: 1
 
 nodes:
   source:

@@ -5,7 +5,6 @@ args:
   output_topic:
   node_enabled:
 
-version: 1
 
 nodes:
   processor:

@@ -1,6 +1,5 @@
 # Register K10: where nothing derives a rate (an external publisher), the
 # written rate is the author's assumption, and a rule reads it.
-version: 1
 nodes:
   fuse:
     sub: { a: {}, b: {} }

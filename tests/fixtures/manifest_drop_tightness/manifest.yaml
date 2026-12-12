@@ -7,7 +7,6 @@
 #
 # e2e permits 5 / 100 (5%): `filtered` (1%) fits, `tracks` (8%) does not.
 # `side` permits 20 / 100 but is not on the route, so it is not compared.
-version: 1
 
 nodes:
   filter:
