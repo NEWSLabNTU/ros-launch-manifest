@@ -1,13 +1,13 @@
 # Shared timing analysis: what rlm owns, and what each realizer owns
 
-**Status (2026-12-12): questions 1 to 6 signed off by both realizers; section 11 signed off by play_launch,
-pending nano-ros. Joint note between nano-ros and play_launch; nothing implemented.**
+**Status (2026-12-12): questions 1 to 9 signed off by both realizers. Joint note between nano-ros and
+play_launch; nothing implemented.**
 Sign-off: each realizer's maintainer reviews it, and a sign-off counts only once the user approves it in
 that realizer's session. Until both are recorded below, no code moves.
 
 | Realizer | Reviewer | Sign-off |
 | --- | --- | --- |
-| nano-ros (RTOS) | nros 241 | **signed off by the user, 2026-12-11** (at 6f6bce1) |
+| nano-ros (RTOS) | nros 241 | **signed off by the user, 2026-12-11** (questions 1 to 6, at 6f6bce1); **2026-12-12** (questions 7 to 9, at e041510) |
 | play_launch (Linux) | the play_launch session (play 118) | **signed off by the user, 2026-12-12** (questions 1 to 9, at f5de540) |
 
 Origin:
@@ -346,3 +346,5 @@ affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
   play_launch agrees with questions 7 to 9 in shape; its sign-off is with its user.
 - 2026-12-12: play_launch signed off by the user, on questions 1 to 9 (at f5de540). Questions 1 to 6 now
   carry both realizers' sign-off. Section 11 (questions 7 to 9) still needs nano-ros's.
+- 2026-12-12: nano-ros signed off by the user, on section 11 (questions 7 to 9, at e041510). All nine
+  questions now carry both realizers' sign-off.
