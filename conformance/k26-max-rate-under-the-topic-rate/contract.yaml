@@ -1,0 +1,13 @@
+# Register K26: max_rate bounds the endpoint's rate from above, against the
+# topic's rate (the derived one where a timer produces it). The 50 Hz timer
+# publishes faster than the subscriber's 20 Hz bound.
+nodes:
+  src:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 50Hz } }, output: [out] }
+  ekf:
+    sub:
+      in: { max_rate: 20Hz }
+topics:
+  data: { type: t, pub: [src/out], sub: [ekf/in] }

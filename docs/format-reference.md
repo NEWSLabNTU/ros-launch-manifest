@@ -67,7 +67,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `min_rate_hz` |  | core | **removed** | Renamed `min_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`min_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
 | `min_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21. |
 | `max_rate_hz` |  | core | **removed** | Renamed `max_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`max_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `max_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Upper bound on this endpoint's rate. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
+| `max_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Upper bound on this endpoint's long-run rate, judged against the topic's rate, derived where a timer produces it (`rate-hierarchy`; a publisher's only when it is the topic's one publisher). A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
 | `max_age` | requirement | core |  | Subscriber: maximum data age at receive (now - header.stamp). |
 | `max_age_ms` |  | core | **removed** | Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 | `state` |  | core | **removed** | Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N6): write `sampled: true`, the communication semantics of cause-effect chain analysis (the input is read when the path runs, not a trigger). `play_launch migrate <contract> --write` rewrites it. |
@@ -231,7 +231,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `lifespan` | design | core |  | How long a message stays valid after publication. |
 | `lifespan_ms` |  | core | **removed** | Removed in phase 70 — write `lifespan: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 | `liveliness` | design | core |  | automatic | manual_by_topic | system_default | best_available, or `$(var <arg>)` naming an arg whose `choices:` are among them. |
-| `deadline` | design | core |  | QoS deadline between consecutive messages. |
+| `deadline` | design | core |  | QoS deadline between consecutive messages: offered by a publisher, requested by a subscriber, whose miss DDS reports as the fault class `late`. Checked pub against sub by `qos-match` (offered <= requested, since v0.3.43). |
 | `lease_duration` | design | core |  | Liveliness lease: how often a publisher must assert it is alive. Checked pub against sub by `qos-match`. |
 
 ## `miss`

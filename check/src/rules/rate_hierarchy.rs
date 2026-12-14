@@ -32,8 +32,17 @@ impl ValidationRule for RateHierarchyRule {
 
     fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
         let rates = crate::rates::assumed_rates(manifest);
+        let effective = crate::rates::topic_rates(manifest);
         for (topic_name, topic) in &manifest.topics {
             check_on_demand(self.id(), topic_name, topic, manifest, ctx);
+            // Upper bounds read the rate the topic carries: derived where
+            // the manifest determines it, else the written one (register
+            // K26). A derived rate above a declared ceiling is the
+            // contradiction itself; unlike a lower bound, no derived rate
+            // makes a ceiling loose rather than wrong.
+            if let Some(Some(rate)) = effective.get(topic_name) {
+                check_upper_bounds(self.id(), topic_name, topic, *rate, manifest, ctx);
+            }
             let topic_rate = match rates.get(topic_name).copied() {
                 Some(r) => r,
                 None => continue,
@@ -74,39 +83,52 @@ impl ValidationRule for RateHierarchyRule {
                         ),
                     );
             }
+        }
+    }
+}
 
-            // Upper bounds. A publisher cannot drive a topic faster than it
-            // declares it can publish; a subscriber cannot drain one faster
-            // than it declares it can consume.
-            for pub_ref in &topic.publishers {
-                if let Some(max) = resolve_endpoint(pub_ref, manifest, |n| &n.publishers)
-                    .and_then(|p| p.max_rate_hz.hz())
-                    && topic_rate > max
-                {
-                    ctx.error(
-                        self.id(),
-                        &format!("topics.{topic_name}"),
-                        format!(
-                            "topic rate ({topic_rate} Hz) > publisher '{pub_ref}' max_rate ({max} Hz)"
-                        ),
-                    );
-                }
-            }
-            for sub_ref in &topic.subscribers {
-                if let Some(max) = resolve_endpoint(sub_ref, manifest, |n| &n.subscribers)
-                    .and_then(|p| p.max_rate_hz.hz())
-                    && topic_rate > max
-                {
-                    ctx.error(
-                        self.id(),
-                        &format!("topics.{topic_name}"),
-                        format!(
-                            "topic rate ({topic_rate} Hz) > subscriber '{sub_ref}' max_rate \
-                             ({max} Hz) — it will be overrun regardless of scheduling"
-                        ),
-                    );
-                }
-            }
+/// `max_rate` (contract-semantics.md 4.3): a subscriber cannot drain a topic
+/// faster than it declares it can consume, and a publisher cannot publish
+/// faster than it declares. A publisher's own rate is the topic's only when
+/// it is the topic's one publisher (with several, the topic carries their
+/// sum), so a publisher's ceiling is judged only there.
+fn check_upper_bounds(
+    rule_id: &str,
+    topic_name: &str,
+    topic: &ros_launch_manifest_types::TopicDecl,
+    topic_rate: f64,
+    manifest: &Manifest,
+    ctx: &mut CheckContext,
+) {
+    for pub_ref in topic
+        .publishers
+        .iter()
+        .filter(|_| topic.publishers.len() == 1)
+    {
+        if let Some(max) =
+            resolve_endpoint(pub_ref, manifest, |n| &n.publishers).and_then(|p| p.max_rate_hz.hz())
+            && topic_rate > max
+        {
+            ctx.error(
+                rule_id,
+                &format!("topics.{topic_name}"),
+                format!("topic rate ({topic_rate} Hz) > publisher '{pub_ref}' max_rate ({max} Hz)"),
+            );
+        }
+    }
+    for sub_ref in &topic.subscribers {
+        if let Some(max) =
+            resolve_endpoint(sub_ref, manifest, |n| &n.subscribers).and_then(|p| p.max_rate_hz.hz())
+            && topic_rate > max
+        {
+            ctx.error(
+                rule_id,
+                &format!("topics.{topic_name}"),
+                format!(
+                    "topic rate ({topic_rate} Hz) > subscriber '{sub_ref}' max_rate \
+                     ({max} Hz) — it will be overrun regardless of scheduling"
+                ),
+            );
         }
     }
 }

@@ -1,0 +1,13 @@
+# Register K26: qos.deadline is the DDS deadline period, matched offered <=
+# requested. The publisher offers a message every 200 ms; the subscriber
+# requests one every 100 ms, so DDS never matches the pair. The lease pair
+# (100 ms offered, 100 ms requested) matches.
+nodes:
+  p:
+    pub:
+      out: { qos: { deadline: 200ms, liveliness: manual_by_topic, lease_duration: 100ms } }
+  s:
+    sub:
+      in: { qos: { deadline: 100ms, liveliness: manual_by_topic, lease_duration: 100ms } }
+topics:
+  t: { type: t, pub: [p/out], sub: [s/in] }

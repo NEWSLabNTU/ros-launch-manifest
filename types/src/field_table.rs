@@ -677,7 +677,7 @@ pub const FIELDS: &[Field] = &[
         "max_rate",
         Context::Endpoint,
         Kind::ByEndpoint,
-        "Upper bound on this endpoint's rate. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21.",
+        "Upper bound on this endpoint's long-run rate, judged against the topic's rate, derived where a timer produces it (`rate-hierarchy`; a publisher's only when it is the topic's one publisher). A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21.",
     ),
     live(
         "max_age",
@@ -1264,7 +1264,7 @@ pub const FIELDS: &[Field] = &[
         "deadline",
         Context::Qos,
         Kind::Design,
-        "QoS deadline between consecutive messages.",
+        "QoS deadline between consecutive messages: offered by a publisher, requested by a subscriber, whose miss DDS reports as the fault class `late`. Checked pub against sub by `qos-match` (offered <= requested, since v0.3.43).",
     ),
     live(
         "lease_duration",

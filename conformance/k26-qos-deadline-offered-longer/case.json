@@ -1,0 +1,2 @@
+{ "register": "K26", "rules": ["qos-match"],
+  "expect": [{ "rule": "qos-match", "path": "topics.t" }] }

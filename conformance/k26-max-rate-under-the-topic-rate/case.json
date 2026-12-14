@@ -1,0 +1,2 @@
+{ "register": "K26", "rules": ["rate-hierarchy"],
+  "expect": [{ "rule": "rate-hierarchy", "path": "topics.data" }] }

@@ -60,9 +60,10 @@ trace that satisfies the formula and one that breaks it.
 
 Monitored since: `paths.max_jitter`, `arrival_curve` and `min_interarrival`,
 (v0.3.40) `sub.min_rate` and an event chain's `miss` window, and (v0.3.42)
-`fault_reaction.within` (K31). Decided static-only: `modes.dwell`, its ceiling
-since v0.3.42 too, an event chain's `drop`, a server's `min_interarrival`
-(K21) and `external.on_silence.after` (K27), and `transitions[].guard.holds` (K29, K30: no topic carries
+`fault_reaction.within` (K31), an event chain's `drop` and a server's
+`min_interarrival` (K21) and `external.on_silence.after` (K27). Decided
+static-only: `modes.dwell`, its ceiling since v0.3.42 too, and
+`transitions[].guard.holds` (K29, K30: no topic carries
 the system's mode, so neither `enter(M)` nor `move(M, M')` is observable on
 Linux), and a node path's
 `miss` on Linux (rcl hooks see neither a timer's tick nor a take that

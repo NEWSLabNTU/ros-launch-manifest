@@ -223,9 +223,80 @@ pub fn compatible(field: QosField, offered: &str, requested: &str) -> Result<Mat
     }
 }
 
+/// A QoS period one side of a pair offers longer than the other requests.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeriodMismatch {
+    /// `deadline` or `lease_duration`.
+    pub key: &'static str,
+    pub offered_ms: f64,
+    pub requested_ms: f64,
+}
+
+impl PeriodMismatch {
+    /// What the mismatch means for the pair, naming both endpoints.
+    pub fn message(&self, topic: &str, publisher: &str, subscriber: &str) -> String {
+        let (o, r) = (self.offered_ms, self.requested_ms);
+        match self.key {
+            "deadline" => format!(
+                "incompatible QoS on topic '{topic}' field 'deadline': pub '{publisher}' \
+                 offers a message every {o:.2}ms, sub '{subscriber}' requests one every \
+                 {r:.2}ms"
+            ),
+            _ => format!(
+                "incompatible QoS on topic '{topic}' field 'lease_duration': pub \
+                 '{publisher}' asserts every {o:.2}ms, sub '{subscriber}' declares it \
+                 dead after {r:.2}ms"
+            ),
+        }
+    }
+}
+
+/// The DDS offered <= requested match on the two QoS periods, `deadline`
+/// and `lease_duration` (contract-semantics.md 4.3): a publisher offering a
+/// longer period than a subscriber requests is not matched by DDS. A side
+/// that states no period is not compared. One copy for both layers: rlm's
+/// `qos-match` and the resolver's cross-scope one.
+pub fn period_mismatches(
+    offered: &crate::QosDecl,
+    requested: &crate::QosDecl,
+) -> Vec<PeriodMismatch> {
+    [
+        ("deadline", offered.deadline, requested.deadline),
+        (
+            "lease_duration",
+            offered.lease_duration,
+            requested.lease_duration,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(key, o, r)| {
+        let (o, r) = (o?.as_millis_f64(), r?.as_millis_f64());
+        (o > r).then_some(PeriodMismatch {
+            key,
+            offered_ms: o,
+            requested_ms: r,
+        })
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_longer_offered_period_is_refused_and_an_equal_one_matches() {
+        let q = |deadline: Option<f64>, lease: Option<f64>| crate::QosDecl {
+            deadline: deadline.map(crate::duration::Duration::from_millis_f64),
+            lease_duration: lease.map(crate::duration::Duration::from_millis_f64),
+            ..Default::default()
+        };
+        let m = period_mismatches(&q(Some(200.0), Some(100.0)), &q(Some(100.0), Some(100.0)));
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].key, "deadline");
+        assert!(m[0].message("t", "p/o", "s/i").contains("every 200.00ms"));
+        assert!(period_mismatches(&q(Some(100.0), None), &q(None, Some(5.0))).is_empty());
+    }
 
     #[test]
     fn the_sets_are_the_ros_2_values() {

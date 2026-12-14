@@ -6,6 +6,39 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.43 - 2026-12-14
+
+F6, register K26 and K16: every key a rule or monitor judges has a
+definition. GRAMMAR_VERSION 0.3.43. Workspace version unchanged: the API
+only grows (`qos::period_mismatches`, `qos::PeriodMismatch`).
+
+What each consumer does at its bump:
+- match `deadline` and `lease_duration` across scopes with
+  `qos::period_mismatches`, as `qos-match` now does;
+- judge a `max_rate` against the topic's derived rate where its merged graph
+  has one.
+
+- **Definitions (K26).** contract-semantics.md 4.3 defines a node path's
+  `max_latency`, `max_rate`, a server's `max_response`, a client's
+  `timeout` and `on_timeout` (with `retry`), both `sync:` forms, the QoS
+  `deadline` and `lease_duration`, a mode's `within` and a bound's
+  `supervise`, and the safety model's relations: the fault classes of
+  `on:`, the predicates of `when:` and `commands:`, a mode's availability
+  (`requires:`) and its `fallback:`. Cases `k26-*`.
+- **`qos-match` matches `deadline`.** DDS refuses a pair whose publisher
+  offers a longer deadline than its subscriber requests, as it does for the
+  lease; the rule checked only the lease. Both now go through one function,
+  `qos::period_mismatches`.
+- **`rate-hierarchy` judges `max_rate` against a derived rate.** A ceiling
+  was compared only with a written topic rate, so a 50 Hz timer feeding a
+  subscriber declared `max_rate: 20Hz` passed. Unlike a lower bound, a
+  derived rate never makes a ceiling loose. A publisher's ceiling is judged
+  only on a topic it publishes alone, since the topic carries the sum of
+  its publishers.
+- **`max_age` implies no liveness bound (K16).** It bounds received
+  messages; only a subscriber with a `fault_reaction` judges silence and is
+  a hazard's detector. play_launch conforms; nano-ros's half is open.
+
 ## v0.3.42 - 2026-12-12
 
 F6, the contract-semantics register's open entries (K14 to K33).

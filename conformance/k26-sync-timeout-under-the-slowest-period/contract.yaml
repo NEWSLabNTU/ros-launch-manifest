@@ -1,0 +1,20 @@
+# Register K26: a timeout_any synchroniser's sync.timeout must span the
+# slowest input's period, or the window always closes before that input can
+# arrive. The 2 Hz input has a 500 ms period; the timeout is 100 ms.
+nodes:
+  x:
+    pub: { a: {}, b: {} }
+    paths:
+      fast: { trigger: { timer: { rate: 10Hz } }, output: [a] }
+      slow: { trigger: { timer: { rate: 2Hz } }, output: [b] }
+  fuse:
+    sub: { a: {}, b: {} }
+    pub: { out: {} }
+    paths:
+      main:
+        trigger: { input: [a, b] }
+        sync: { policy: timeout_any, timeout: 100ms }
+        output: [out]
+topics:
+  ta: { type: t, pub: [x/a], sub: [fuse/a] }
+  tb: { type: t, pub: [x/b], sub: [fuse/b] }

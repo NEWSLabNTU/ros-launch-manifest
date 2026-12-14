@@ -254,24 +254,20 @@ fn check_compat_pair(
         }
     }
 
-    // The lease is the fault-detection interval: the subscriber declares how
-    // long it will wait before it treats the publisher as dead, and the
-    // publisher declares how often it promises to assert. DDS matches only
-    // when offered <= requested; a publisher asserting less often than the
-    // subscriber's lease is exactly a publisher the subscriber will
-    // periodically declare dead.
-    if let (Some(pub_lease), Some(sub_lease)) = (pub_qos.lease_duration, sub_qos.lease_duration)
-        && pub_lease.as_millis_f64() > sub_lease.as_millis_f64()
-    {
+    // The two QoS periods (contract-semantics.md 4.3): DDS matches a pair
+    // only when the publisher offers no longer a `deadline` or
+    // `lease_duration` than the subscriber requests. A publisher asserting
+    // less often than the subscriber's lease is one the subscriber will
+    // periodically declare dead; one offering a longer deadline is one it
+    // will never match.
+    for m in ros_launch_manifest_types::qos::period_mismatches(pub_qos, sub_qos) {
         ctx.error(
             rule_id,
             &path,
-            format!(
-                "incompatible QoS on topic '{topic_name}' field 'lease_duration': pub \
-                 '{pub_node}/{pub_ep}' asserts every {:.2}ms, sub '{sub_node}/{sub_ep}' \
-                 declares it dead after {:.2}ms",
-                pub_lease.as_millis_f64(),
-                sub_lease.as_millis_f64()
+            m.message(
+                topic_name,
+                &format!("{pub_node}/{pub_ep}"),
+                &format!("{sub_node}/{sub_ep}"),
             ),
         );
     }
