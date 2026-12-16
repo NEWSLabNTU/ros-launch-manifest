@@ -288,3 +288,32 @@ fn a_power_beyond_the_encoding_is_unknown_not_a_guess() {
     };
     assert!(why.contains("beyond the encoding"), "{why}");
 }
+
+/// v0.3.46: every query keeps its timeout. A jerk-limited stopping distance
+/// (a cube and a square root) ran Z3 4.8's nonlinear engine for minutes
+/// after its interrupt on `decreasing in nominal_decel`; such a query is
+/// abandoned, and the claim is unknown, never hung and never refuted.
+#[test]
+fn a_query_z3_does_not_stop_keeps_its_timeout() {
+    let opts = Options {
+        timeout_ms: 1000,
+        ..Options::default()
+    };
+    let start = std::time::Instant::now();
+    let src = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/timeout/stop_ftti.rlx"),
+    )
+    .unwrap();
+    let claims = prove_text(&src, &opts);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(60), "{took:?}");
+    let v = verdicts(&claims);
+    let reports: Vec<String> = claims.iter().map(Claim::report).collect();
+    assert_eq!(v.len(), 3, "{reports:?}");
+    assert_eq!(
+        v[0],
+        ("hazard.ftti: increasing in stop_margin".into(), "proved"),
+        "{reports:?}"
+    );
+    assert!(v.iter().all(|(_, r)| *r != "refuted"), "{v:?}");
+}

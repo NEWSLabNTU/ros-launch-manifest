@@ -295,7 +295,7 @@ pub fn prove(checked: &Checked, item: &ItemRef, opts: &Options) -> Vec<Claim> {
                     sizes,
                     opts,
                 };
-                let (verdict, holds_on) = p.run();
+                let (verdict, holds_on) = run_isolated(&p);
                 if verdict != Verdict::Proved {
                     claim.tables = describe(sizes, false);
                     claim.verdict = verdict;
@@ -1176,9 +1176,15 @@ impl Problem<'_> {
         // Nonlinear real arithmetic: the default solver's arithmetic theory
         // gave up as incomplete on rail's distance sum, which nlsat decides.
         let solver = Solver::new_for_logic(ctx, "QF_NRA").unwrap_or_else(|| Solver::new(ctx));
-        let mut p = Params::new(ctx);
-        p.set_u32("timeout", timeout_ms);
-        solver.set_params(&p);
+        // Not in a forked child: Z3's `timeout` runs on a pool of timer
+        // threads, and a child has none of the parent's, so a timer taken
+        // from the pool never returns it and the solver waits on it forever.
+        // There `bounded`'s interrupt and the parent's kill are the timeout.
+        if CHILD_PIPE.with(|c| c.get()).is_none() {
+            let mut p = Params::new(ctx);
+            p.set_u32("timeout", timeout_ms);
+            solver.set_params(&p);
+        }
         solver
     }
 
@@ -1472,10 +1478,328 @@ fn numeral(t: &str) -> Option<f64> {
     t.parse().ok()
 }
 
+thread_local! {
+    /// In a proof's child process ([`run_isolated`]): the pipe to the
+    /// parent, on which [`bounded`] reports each query's start and end.
+    static CHILD_PIPE: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// One claim at one set of table sizes, in a child process (v0.3.46, Unix).
+/// An interrupt does not reach every loop of Z3's nonlinear engine: 4.8's
+/// nlsat ran a jerk-limited stopping distance (`decreasing in
+/// nominal_decel`, a cube and a square root) for minutes after its
+/// watchdog fired, and `rlimit` did not stop it either. A thread cannot be
+/// stopped, and one left running slows every later query of the process
+/// (Z3's rationals share a lock), so the proof is forked: the child reports
+/// each query's start and end, and the parent kills it when a query runs
+/// half its budget again (at least three seconds, for an interrupt that
+/// lands late on a loaded host) past its timeout, or when the child is
+/// silent that long between queries. The claim is then unknown.
+fn run_isolated(p: &Problem) -> (Verdict, Option<Vec<String>>) {
+    #[cfg(unix)]
+    {
+        fork::run(p)
+    }
+    #[cfg(not(unix))]
+    {
+        p.run()
+    }
+}
+
+#[cfg(unix)]
+mod fork {
+    use super::{Counterexample, Problem, Verdict};
+    use std::time::{Duration, Instant};
+
+    type Out = (Verdict, Option<Vec<String>>);
+
+    /// Held from a pipe's creation to the parent closing its write end:
+    /// a child forked meanwhile by another thread would inherit that end
+    /// (`O_CLOEXEC` acts on exec, and a child here never execs) and hold
+    /// the pipe open, so its reader would see no end of file.
+    static FORKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    pub(super) fn run(p: &Problem) -> Out {
+        let guard = FORKING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut fds = [0i32; 2];
+        // SAFETY: plain syscalls on descriptors this function owns.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            drop(guard);
+            return p.run();
+        }
+        let (rd, wr) = (fds[0], fds[1]);
+        // SAFETY: the child only runs the proof (fresh Z3 context, its own
+        // memory) and leaves with `_exit`, never returning into the caller.
+        let pid = unsafe { libc::fork() };
+        if pid < 0 {
+            unsafe {
+                libc::close(rd);
+                libc::close(wr);
+            }
+            drop(guard);
+            return p.run();
+        }
+        if pid == 0 {
+            unsafe { libc::close(rd) };
+            super::CHILD_PIPE.with(|c| c.set(Some(wr)));
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.run()))
+                .unwrap_or_else(|_| (Verdict::Unknown("the prover failed".into()), None));
+            let mut frame = vec![b'R'];
+            encode(&out, &mut frame);
+            write_all(wr, &frame);
+            unsafe { libc::_exit(0) };
+        }
+        unsafe { libc::close(wr) };
+        drop(guard);
+        let out = watch(rd, pid, p.opts.timeout_ms);
+        unsafe { libc::close(rd) };
+        out
+    }
+
+    fn grace(ms: u32) -> u64 {
+        u64::from((ms / 2).max(3000))
+    }
+
+    fn watch(rd: i32, pid: i32, default_ms: u32) -> Out {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut query: Option<(Instant, u32)> = None;
+        let mut last = Instant::now();
+        let reap = |kill: bool| unsafe {
+            if kill {
+                libc::kill(pid, libc::SIGKILL);
+            }
+            let mut st = 0;
+            libc::waitpid(pid, &mut st, 0);
+        };
+        loop {
+            let deadline = match query {
+                Some((start, ms)) => start + Duration::from_millis(u64::from(ms) + grace(ms)),
+                None => last + Duration::from_millis(u64::from(default_ms) + grace(default_ms)),
+            };
+            let now = Instant::now();
+            if now >= deadline {
+                reap(true);
+                let why = match query {
+                    Some((_, ms)) => format!(
+                        "Z3 did not stop at its {ms} ms timeout, so the proof was abandoned \
+                         (a nonlinear query its interrupt does not reach)"
+                    ),
+                    None => "the prover stopped answering, so the proof was abandoned".into(),
+                };
+                return (Verdict::Unknown(why), None);
+            }
+            let wait = (deadline - now).as_millis().min(i32::MAX as u128) as i32;
+            let mut pfd = libc::pollfd {
+                fd: rd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let n = unsafe { libc::poll(&mut pfd, 1, wait.max(1)) };
+            if n < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                reap(true);
+                return (Verdict::Unknown("the prover's pipe failed".into()), None);
+            }
+            if n == 0 {
+                continue;
+            }
+            let mut chunk = [0u8; 4096];
+            let got = unsafe { libc::read(rd, chunk.as_mut_ptr().cast(), chunk.len()) };
+            if got < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                reap(true);
+                return (Verdict::Unknown("the prover's pipe failed".into()), None);
+            }
+            if got == 0 {
+                // End of file: the child has left; its result, if any, is
+                // the frame that starts with `R`.
+                reap(false);
+                return match buf.iter().position(|&b| b == b'R') {
+                    Some(at) => decode(&buf[at + 1..])
+                        .unwrap_or_else(|| (Verdict::Unknown("the prover failed".into()), None)),
+                    None => (Verdict::Unknown("the prover failed".into()), None),
+                };
+            }
+            buf.extend_from_slice(&chunk[..got as usize]);
+            last = Instant::now();
+            // Progress frames, until a result starts.
+            loop {
+                match buf.first() {
+                    Some(b'S') if buf.len() >= 5 => {
+                        let ms = u32::from_le_bytes([buf[1], buf[2], buf[3], buf[4]]);
+                        query = Some((Instant::now(), ms));
+                        buf.drain(..5);
+                    }
+                    Some(b'E') => {
+                        query = None;
+                        buf.drain(..1);
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    /// In the child: a query starts (with its budget) or ends.
+    pub(super) fn report(fd: i32, start: Option<u32>) {
+        match start {
+            Some(ms) => {
+                let mut f = vec![b'S'];
+                f.extend_from_slice(&ms.to_le_bytes());
+                write_all(fd, &f);
+            }
+            None => write_all(fd, b"E"),
+        }
+    }
+
+    fn write_all(fd: i32, mut b: &[u8]) {
+        while !b.is_empty() {
+            let n = unsafe { libc::write(fd, b.as_ptr().cast(), b.len()) };
+            if n <= 0 {
+                if n < 0
+                    && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                {
+                    continue;
+                }
+                return;
+            }
+            b = &b[n as usize..];
+        }
+    }
+
+    fn put(s: &str, out: &mut Vec<u8>) {
+        out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        out.extend_from_slice(s.as_bytes());
+    }
+
+    fn encode((v, holds): &Out, out: &mut Vec<u8>) {
+        match v {
+            Verdict::Proved => out.push(b'P'),
+            Verdict::Unknown(why) => {
+                out.push(b'U');
+                put(why, out);
+            }
+            Verdict::Refuted(c) => {
+                out.push(b'X');
+                out.extend_from_slice(&(c.shared.len() as u32).to_le_bytes());
+                for (k, x) in &c.shared {
+                    put(k, out);
+                    put(x, out);
+                }
+                for s in [&c.lo, &c.hi, &c.at_lo, &c.at_hi] {
+                    put(s, out);
+                }
+            }
+        }
+        match holds {
+            None => out.push(0),
+            Some(h) => {
+                out.push(1);
+                out.extend_from_slice(&(h.len() as u32).to_le_bytes());
+                for s in h {
+                    put(s, out);
+                }
+            }
+        }
+    }
+
+    struct Rd<'b>(&'b [u8]);
+
+    impl Rd<'_> {
+        fn byte(&mut self) -> Option<u8> {
+            let (&b, rest) = self.0.split_first()?;
+            self.0 = rest;
+            Some(b)
+        }
+        fn u32(&mut self) -> Option<u32> {
+            let b = self.0.get(..4)?;
+            let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            self.0 = &self.0[4..];
+            Some(n)
+        }
+        fn str(&mut self) -> Option<String> {
+            let n = self.u32()? as usize;
+            let s = String::from_utf8(self.0.get(..n)?.to_vec()).ok()?;
+            self.0 = &self.0[n..];
+            Some(s)
+        }
+    }
+
+    fn decode(b: &[u8]) -> Option<Out> {
+        let mut r = Rd(b);
+        let v = match r.byte()? {
+            b'P' => Verdict::Proved,
+            b'U' => Verdict::Unknown(r.str()?),
+            b'X' => {
+                let n = r.u32()?;
+                let mut shared = Vec::new();
+                for _ in 0..n {
+                    shared.push((r.str()?, r.str()?));
+                }
+                Verdict::Refuted(Box::new(Counterexample {
+                    shared,
+                    lo: r.str()?,
+                    hi: r.str()?,
+                    at_lo: r.str()?,
+                    at_hi: r.str()?,
+                }))
+            }
+            _ => return None,
+        };
+        let holds = match r.byte()? {
+            0 => None,
+            _ => {
+                let n = r.u32()?;
+                let mut h = Vec::new();
+                for _ in 0..n {
+                    h.push(r.str()?);
+                }
+                Some(h)
+            }
+        };
+        Some((v, holds))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_result_round_trips_the_pipe() {
+            for out in [
+                (Verdict::Proved, None),
+                (
+                    Verdict::Unknown("why\nnot".into()),
+                    Some(vec!["x > 0 m".into()]),
+                ),
+                (
+                    Verdict::Refuted(Box::new(Counterexample {
+                        shared: vec![("a".into(), "1 m".into())],
+                        lo: "1 s".into(),
+                        hi: "2 s".into(),
+                        at_lo: "PASS".into(),
+                        at_hi: "FAIL".into(),
+                    })),
+                    None,
+                ),
+            ] {
+                let mut b = Vec::new();
+                encode(&out, &mut b);
+                assert_eq!(decode(&b), Some(out));
+            }
+        }
+    }
+}
+
 /// Run one Z3 query with a deadline. The solver's own `timeout` parameter
 /// is not honoured by the nonlinear arithmetic engine (a braking profile ran
 /// past two minutes under a five-second one), so a watchdog thread
-/// interrupts the context; the query then answers `Unknown`.
+/// interrupts the context; the query then answers `Unknown`. Where the
+/// interrupt is not honoured either, [`run_isolated`] abandons the query.
 fn bounded(ctx: &Context, ms: u32, query: impl FnOnce() -> SatResult) -> SatResult {
     let handle = ctx.handle();
     let (done, wait) = std::sync::mpsc::channel::<()>();
@@ -1488,7 +1812,17 @@ fn bounded(ctx: &Context, ms: u32, query: impl FnOnce() -> SatResult) -> SatResu
                 handle.interrupt();
             }
         });
+        #[cfg(unix)]
+        let pipe = CHILD_PIPE.with(|c| c.get());
+        #[cfg(unix)]
+        if let Some(fd) = pipe {
+            fork::report(fd, Some(ms));
+        }
         let result = query();
+        #[cfg(unix)]
+        if let Some(fd) = pipe {
+            fork::report(fd, None);
+        }
         let _ = done.send(());
         result
     })

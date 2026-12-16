@@ -21,10 +21,12 @@ path = "src/main.rs"
 # The z3 version must stay the `check` crate's: z3-sys declares
 # `links = "z3"`, so two versions cannot be in one graph.
 default = ["smt"]
-smt = ["dep:z3"]
+smt = ["dep:z3", "dep:libc"]
 
 [dependencies]
 z3 = { version = "0.12", optional = true }
+# A proof runs in a forked child the caller can kill (`prove`, v0.3.46).
+libc = { version = "0.2", optional = true }
 unicode-normalization = "0.1"
 sha2 = "0.10"
 

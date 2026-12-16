@@ -6,6 +6,39 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.46 - 2026-12-16
+
+Found authoring the Autoware 2.1.0 contracts. GRAMMAR_VERSION 0.3.46.
+Workspace version unchanged: no public API changes (`rlx` gains a
+`libc` dependency under its `smt` feature).
+
+What each consumer does at its bump:
+- play_launch: nothing beyond the bump for the settle (it evaluates every
+  `value_refs` entry, the settle's included, and reparses); its
+  extension check gets the prover's timeout for free;
+- nano-ros: nothing beyond the bump.
+
+- **A settle's duration may be read from the launch tree.**
+  `settle: { duration: $(let odd_speed) / $(let gate_decel), response:
+  100ms }` was refused "required: a settle states its duration": the read
+  value is unknown on the first pass, which the requirement took for
+  absent. It parses, the reference kept (`safe_state.settle.duration`),
+  and the second pass puts the evaluated number in place, charged as a
+  written settle; `source:` beside it is `source-on-reference`. The bare
+  `settle: <reference>` behaves the same. A Velocity over an Acceleration
+  is a Time through the dimension rules; another dimension is
+  `param-dimension`.
+- **`rlx prove` keeps its timeout.** Z3 4.8's nonlinear engine ignores
+  its interrupt in some loops (a jerk-limited stopping distance, a cube
+  and a square root, ran for minutes past a five-second budget; `rlimit`
+  did not stop it either), so `rlx prove` and every consumer's worst-case
+  check could hang. Each claim is now proved in a forked child (Unix) that
+  reports each query to the parent, which kills it when a query runs half
+  its budget again (at least 3 s) past its timeout; the claim is
+  `worst-case-unknown`, a warning. The default timeout (5000 ms) applies
+  without `--timeout-ms`. A thread could not be stopped, and one left
+  running slowed every later query of the process.
+
 ## v0.3.45 - 2026-12-16
 
 Found authoring the Autoware 2.1.0 contracts. GRAMMAR_VERSION 0.3.45.

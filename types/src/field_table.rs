@@ -1723,7 +1723,7 @@ pub const FIELDS: &[Field] = &[
         "duration",
         Context::Settle,
         Kind::Fact,
-        "The written settle (a measured duration): `settle: { duration: 2s }` is `settle: 2s`. Beside an extension's keys, the fallback when a hazard does not write a key the derivation needs (`settle-entry-missing`), and compared against the derivation (`settle-conflict`). Required when no extension derives the settle.",
+        "The written settle (a measured duration): `settle: { duration: 2s }` is `settle: 2s`. Beside an extension's keys, the fallback when a hazard does not write a key the derivation needs (`settle-entry-missing`), and compared against the derivation (`settle-conflict`). Required when no extension derives the settle. Since v0.3.46 it may be read from the launch tree (`duration: $(let odd_speed) / $(let decel)`, a Velocity over an Acceleration), as the bare `settle:` may: unknown until the consumer evaluates it, then charged as a written one.",
     ),
     live(
         "response",

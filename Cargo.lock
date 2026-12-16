@@ -689,6 +689,7 @@ dependencies = [
 name = "ros-launch-manifest-rlx"
 version = "0.26.0"
 dependencies = [
+ "libc",
  "ros-launch-manifest-types",
  "sha2",
  "unicode-normalization",

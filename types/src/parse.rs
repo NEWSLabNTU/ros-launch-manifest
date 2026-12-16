@@ -2948,9 +2948,14 @@ fn parse_safe_state(doc: &Yaml, ctx: &str) -> Result<Option<SafeState>, ParseErr
             let map = &section["settle"];
             reject_unknown_keys(map, sctx, Context::Settle)?;
             let settle_ext = extension_keys(map, sctx, Context::Settle)?;
+            // v0.3.46: a duration read from the launch tree is written, and
+            // unknown until the consumer evaluates it (the reference kept,
+            // as every read bound's); never "required".
+            source_on_reference(map, "duration", sctx)?;
+            let read = ref_text(&map["duration"]).is_some();
             let mut literal =
                 yaml_bound(map, "duration", sctx, Context::Settle).map_err(|e| reframe(e, sctx))?;
-            if literal.is_none() && settle_ext.is_empty() {
+            if literal.is_none() && !read && settle_ext.is_empty() {
                 return Err(field_err(
                     sctx,
                     "duration",
@@ -2959,7 +2964,7 @@ fn parse_safe_state(doc: &Yaml, ctx: &str) -> Result<Option<SafeState>, ParseErr
                      `decel` and `jerk`)",
                 ));
             }
-            if !map["source"].is_badvalue() {
+            if !map["source"].is_badvalue() && !read {
                 let Some(b) = literal.as_mut() else {
                     return Err(field_err(
                         sctx,

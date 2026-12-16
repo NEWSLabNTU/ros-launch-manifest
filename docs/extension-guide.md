@@ -161,7 +161,11 @@ at the contract's point over the item's `domain:` (proved: a line in the
 trace; refuted: `worst-case-refuted`, an error, with a counterexample the
 evaluator reproduced and, where one exists, the domain that would make it
 hold; undecided: `worst-case-unknown`, a warning, an error under `check
---strict`). The prover assumes no sign the file does not state: a speed
+--strict`). Every Z3 query has a timeout (`rlx prove --timeout-ms=N`, 5000 by
+default, which a consumer's check uses too), and a claim Z3 cannot decide in
+it is undecided. The proof runs in a child process that is killed when a
+query overruns its timeout (by half again, at least three seconds), since
+Z3's nonlinear engine does not always honour its own (v0.3.46). The prover assumes no sign the file does not state: a speed
 that might be negative turns most monotonicity claims false, so state the
 signs in `domain:`. Run the prover on the file alone while writing it:
 

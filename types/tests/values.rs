@@ -299,3 +299,72 @@ fn a_sync_window_read_from_the_launch_tree_is_written() {
         assert_eq!(m.value_refs.len(), 1, "{src}");
     }
 }
+
+/// A settle's duration read from the launch tree (v0.3.46): the braces
+/// form and the bare form parse, unknown until resolved, and a Velocity /
+/// Acceleration quotient is a Time put in place by the second pass.
+#[test]
+fn a_settle_read_from_the_launch_tree_is_written() {
+    let head = "let:\n  odd_speed: $(param n max_vel) m/s\n  \
+                gate_decel: 0 m/s^2 - $(param n emergency_acceleration) m/s^2\n\
+                nodes:\n  n:\n    pub:\n      o: {}\n    paths:\n      p:\n        \
+                output: [o]\n        safe_state:\n          emits: o\n          settle: ";
+    struct T;
+    impl Lookup for T {
+        fn param(&self, _: &RefAt, _: &ParamNode, name: &str) -> Read {
+            let raw = match name {
+                "max_vel" => 10.0,
+                "emergency_acceleration" => -2.5,
+                _ => return Read::Unknown,
+            };
+            Read::Value {
+                raw,
+                at: "x".into(),
+                node: None,
+            }
+        }
+        fn var(&self, _: &RefAt, _: &str, _: Option<&str>) -> Read {
+            Read::Unknown
+        }
+    }
+    for (settle, path, ms) in [
+        (
+            "{ duration: $(let odd_speed) / $(let gate_decel), response: 100ms }",
+            "nodes.n.paths.p.safe_state.settle.duration",
+            4100.0,
+        ),
+        (
+            "$(let odd_speed) / $(let gate_decel)",
+            "nodes.n.paths.p.safe_state.settle",
+            4000.0,
+        ),
+    ] {
+        let src = format!("{head}{settle}\n");
+        let m = parse_manifest_str(&src).unwrap_or_else(|e| panic!("{settle}\n-> {e}"));
+        let ss = m.nodes["n"].paths["p"].safe_state.as_ref().unwrap();
+        assert!(ss.settle.is_none(), "unknown without a launch tree");
+        assert_eq!(m.value_refs.len(), 1, "{settle}");
+        assert_eq!(m.value_refs[0].path, path);
+        let (pr, res) = resolve_manifest_str(&src, &T).unwrap();
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        let ss = pr.manifest.nodes["n"].paths["p"]
+            .safe_state
+            .clone()
+            .unwrap();
+        assert_eq!(ss.written_settle_ms(), Some(ms), "{settle}");
+        assert!(pr.manifest.value_refs[0].resolved.is_some());
+    }
+    // `source:` beside a read duration is the reference refusal.
+    let e = err(&format!(
+        "{head}{{ duration: $(let odd_speed) / $(let gate_decel), source: measured }}\n"
+    ));
+    assert!(e.contains("source-on-reference"), "{e}");
+    // A settle that reads a Velocity alone is the wrong dimension.
+    let (_, res) =
+        resolve_manifest_str(&format!("{head}{{ duration: $(let odd_speed) }}\n"), &T).unwrap();
+    assert!(
+        res.errors.iter().any(|e| e.code == "param-dimension"),
+        "{:?}",
+        res.errors
+    );
+}

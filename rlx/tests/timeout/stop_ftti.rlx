@@ -1,0 +1,39 @@
+-- vehicle.stop_ftti: the fault tolerant time interval of a hazard that
+-- leaves the nominal planner unable to keep its stop margin. The vehicle
+-- drives at most odd_speed; the nominal planner starts a jerk-limited stop
+-- (nominal_decel, nominal_jerk) early enough to halt stop_margin short of an
+-- obstacle. A fault that blinds it must bring the vehicle to the safe state
+-- before it covers that stopping distance plus the margin at odd_speed.
+-- Kept as the prover's timeout case (v0.3.46): Z3 4.8's nonlinear engine
+-- ignores its interrupt on the decreasing claims.
+extension vehicle.stop_ftti 0.1.0
+requires rlm >= 0.2.0
+
+key hazard.odd_speed     : Velocity      "fastest speed of the operating domain"
+key hazard.stop_margin   : Length        "gap the nominal planner keeps to an obstacle it stops for"
+key hazard.nominal_decel : Acceleration  "deceleration of the nominal stop, a magnitude"
+key hazard.nominal_jerk  : Jerk          "jerk the nominal stop ramps at, a magnitude"
+
+derive hazard.ftti : Time =
+    (stop_distance(odd_speed, nominal_decel, nominal_jerk) + stop_margin) / odd_speed
+  worst_case:
+    increasing in stop_margin
+    decreasing in nominal_decel, nominal_jerk
+  domain:
+    odd_speed in (0 m/s, 70 m/s], stop_margin >= 0 m,
+    nominal_decel > 0 m/s^2, nominal_jerk > 0 m/s^3
+
+-- Distance of a stop that ramps its deceleration up at a jerk and holds it.
+fn stop_distance(v0: Velocity, a: Acceleration, j: Jerk) -> Length =
+    if v0 > v_r then ramp_distance(v0, a, j) + (v0 - v_r)^2 / (2 a)
+    else short_distance(v0, j)
+  where v_r = a^2 / (2 j)
+
+-- Travel during the full ramp to a: t = a / j.
+fn ramp_distance(v0: Velocity, a: Acceleration, j: Jerk) -> Length =
+    v0 * (a / j) - j * (a / j)^3 / 6
+
+-- A stop that ends inside the ramp: t = sqrt(2 v0 / j).
+fn short_distance(v0: Velocity, j: Jerk) -> Length =
+    v0 * t - j * t^3 / 6
+  where t = sqrt(2 v0 / j)
