@@ -568,20 +568,42 @@ pub fn parse_expr(text: &str) -> Result<Expr, String> {
 
 /// The static check of one expression against the key it is written for:
 /// every `$(param)`/`$(var)` has a unit unless the key is a count, every
-/// `$(let)` names an entry before this one.
+/// `$(let)` names an entry before this one. The `$(let)` entries' dimensions
+/// are not known here, so a reference without a unit at a dimensioned key is
+/// accepted only where [`check_static_with`] would accept it with no
+/// `$(let)` read.
 pub fn check_static(
     expr: &Expr,
     want: Dim,
     known_lets: &[String],
     written: &str,
 ) -> Result<(), String> {
+    check_static_with(expr, want, known_lets, &BTreeMap::new(), written)
+}
+
+/// [`check_static`], with the dimensions of the `$(let)` entries known so
+/// far. A `$(param)`/`$(var)` without a unit reads a dimensionless number
+/// (a count, a ratio): at a key with a dimension it is accepted only when
+/// the whole expression, read so, has the key's dimension
+/// (`$(param steps) / ($(param rate) Hz)` is a Time). A lone reference, or
+/// one the rest of the expression gives no dimension, still needs its unit,
+/// since a parameter carries none (v0.3.44).
+pub fn check_static_with(
+    expr: &Expr,
+    want: Dim,
+    known_lets: &[String],
+    let_dims: &BTreeMap<String, Dim>,
+    written: &str,
+) -> Result<(), String> {
     if !want.is_scalar()
         && want != ANY
         && let Some(r) = expr.unitless_refs().first()
+        && dim_of(expr, let_dims).ok() != Some(want)
     {
         return Err(format!(
             "`{r}` needs a unit: a parameter carries none, and the value is {} \
-             (`{r} {}`)",
+             (`{r} {}`; a count is read without one only where the expression \
+             gives the value its dimension, `{r} / ($(param rate) Hz)`)",
             a_dim(want),
             rlx::units::example(want)
         ));
@@ -799,8 +821,8 @@ pub fn shown_si(si: f64, d: Dim) -> String {
 }
 
 /// The static dimension of an expression, or a message naming the operands
-/// that do not add.
-fn dim_of(e: &Expr, lets: &BTreeMap<String, Dim>) -> Result<Dim, String> {
+/// that do not add. A reference without a unit is dimensionless.
+pub fn dim_of(e: &Expr, lets: &BTreeMap<String, Dim>) -> Result<Dim, String> {
     Ok(match e {
         Expr::Num { unit, .. } | Expr::Param { unit, .. } | Expr::Var { unit, .. } => {
             unit.as_ref().map_or(Dim::SCALAR, |u| u.dim)
@@ -1171,7 +1193,13 @@ impl Manifest {
         };
         let expr = parse_expr(text).map_err(|m| err("value-syntax", format!("`{text}`: {m}")))?;
         let names: Vec<String> = self.lets.iter().map(|l| l.name.clone()).collect();
-        check_static(&expr, want, &names, text).map_err(|m| err("value-syntax", m))?;
+        let mut dims = BTreeMap::new();
+        for l in &self.lets {
+            if let Ok(d) = dim_of(&l.expr, &dims) {
+                dims.insert(l.name.clone(), d);
+            }
+        }
+        check_static_with(&expr, want, &names, &dims, text).map_err(|m| err("value-syntax", m))?;
         let mut ev = Eval {
             lookup,
             path: std::cell::RefCell::new(String::new()),
@@ -1317,6 +1345,18 @@ mod tests {
         assert!(m.contains("`$(param timeout) s`"), "{m}");
         // A count takes a bare reference.
         check_static(&e, SCALAR, &[], "$(param timeout)").unwrap();
+        // A dimensionless reference the expression gives a dimension
+        // (v0.3.44), and two it does not.
+        check_static(&p("$(param n) / ($(param f) Hz)"), TIME, &[], "").unwrap();
+        check_static(&p("$(param n) * 1 s"), TIME, &[], "").unwrap();
+        for text in [
+            "3 / $(param f)",
+            "$(param t) + 1 s",
+            "$(param n) * $(param f) Hz",
+        ] {
+            let m = check_static(&p(text), TIME, &[], text).unwrap_err();
+            assert!(m.contains("needs a unit"), "{text}: {m}");
+        }
         let e = p("$(let later)");
         let m = check_static(&e, TIME, &["a".into()], "$(let later)").unwrap_err();
         assert!(m.contains("names no earlier entry"), "{m}");

@@ -234,3 +234,68 @@ fn the_launch_tree_fills_the_values() {
     assert!(matches!(&reads[0].kind, ReadKind::Param { node, name }
         if node == "/safety/det" && name == "watchdog_ms"));
 }
+
+/// A count read without a unit is dimensionless, so a count over a
+/// frequency is a duration (Autoware's `extend_state_step /
+/// predict_frequency`): accepted, and evaluated in seconds.
+#[test]
+fn a_dimensionless_reference_forms_a_duration() {
+    let src = "nodes:\n  n:\n    sub:\n      i: { max_age: $(param steps) / ($(param freq) Hz) }\n";
+    let m = parse_manifest_str(src).unwrap();
+    assert_eq!(m.value_refs[0].path, "nodes.n.sub.i.max_age");
+    struct T;
+    impl Lookup for T {
+        fn param(&self, _: &RefAt, _: &ParamNode, name: &str) -> Read {
+            match name {
+                "steps" => Read::Value {
+                    raw: 50.0,
+                    at: "x".into(),
+                    node: None,
+                },
+                "freq" => Read::Value {
+                    raw: 50.0,
+                    at: "x".into(),
+                    node: None,
+                },
+                _ => Read::Unknown,
+            }
+        }
+        fn var(&self, _: &RefAt, _: &str, _: Option<&str>) -> Read {
+            Read::Unknown
+        }
+    }
+    let (pr, res) = resolve_manifest_str(src, &T).unwrap();
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    assert_eq!(
+        pr.manifest.nodes["n"].subscribers["i"].max_age.ms(),
+        Some(1000.0)
+    );
+}
+
+/// A `let:` entry may read a count without a unit where the entry gives
+/// the value its dimension; one that stays dimensionless is refused.
+#[test]
+fn a_let_entry_reads_a_count_where_it_gets_a_dimension() {
+    let m = parse_manifest_str(
+        "let:\n  horizon: $(param n steps) / ($(param n freq) Hz)\n\
+         nodes:\n  n:\n    sub:\n      i: { max_age: $(let horizon) }\n",
+    )
+    .unwrap();
+    assert_eq!(m.lets.len(), 1);
+    for src in ["let:\n  a: $(param x) * 2\n", "let:\n  a: 3 / $(param f)\n"] {
+        assert!(err(src).contains("needs a unit"), "{src}");
+    }
+}
+
+/// `sync.max_interval` and `sync.timeout` read from the launch tree are
+/// written: unknown until resolved, never "required".
+#[test]
+fn a_sync_window_read_from_the_launch_tree_is_written() {
+    for src in [
+        "nodes:\n  n:\n    sub:\n      a: {}\n      b: {}\n    pub:\n      o: {}\n    paths:\n      p:\n        trigger: { input: [a, b] }\n        output: [o]\n        sync: { policy: approximate, max_interval: $(param w) s }\n",
+        "nodes:\n  n:\n    sub:\n      a: {}\n      b: {}\n    pub:\n      o: {}\n    paths:\n      p:\n        trigger: { input: [a, b] }\n        output: [o]\n        sync: { policy: timeout_any, timeout: $(param w) s }\n",
+    ] {
+        let m = parse_manifest_str(src).unwrap_or_else(|e| panic!("{src}\n-> {e}"));
+        assert_eq!(m.value_refs.len(), 1, "{src}");
+    }
+}

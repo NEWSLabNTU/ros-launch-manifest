@@ -82,7 +82,7 @@ several places.
 ```
 value  := term (('+' | '-') term)*
 term   := factor (('*' | '/') factor)*
-factor := number unit? | ref unit | '$(let' name ')' | '(' value ')'
+factor := number unit? | ref unit? | '$(let' name ')' | '(' value ')'
 ref    := '$(param' … ')' | '$(var' … ')'
 ```
 
@@ -91,6 +91,16 @@ ref    := '$(param' … ')' | '$(var' … ')'
   `watchdog_ms: 100`, so reading parameters in SI would make a 100 ms lease a
   100 s one, silently. Autoware mixes `timeout: 0.5` (seconds),
   `update_rate: 10` (Hz) and `*_ms` names.
+- A reference written without a unit reads a dimensionless number: a count
+  of steps, a ratio (v0.3.44). Autoware's `extend_state_step` is a count, and
+  `extend_state_step / predict_frequency` is a duration no unit can be put
+  on. Such a reference is accepted only where the rest of the expression
+  gives the value the key's dimension: `$(param steps) / ($(param rate) Hz)`
+  is a Time, while `$(param timeout)` alone, `3 / $(param rate)` or
+  `$(param t) + 1 s` are still refused as needing a unit, which is the
+  mistake the rule above exists to catch. The same holds for a `let:`
+  entry: it may read a count without a unit only where the entry has a
+  dimension.
 - A `$(let)` carries the unit its entry was given.
 - Dimensions are checked with rlx's evaluator and unit table (`Hz`, `ms`,
   `m/s^2`, …): `2 / $(param update_rate) Hz` is a Time. A value of the wrong

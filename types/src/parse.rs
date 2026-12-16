@@ -22,6 +22,8 @@ struct ValuePass {
     values: Option<BTreeMap<String, Resolved>>,
     refs: Vec<ValueRef>,
     lets: Vec<String>,
+    /// The dimensions of the `let:` entries read so far, where static.
+    let_dims: BTreeMap<String, rlx::dim::Dim>,
     node: Option<String>,
     spellings: Vec<DeprecatedSpelling>,
 }
@@ -86,7 +88,10 @@ fn read_reference(text: &str, path: &str, want: rlx::dim::Dim) -> Result<Option<
     };
     let expr = values::parse_expr(text).map_err(syntax)?;
     VALUE_PASS
-        .with(|p| values::check_static(&expr, want, &p.borrow().lets, text))
+        .with(|p| {
+            let p = p.borrow();
+            values::check_static_with(&expr, want, &p.lets, &p.let_dims, text)
+        })
         .map_err(|m| ParseError::Field {
             path: path.to_string(),
             message: format!("value-syntax: {m}"),
@@ -728,15 +733,25 @@ fn parse_lets(doc: &Yaml, ctx: &str) -> Result<Vec<LetDecl>, ParseError> {
                 }
             }
         }
-        if let Some(r) = expr.unitless_refs().first() {
+        // A reference without a unit reads a dimensionless number: an entry
+        // may hold one only where the rest of the entry gives it a dimension
+        // (`$(param steps) / ($(param rate) Hz)`, v0.3.44).
+        let dim = VALUE_PASS.with(|p| values::dim_of(&expr, &p.borrow().let_dims).ok());
+        if let Some(r) = expr.unitless_refs().first()
+            && dim.is_none_or(|d| d.is_scalar())
+        {
             return Err(field_err(
                 "let",
                 &name,
                 &format!(
                     "value-syntax: `{r}` needs a unit: a parameter or launch configuration \
-                     carries none (`{r} s`, `{r} Hz`)"
+                     carries none (`{r} s`, `{r} Hz`; a count is read without one only \
+                     where the entry gives the value its dimension, `{r} / ($(param rate) Hz)`)"
                 ),
             ));
+        }
+        if let Some(d) = dim {
+            VALUE_PASS.with(|p| p.borrow_mut().let_dims.insert(name.clone(), d));
         }
         out.push(LetDecl {
             name: name.clone(),
@@ -4392,11 +4407,15 @@ fn parse_sync(doc: &Yaml, ctx: &str) -> Result<Option<Sync>, ParseError> {
             ));
         }
     };
+    // A window read from the launch tree is written even while it has no
+    // value: unknown until the consumer resolves it, never "required".
+    let read_interval = ref_text(&section["max_interval"]).is_some();
+    let read_timeout = ref_text(&section["timeout"]).is_some();
     let max_interval = yaml_duration_at(section, "max_interval", ctx, false)?;
     let timeout = yaml_duration_at(section, "timeout", ctx, false)?;
     match policy {
         SyncPolicy::TimeoutAny => {
-            if timeout.is_none() {
+            if timeout.is_none() && !read_timeout {
                 return Err(field_err(
                     ctx,
                     "timeout",
@@ -4405,7 +4424,7 @@ fn parse_sync(doc: &Yaml, ctx: &str) -> Result<Option<Sync>, ParseError> {
             }
         }
         SyncPolicy::Exact | SyncPolicy::Approximate => {
-            if max_interval.is_none() {
+            if max_interval.is_none() && !read_interval {
                 return Err(field_err(
                     ctx,
                     "max_interval",

@@ -251,9 +251,9 @@ Meaning and the choices the grammar fixes:
 
 Run as the value is parsed (`check_static`, `parse_lets`), so they are part of what the parser accepts:
 
-- At a key whose dimension is not a count, every `$(param)` and `$(var)` has a unit. A count (`max`, `in`, `max_consecutive`) takes a plain number, and a predicate's constant takes either.
+- At a key whose dimension is not a count, every `$(param)` and `$(var)` has a unit, unless the expression, reading it as a dimensionless number, has the key's dimension (`$(param steps) / ($(param rate) Hz)` at a Time; v0.3.44). A count (`max`, `in`, `max_consecutive`) takes a plain number, and a predicate's constant takes either.
 - A `$(let)` names an entry of `let:` written before the value; an entry of `let:` reads only the entries above it, never itself.
-- In `let:`, every `$(param)` and `$(var)` has a unit.
+- In `let:`, every `$(param)` and `$(var)` has a unit, unless the entry, reading it as a dimensionless number, has a dimension (v0.3.44).
 
 Dimensions and ranges are judged when the consumer evaluates the value against the launch tree, not here: `param-dimension` (`+` and `-` need equal dimensions, the result must be the key's), `value-range` (a time not negative, a rate positive, a count whole and not negative, every value finite), `var-unset`, `var-ambiguous`.
 

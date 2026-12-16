@@ -589,7 +589,7 @@ A quantity may READ a number instead of restating it: a duration, a rate, a coun
 ```text
 value  := term (('+' | '-') term)*
 term   := factor (('*' | '/') factor)*
-factor := number unit? | ref unit | '$(let' name ')' | '(' value ')'
+factor := number unit? | ref unit? | '$(let' name ')' | '(' value ')'
 ref    := '$(param' [node] name ')' | '$(var' name ['@' node] ')'
 ```
 
@@ -599,7 +599,7 @@ ref    := '$(param' [node] name ')' | '$(var' name ['@' node] ')'
 | `$(var <name> [@<node>])` | a launch configuration, at the end of the contract's launch file (or where `<node>` was declared) |
 | `$(let <name>)` | an entry of the root `let:` |
 
-A `$(param)` or `$(var)` takes a **unit, always** (`$(param watchdog_ms) ms`): a parameter carries none, and reading it in SI would make a 100 ms lease a 100 s one. On a count it takes none. A `$(let)` carries its entry's unit. Units are rlx's ([extension-reference.md](extension-reference.md)); a value of the wrong dimension for its key is `param-dimension`. `source:` beside a reference is a parse error (`source-on-reference`): the reference is the value's source. A value with no reference is the literal it always was.
+A `$(param)` or `$(var)` takes a **unit, always** (`$(param watchdog_ms) ms`): a parameter carries none, and reading it in SI would make a 100 ms lease a 100 s one. On a count it takes none. A reference without a unit reads a dimensionless number (a count, a ratio), accepted where the rest of the expression gives the value the key's dimension (`$(param steps) / ($(param rate) Hz)` is a Time; since v0.3.44); a lone one at a key with a dimension is refused. A `$(let)` carries its entry's unit. Units are rlx's ([extension-reference.md](extension-reference.md)); a value of the wrong dimension for its key is `param-dimension`. `source:` beside a reference is a parse error (`source-on-reference`): the reference is the value's source. A value with no reference is the literal it always was.
 
 The consumer that holds the launch tree evaluates every reference per scope instance and hands each rule a plain number; a contract read alone leaves the value unknown (the key absent), never zero.
 

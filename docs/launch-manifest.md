@@ -1923,7 +1923,10 @@ argument: the node the key sits under; a bare node: a node key of this
 contract; `/<fqn>`: any node of the launch tree), `$(var <name>)` a launch
 configuration, `$(let <name>)` an entry of the root `let:`. A `$(param)`
 or `$(var)` takes a unit, always: a parameter carries none, and
-`watchdog_ms: 100` read in SI would be a 100 s lease. `params.<p>.default`
+`watchdog_ms: 100` read in SI would be a 100 s lease. The one exception
+is a count: a reference without a unit reads a dimensionless number, accepted
+where the rest of the expression gives the value its dimension
+(`max_age: $(param steps) / ($(param rate) Hz)`, v0.3.44). `params.<p>.default`
 is what a `$(param)` reads when no launch source sets the parameter.
 `source:` beside a reference is refused: the reference is the source, and
 the model records it (`sources:`).

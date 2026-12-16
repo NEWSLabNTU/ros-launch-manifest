@@ -2169,7 +2169,7 @@ fn render_values() -> String {
      ```text\n\
      value  := term (('+' | '-') term)*\n\
      term   := factor (('*' | '/') factor)*\n\
-     factor := number unit? | ref unit | '$(let' name ')' | '(' value ')'\n\
+     factor := number unit? | ref unit? | '$(let' name ')' | '(' value ')'\n\
      ref    := '$(param' [node] name ')' | '$(var' name ['@' node] ')'\n\
      ```\n\n\
      | reference | reads |\n|---|---|\n\
@@ -2178,7 +2178,11 @@ fn render_values() -> String {
      | `$(let <name>)` | an entry of the root `let:` |\n\n\
      A `$(param)` or `$(var)` takes a **unit, always** (`$(param watchdog_ms) ms`): \
      a parameter carries none, and reading it in SI would make a 100 ms lease a \
-     100 s one. On a count it takes none. A `$(let)` carries its entry's unit. \
+     100 s one. On a count it takes none. A reference without a unit reads a \
+     dimensionless number (a count, a ratio), accepted where the rest of the \
+     expression gives the value the key's dimension (`$(param steps) / \
+     ($(param rate) Hz)` is a Time; since v0.3.44); a lone one at a key with a \
+     dimension is refused. A `$(let)` carries its entry's unit. \
      Units are rlx's ([extension-reference.md](extension-reference.md)); a \
      value of the wrong dimension for its key is `param-dimension`. \
      `source:` beside a reference is a parse error (`source-on-reference`): \
