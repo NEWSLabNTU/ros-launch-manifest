@@ -1131,6 +1131,84 @@ fn each_subscriber_transport_is_charged_on_its_own_edge() {
     );
 }
 
+/// play_launch #0116, ported (design issue #52: one derivation): a chain's
+/// ends are PATHS. The gate caches the odometry (`state: true`) and
+/// forwards the controller's command on arrival; its 10 Hz status timer
+/// reads the cache but publishes neither the command nor anything leading
+/// to it. With node-level ends the status timer alone was a route, one
+/// period plus its 100 ms budget = 200 ms. The route is the controller's
+/// timer (one 30 Hz period + 5 ms) and the gate's forward path (2 ms).
+#[test]
+fn a_chain_starts_at_a_path_that_reads_its_input_and_ends_at_one_that_publishes_its_output() {
+    let model = Model::new(&[("/c", None)])
+        .node("/c/controller", "/c", None)
+        .node("/c/gate", "/c", None)
+        .timer("/c/controller", "control", 30.0, &["cmd"], Some(5.0))
+        .input("/c/gate", "forward", &["cmd"], &["out"], Some(2.0))
+        .timer("/c/gate", "status", 10.0, &["status"], Some(100.0))
+        .topic("/odom", &[], &["/c/controller/odom", "/c/gate/odom"])
+        .topic("/c/cmd", &["/c/controller/cmd"], &["/c/gate/cmd"])
+        .topic("/c/out", &["/c/gate/out"], &[])
+        .topic("/c/status", &["/c/gate/status"], &[])
+        .state_sub("/c/controller/odom")
+        .state_sub("/c/gate/odom")
+        .scope_path("/c", "odom_to_cmd", &["/odom"], &["/c/out"], Some(50.0))
+        .done();
+    let view = view::ModelView::from_model(&model);
+    let graph = graph::build_global_graph(&view);
+    let sg = graph::subgraph_for_scope_path(
+        &graph,
+        graph::subtree_scopes(&view, "/c"),
+        &[s("/odom")],
+        &[s("/c/out")],
+    );
+    assert!(sg.source_paths.contains(&(s("/c/gate"), Some(s("status")))));
+    assert!(!sg.sink_paths.contains(&(s("/c/gate"), Some(s("status")))));
+    let route = graph::critical_path(&sg).expect("a route");
+    assert_eq!(
+        route.vertices,
+        vec![
+            (s("/c/controller"), Some(s("control"))),
+            (s("/c/gate"), Some(s("forward"))),
+        ]
+    );
+    let period = 1000.0 / 30.0;
+    assert!(
+        (route.total_ms - (period + 5.0 + 2.0)).abs() < 1e-9,
+        "{} ms, not the status timer's 200",
+        route.total_ms
+    );
+    assert!((route.sampling_cost_ms - period).abs() < 1e-9);
+}
+
+/// The input side of the same rule: on a node the input triggers, only
+/// the path it triggers starts the route. A sibling path triggered by
+/// another input, which publishes the output too, is reached only by its
+/// own input, and is no start for this chain.
+#[test]
+fn a_path_the_input_does_not_trigger_does_not_start_the_route() {
+    let model = Model::new(&[("/p", None)])
+        .node("/p/fuse", "/p", None)
+        .input("/p/fuse", "on_a", &["a"], &["out"], Some(3.0))
+        .input("/p/fuse", "on_b", &["b"], &["out"], Some(40.0))
+        .topic("/a", &[], &["/p/fuse/a"])
+        .topic("/b", &[], &["/p/fuse/b"])
+        .topic("/p/out", &["/p/fuse/out"], &[])
+        .scope_path("/p", "a_to_out", &["/a"], &["/p/out"], Some(10.0))
+        .done();
+    let view = view::ModelView::from_model(&model);
+    let graph = graph::build_global_graph(&view);
+    let sg = graph::subgraph_for_scope_path(
+        &graph,
+        graph::subtree_scopes(&view, "/p"),
+        &[s("/a")],
+        &[s("/p/out")],
+    );
+    let route = graph::critical_path(&sg).expect("a route");
+    assert_eq!(route.total_ms, 3.0, "on_a, not on_b's 40 ms");
+    assert_eq!(route.vertices, vec![(s("/p/fuse"), Some(s("on_a")))]);
+}
+
 /// `manifest_multi_scope`: a scope path sees only its subtree. The
 /// perception path stops at perception's border; the root path spans
 /// both children; a path whose output is only published outside its

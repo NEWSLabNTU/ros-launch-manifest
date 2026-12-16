@@ -122,6 +122,17 @@ impl NodeView {
             .collect()
     }
 
+    /// Names of the timer paths: the ones that read an input the node
+    /// samples (`state: true`: the node caches the message and a timer path
+    /// reads it), so a route from a sampled input starts at one of them.
+    pub fn timer_paths(&self) -> Vec<&str> {
+        self.paths
+            .iter()
+            .filter(|(_, p)| p.timer_rate_hz().is_some())
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
     /// Latency charged for traversing this node by way of `path`; `None`
     /// charges the node-wide maximum. A timer path is a clock boundary and
     /// costs `period + exec`: a message arriving at an arbitrary point in the

@@ -127,6 +127,16 @@ pub(crate) struct Subgraph<'a> {
     pub sources: Vec<String>,
     /// Publishers of the output topics inside the subtree.
     pub sinks: Vec<String>,
+    /// The PATHS a route may start at (play_launch #0116, design issue #52):
+    /// on a source node, a path that publishes an input topic, one the input
+    /// triggers, or, for an input the node samples (`state: true`), one of
+    /// its timer paths -- the node caches the message and a timer path reads
+    /// it. A node whose matching hop no declared path accounts for keeps its
+    /// fallback vertex, `None`.
+    pub source_paths: BTreeSet<PathVertex>,
+    /// The PATHS a route may end at: on a sink node, a path that publishes
+    /// an output topic (or the fallback vertex, as above).
+    pub sink_paths: BTreeSet<PathVertex>,
 }
 
 impl Subgraph<'_> {
@@ -172,11 +182,73 @@ pub(crate) fn subgraph_for_scope_path<'a>(
         }
     }
 
+    // The ends are PATHS (play_launch #0116). The DP runs over paths, and a
+    // node that is a source or a sink also has paths that neither read the
+    // input nor publish the output: a 10 Hz status timer on a node that
+    // forwards the command on arrival is neither, and as both ends of the
+    // chain it was a one-vertex route of one period plus its budget.
+    let node_in = |fqn: &str| graph.view.node(fqn).filter(|n| subtree.contains(&n.scope));
+    // The node's fallback vertex, `None` (a hop no declared path accounts
+    // for, charged the node-wide maximum), is an end too: the route reached
+    // the node and the contract does not say which path took it. When no
+    // declared path accounts for the end itself (a path without a trigger
+    // fact, or none declared for that endpoint), any path of the node may
+    // be it: the node-level reading, the longer route, never the shorter.
+    let or_fallback = |n: &NodeView, names: Vec<&str>| -> Vec<PathVertex> {
+        let named: Vec<Option<String>> = if names.is_empty() {
+            n.paths.keys().map(|p| Some(p.clone())).collect()
+        } else {
+            names.into_iter().map(|p| Some(p.to_string())).collect()
+        };
+        named
+            .into_iter()
+            .chain([None])
+            .map(|p| (n.fqn.clone(), p))
+            .collect()
+    };
+    let mut source_paths: BTreeSet<PathVertex> = BTreeSet::new();
+    let mut sink_paths: BTreeSet<PathVertex> = BTreeSet::new();
+    for topic in input_topics {
+        let Some(t) = graph.view.topics.get(topic) else {
+            continue;
+        };
+        for ep in &t.publishers {
+            let Some(n) = split_endpoint_ref(ep).and_then(|(fqn, _)| node_in(fqn)) else {
+                continue;
+            };
+            source_paths.extend(or_fallback(n, n.paths_producing(ep)));
+        }
+        for ep in &t.subscribers {
+            let Some(n) = split_endpoint_ref(ep).and_then(|(fqn, _)| node_in(fqn)) else {
+                continue;
+            };
+            let reading = if graph.view.state_subs.contains(ep) {
+                n.timer_paths()
+            } else {
+                n.paths_consuming(ep)
+            };
+            source_paths.extend(or_fallback(n, reading));
+        }
+    }
+    for topic in output_topics {
+        let Some(t) = graph.view.topics.get(topic) else {
+            continue;
+        };
+        for ep in &t.publishers {
+            let Some(n) = split_endpoint_ref(ep).and_then(|(fqn, _)| node_in(fqn)) else {
+                continue;
+            };
+            sink_paths.extend(or_fallback(n, n.paths_producing(ep)));
+        }
+    }
+
     Subgraph {
         graph,
         subtree,
         sources,
         sinks,
+        source_paths,
+        sink_paths,
     }
 }
 
@@ -307,13 +379,14 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
     for &(a, b, t) in &edges {
         incoming[b].push((a, t));
     }
-    let is_source = |fqn: &str| sg.sources.iter().any(|s| s == fqn);
-    let is_sink = |fqn: &str| sg.sinks.iter().any(|s| s == fqn);
+    let is_source = |v: &PathVertex| sg.source_paths.contains(v);
+    let is_sink = |v: &PathVertex| sg.sink_paths.contains(v);
 
     let mut latency: Vec<Option<f64>> = vec![None; vertices.len()];
     let mut prev: Vec<Option<usize>> = vec![None; vertices.len()];
     for &v in &order {
         let (fqn, path) = &vertices[v];
+        let source = is_source(&vertices[v]);
         let cost = sg
             .graph
             .view
@@ -335,7 +408,7 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
                 best = Some((candidate, pred));
             }
         }
-        match (best, is_source(fqn)) {
+        match (best, source) {
             (Some((arrival, pred)), false) => {
                 latency[v] = Some(arrival + cost);
                 prev[v] = Some(pred);
@@ -354,8 +427,8 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
     }
 
     let mut best_sink: Option<(usize, f64)> = None;
-    for (v, (fqn, _)) in vertices.iter().enumerate() {
-        if !is_sink(fqn) {
+    for (v, vertex) in vertices.iter().enumerate() {
+        if !is_sink(vertex) {
             continue;
         }
         let Some(lat) = latency[v] else {

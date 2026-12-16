@@ -619,6 +619,19 @@ composition rule above:
   $P_i + C_i$: one full period plus the boundary's own processing
   (`traversal_latency_ms`, `derive/src/view.rs`).
 
+**The route's two ends are paths, not nodes** (v0.3.45, the port of
+play_launch #0116). A route starts at a path that publishes an input topic,
+one that an input triggers, or, for an input the node samples
+(`sampled: true`: it caches the message and a timer path reads it), one of
+that node's timer paths; it ends at a path that publishes an output topic.
+A node that is both a source and a sink also has paths that do neither: a
+command gate's 10 Hz status timer, as both ends, made itself a one-vertex
+"route" of one period plus its budget. Where no declared path accounts for
+an end (a path without a trigger fact, or none declared for the endpoint),
+every path of the node may be it, the node-level reading, which only
+lengthens the route. A sampled input read by an *event-triggered* path
+cannot be written yet (design issue 65), so its read is charged nothing.
+
 **Of that, only the period is beyond scheduling's reach**, and the
 route's **sampling cost** is therefore the period term alone:
 

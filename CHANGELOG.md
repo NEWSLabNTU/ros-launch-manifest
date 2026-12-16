@@ -6,6 +6,38 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.45 - 2026-12-16
+
+Found authoring the Autoware 2.1.0 contracts. GRAMMAR_VERSION 0.3.45.
+Workspace version unchanged: no public API changes.
+
+What each consumer does at its bump:
+- play_launch: drop its own keep-external-services workaround (#0119), now
+  that the cleanup keeps them; its `manifest_graph.rs` already starts and
+  ends routes at paths (#0116), and its fallback takes the same reading as
+  `derive` (below);
+- nano-ros: nothing beyond the bump (it calls `derive`).
+
+- **An external service or action survives the condition cleanup.**
+  `filter_manifest` dropped a service or action left with no client and
+  no server even when it marked an external side (`external: server` in the
+  scope owning a boundary, the clients in other scopes), so the clients
+  read `dangling-entity` "0 servers". It is kept, as an external topic
+  always was.
+- **A chain's route starts and ends at paths (design issue 52, the port
+  of play_launch #0116).** `derive`'s critical path started at any path of
+  a node that subscribes to an input, and ended at any path of a node that
+  publishes an output: a command gate's 10 Hz status timer was a
+  one-vertex 200 ms route of the odometry-to-command chain. A route now
+  starts at a path that publishes an input, one the input triggers, or (a
+  `sampled` input) one of the node's timer paths, and ends at a path that
+  publishes an output; where no declared path accounts for an end, every
+  path of the node may be it. contract-theory.md "Cross-Scope Chains".
+- **Open.** Issue 65: a path-level `reads:`, so an event-triggered path
+  can say it reads a sampled input and the route pays the wait for its next
+  trigger. Issue 66: a subscription that is not data flow for criticality
+  (`/diagnostics` into the diagnostic graph, play_launch #0120).
+
 ## v0.3.44 - 2026-12-16
 
 Found authoring the Autoware 2.1.0 contracts. GRAMMAR_VERSION 0.3.44.

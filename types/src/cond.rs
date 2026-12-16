@@ -265,12 +265,16 @@ fn cleanup_dangling_refs(
             || t.external.is_some()
             || declared_bare.contains(k)
     });
+    // A service or action marking an external side stays for the same
+    // reason: `external: server` with the clients in another scope is the
+    // whole declaration (v0.3.45; it was dropped, so the clients elsewhere
+    // read "0 servers").
     manifest
         .services
-        .retain(|_, s| !s.server.is_empty() || !s.client.is_empty());
+        .retain(|_, s| !s.server.is_empty() || !s.client.is_empty() || s.external.is_some());
     manifest
         .actions
-        .retain(|_, a| !a.server.is_empty() || !a.client.is_empty());
+        .retain(|_, a| !a.server.is_empty() || !a.client.is_empty() || a.external.is_some());
 }
 
 /// Remove refs whose node was conditional and got filtered out (inferred optional).
@@ -890,6 +894,35 @@ topics:
         filter_manifest(&mut m);
         assert!(m.topics.contains_key("/sensing/points"));
         assert!(m.topics.contains_key("/unused"));
+    }
+
+    /// A service or action with no endpoints that marks an external side is
+    /// kept, as a topic is: `external: server` in the scope that owns the
+    /// boundary, with the clients declared in other scopes.
+    #[test]
+    fn test_an_external_service_or_action_without_endpoints_is_kept() {
+        let yaml = r#"
+version: 1
+services:
+  /control/control_mode_request:
+    type: std_srvs/srv/Trigger
+    external: server
+  /gone:
+    type: std_srvs/srv/Trigger
+actions:
+  /planning/route:
+    type: example_interfaces/action/Fibonacci
+    external: client
+  /gone_action:
+    type: example_interfaces/action/Fibonacci
+"#;
+        let mut m = crate::parse_manifest_str(yaml).unwrap();
+        filter_manifest(&mut m);
+        assert!(m.services.contains_key("/control/control_mode_request"));
+        assert!(m.actions.contains_key("/planning/route"));
+        // Without a mark and without endpoints the cleanup still drops them.
+        assert!(!m.services.contains_key("/gone"));
+        assert!(!m.actions.contains_key("/gone_action"));
     }
 
     #[test]

@@ -32,8 +32,8 @@ Status lines were last reconciled against the code on **2026-09-23**
 (19 rules in `check/src/rules/mod.rs::default_rules()`, five workspace
 members, format reference as generated).
 
-**Roll-up.** Issues 1–60 and 64 are resolved (#64 accepted), and #61–#63
-are open (2026-12-16) — of the resolved, #29,
+**Roll-up.** Issues 1–60 and 64 are resolved (#64 accepted), and #61–#63,
+#65 and #66 are open (2026-12-16) — of the resolved, #29,
 #31, #32, #45, #48 and #50 have since been superseded, and #50 was
 *reversed* (see its status line). #52 and #55–#59 were reconciled
 against the code and both consumers on 2026-11-18.
@@ -1818,11 +1818,101 @@ already says, and `independence` and `arbiter` checks see the outside
 party as a node. The checker must not count an external node's `max_latency`
 as derivable, only as assumed, and `measure` can judge it on a target.
 
+## 65. A Sampled Input Read by an Event-Triggered Path — Open
+
+**Status (2026-12-16): open**, needs a decision; nothing implemented.
+
+### The question
+
+`sampled: true` says "the node caches the message and a timer path reads
+it" (launch-manifest.md, `sub.<e>.sampled`), and a chain's route starts at
+that node's timer paths (v0.3.45, the port of play_launch #0116). Autoware's
+`vehicle_cmd_gate` caches the kinematics (sampled) and reads the cache in its
+input-triggered `forward_*` paths, which the controller's 30 ms command
+releases; its 10 Hz timer path publishes only status. Nothing in a contract
+says which path reads a sampled input, so the odometry-to-command chain
+either starts at the unrelated timer (play_launch reported 200 ms before
+#0116) or, after #0116, at no path of the gate at all, and the wait for the
+next command is charged nothing. Both are wrong: the read's real cost is
+the wait for the reading path's next trigger.
+
+### Options
+
+- **A. A path-level `reads:`** listing the sampled subscriptions the path
+  reads: `paths.forward: { trigger: { input: [cmd] }, reads: [kinematics],
+  output: [out] }`. A route from a sampled input starts at a path that
+  reads it; the hop costs the wait for that path's next release: one period
+  plus jitter for a timer path (today's sampling cost), and for an
+  input-triggered path the trigger's worst inter-arrival (the triggering
+  topic's period, or its `max_age`/`min_rate` bound where there is no
+  derivable rate). A sampled subscription no path `reads:` keeps today's
+  reading (the node's timer paths). A fact (what the code does), `kind:
+  fact`, in the core layer.
+- **B. `sampled: { by: [path, ...] }`** on the subscription. The same fact
+  on the other side; it splits a path's inputs across two places.
+- **C. Keep the timer reading** and require the author to model the read
+  as a timer, which is false for the gate.
+
+### Recommendation
+
+A. The path is where a contract says what a callback consumes (`trigger`)
+and produces (`output`); what it reads without being triggered belongs
+there too, and `age`/`max_age` propagation (contract-theory.md "Age") can
+then follow the read as well. The cost is the same sampling hop both
+consumers compute (`consequence::sampling_cost_ms`), extended by a
+function for the event-triggered case, so play_launch's
+`manifest_graph.rs` and `derive/src/graph.rs` stay one derivation (issue
+52). `reads:` must name a sampled subscription on the same node
+(`reads-unknown`, an error otherwise).
+
+## 66. A Subscription That Is Not Data Flow for Criticality — Open
+
+**Status (2026-12-16): open**, needs a decision; nothing implemented.
+
+### The question
+
+contract-theory.md "Criticality": a node *feeds* a hazard when it publishes
+a guard topic or lies in its upstream causal closure, state edges
+included. A hazard on Autoware's `/system/operation_mode/availability`
+therefore gives every `/diagnostics` publisher its integrity, through the
+diagnostic graph aggregator (play_launch #0120, answered "intended"),
+although the graph evaluates only the hardware ids its configuration
+names and most publishers' status reaches nothing. The rule is the ISO
+26262 allocation and stays; the question is whether a contract can state
+the narrower fact that a subscription's content does not reach an output
+a hazard reads, so the derivation can follow the code.
+
+### Options
+
+- **A. `sub.<e>.flow: none`** (or `data_flow: false`): the subscription's
+  content reaches no output of the node; it is monitoring, logging, or
+  liveness only. Criticality's closure, `chain-latency` routes and age
+  propagation skip the edge. A fact, judged at run time where a monitor can
+  (an output whose content changes with the subscription's is evidence
+  against it). Coarse: the aggregator reads *some* diagnostics.
+- **B. A filter by content**, `sub.<e>.reads: { key: hardware_id, values:
+  [...] }`: only messages matching it are data flow, so a publisher whose
+  ids are not listed is not in the closure. Precise, but it makes the
+  checker reason about message content, which it never has.
+- **C. Keep the rule**; a contract splits topics where the code does, or
+  argues freedom from interference for the publishers the graph ignores
+  (what #0120 says today).
+
+### Recommendation
+
+A, as a fact with a mandatory register reason, plus the guidance in C for
+the per-publisher case. It is the smallest statement that changes the
+derivation, it is the same reading the ISO 26262-9 dependent-failure
+analysis makes when it shows an input cannot propagate, and it does not
+extend the checker into message content. A wrong `flow: none` lowers a
+node's derived integrity, so the checker must report every use (an info
+naming the subscription and the hazard it would otherwise reach), not
+accept it silently.
 
 ## Summary
 
-Design issues 1–60 and 64 are resolved; #61–#63 (2026-12-16, from the
-Autoware 2.1.0 contracts) are open. #52 (one shared derivation of the
+Design issues 1–60 and 64 are resolved; #61–#63, #65 and #66 (2026-12-16,
+from the Autoware 2.1.0 contracts) are open. #52 (one shared derivation of the
 mapper input) closed once nano-ros, like play_launch, called the
 `derive` crate; #55–#59 shipped through play_launch phases 97 to 102.
 
