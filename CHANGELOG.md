@@ -6,6 +6,43 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.44 - 2026-12-16
+
+Found authoring the Autoware 2.1.0 contracts. GRAMMAR_VERSION 0.3.44.
+Workspace version unchanged: the API only grows
+(`values::check_static_with`, `values::dim_of` made public,
+`consequence::ReactionStart`, `reaction_start`, `reaction_hop_ms`).
+
+What each consumer does at its bump:
+- take a timer path as a fault reaction (register K34, design issue 60):
+  `reaction-unreachable` only on `ReactionStart::Unreachable`;
+  `reaction-within` against `reaction_hop_ms`; the reaction walk's first
+  hop at the guard is a sampling hop when the reaction is a timer; the
+  run-time `reaction-within-runtime` allows the same period;
+- nano-ros: the same in its FTTI budget's reaction hop.
+
+- **A timer path is a fault reaction (K34, issue 60).** A watchdog that
+  judges a subscription's age on its timer (Autoware's `vehicle_cmd_gate`
+  heartbeat, `mrm_handler`'s availability timeout) names that timer path
+  as `fault_reaction.reaction`. The violation releases it at the next tick,
+  so the hop costs one period plus the timer's jitter on top of its
+  `max_latency`, and `within` covers it. contract-semantics.md 4.3 defines
+  `fault_reaction.reaction`.
+- **A count reads without a unit.** A `$(param)` or `$(var)` without a
+  unit reads a dimensionless number, accepted where the rest of the
+  expression gives the value the key's dimension: `max_age:
+  $(param steps) / ($(param rate) Hz)` is a Time. A lone reference,
+  `3 / $(param rate)` and `$(param t) + 1 s` still need a unit.
+- **A `sync` window read from the launch tree is written.**
+  `sync.max_interval` and `sync.timeout` given as a reference were
+  refused as "required" before the consumer resolved them; they are
+  unknown until then, as every other reference-bearing key is.
+- **Decided without change, and open.** Issue 64 confirms that a
+  `max_age` detector's mechanism is the platform file's (phase 107 C).
+  Issues 61 (endpoint conditions, reading parameters), 62 (one contract
+  for a launch file included N times: `$(var)` in keys) and 63 (what an
+  external side must do) are open, each with options and a recommendation.
+
 ## v0.3.43 - 2026-12-14
 
 F6, register K26 and K16: every key a rule or monitor judges has a

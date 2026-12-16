@@ -189,7 +189,8 @@ Each timing key has one definition, here and nowhere else. The static rule, the 
 | `modes.dwell { min, max }` | Design | For every visit to mode M from t_in to t_out: min ≤ t_out − t_in ≤ max (`max` only on a transitional level). An absent `max` is no ceiling: the visit may last indefinitely, never `min` read again as one (register K29) |
 | `transitions[].guard.holds` | Design | The mode automaton moves from M to M' only while the guard holds: a timed automaton edge |
 | `hazards.ftti` | Requirement | fdti + frti ≤ ftti, where fdti bounds detect − fault and frti bounds react − detect plus settle |
-| `fault_reaction.within` | Requirement | ∀ violation at t: a reaction event follows by t + within |
+| `fault_reaction.within` | Requirement | ∀ violation at t: a reaction event follows by t + within. The reaction event is the release of the reaction path plus its `max_latency`, so for a timer reaction `within` covers the wait for the next tick too (`consequence::reaction_hop_ms`) |
+| `fault_reaction.reaction` | Fact | The path the violation starts, on the subscriber's own node. Either its trigger includes the subscription, and the detection releases it, or it is a timer path, and the node evaluates the subscription on that timer's tick (a watchdog): the violation detected at t releases it by t + one period + the timer's release jitter. That wait is charged to the reaction hop, once; the detection time (fdti) stays the detector's bound. Any other path is never started by the violation (`reaction-unreachable`). v0.3.44, register K34 |
 | `safe_state.settle` | Fact | From the reaction, the safe state is reached within settle (or the braking extension's derived time) |
 | `links.<n>.max_transport` | Requirement | Each message's publish-to-take time across the link ≤ max_transport |
 | platform file `measured.links.<n> { max, n, run }` | Fact, target | The largest publish-to-take time observed over n messages in the named runs on this target. No margin: a margin is a design choice and lives in `max_transport`. `max` > `max_transport` is *fact against design* on this target |
@@ -279,6 +280,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K31 | `fault_reaction.within` at run time | dyn names `hazard-reaction` as its monitor; `rt` never reads `within` (`rt::reaction_of` judges `react + settle` against `ftti`) | correct dyn and add it to K13, or monitor it |
 | K32 | `link-unsourced` and a configuration bound | Section 7 decision 4 says a link whose transport a target's configuration guarantees "states that in the same file instead of a measurement", and `link-unsourced` fires only on a best-effort link; `Measured` has no such form (`deny_unknown_fields`), and `check::links::judge_links_on_target` fires on every link without a measurement | section 7 decision 4 |
 | K33 | `measured.paths` and `measured.ages` | Parsed (`types::measured::Measured`), read only by `is_empty`, and written by nothing (`play_launch measure` writes `links` and `timers`). The *fact against design* finding for a path's response or a subscriber's age, which 2.3 promises, does not exist | 2.3 (the four finding classes), or remove the two sections until a rule reads them |
+| K34 | `fault_reaction.reaction` | play_launch's `reaction-unreachable` (`manifest_loader.rs`, the per-subscriber check) refuses a reaction path whose trigger does not include the subscription, so a watchdog that detects on its timer (Autoware 2.1.0: `vehicle_cmd_gate`'s heartbeat check on its 10 Hz timer, `mrm_handler`'s availability timeout) can only be written as an input-triggered path, a false nominal edge with the tick folded into `max_latency` by hand. The walk takes the named path but charges no tick; `reaction-within` compares `within` with `max_latency` alone | 4.3 `fault_reaction.reaction`, amended (v0.3.44): a timer path is a polled reaction; `consequence::reaction_start` and `reaction_hop_ms` |
 
 ### 5.4 Register status
 
@@ -317,6 +319,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | K31 | Fixed (play_launch 78584f1a): `reaction-within-runtime`, from the detector's bound running out, including no reaction at all |
 | K32 | Fixed (v0.3.42): `measured.links.<n>.configured` names what guarantees a configured bound; such a link is sourced, and judged against the design as a measured one is |
 | K33 | Fixed in rlm (v0.3.42): `path-measured-exceeds` and `age-measured-exceeds` (`judge_measured_on_target`), cases `k33-*`. play_launch (its v0.3.42 bump): `measure` writes `measured.paths` (with `min`) and `measured.ages`, and the loader calls the rule |
+| K34 | Amended in rlm (v0.3.44): 4.3 defines `fault_reaction.reaction`; a timer path is a polled reaction, its hop one period plus jitter plus `max_latency`, computed by `consequence::reaction_start` and `reaction_hop_ms`. Open in play_launch (`reaction-unreachable` accepts a timer path; the walk's first hop and `reaction-within` charge the sampling) and in nano-ros (its FTTI budget's reaction hop), each at its v0.3.44 bump. Design issue 60 |
 
 ## 6. Plan
 
@@ -329,7 +332,7 @@ The register starts with these entries, checked against the code at rlm `43baba7
 | F3 | The oracle for the arithmetic, table and SAT classes; classify and cover the resolver's rules | Partly: every rule of both repositories classified ([static.md](static.md) 5); arithmetic rules covered by conformance cases as they are filed; the resolver's relational rules await a public merged-index shape |
 | F4 | `dynamic.md`; trace-property tests for every monitor | Done for every monitored key ([dynamic.md](dynamic.md)); unmonitored keys are K13 |
 | F5 | Prove or correct the composition rules of `contract-theory.md` against 4.3 | Done: [composition-proofs.md](composition-proofs.md) |
-| F6 | Close the register; turn the suite on in play_launch and nano-ros CI | No open entry without a recorded deviation and a target release. The suite is `conformance/` with `check::conformance::run_all()` (v0.3.38) and `trace_cases()` (v0.3.40). play_launch runs both; nano-ros runs `run_all` from its rlm v0.3.38 bump and has no run-time adapter yet. rlm and play_launch closed K14 to K33 by v0.3.43; open, all in nano-ros: K14, K16's and K20's nano-ros halves |
+| F6 | Close the register; turn the suite on in play_launch and nano-ros CI | No open entry without a recorded deviation and a target release. The suite is `conformance/` with `check::conformance::run_all()` (v0.3.38) and `trace_cases()` (v0.3.40). play_launch runs both; nano-ros runs `run_all` from its rlm v0.3.38 bump and has no run-time adapter yet. rlm and play_launch closed K14 to K33 by v0.3.43; open, all in nano-ros: K14, K16's and K20's nano-ros halves; K34 (v0.3.44) is open in both consumers until their bump |
 
 F0 comes first because the `drop` and `max_latency` definitions decide what F4 and F5 prove.
 

@@ -309,7 +309,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `on` | fact | safety |  | Fault classes that trigger the reaction: omission | late | loss | reported | repetition | resequencing | insertion. |
-| `reaction` | meta | safety |  | A path on this node whose trigger includes the subscription. |
+| `reaction` | meta | safety |  | The path on this node the violation starts: one whose trigger includes the subscription, or (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does; that hop costs one period plus the timer's jitter on top of its `max_latency` (`types::consequence::reaction_start`). A path neither is `reaction-unreachable`. |
 | `within` | requirement | safety |  | This hop's share of the fault reaction time. |
 | `mechanism` |  | safety | **removed** | Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): where the runtime observer reads the violation (qos | diagnostics | application) is a realizer's mechanism, the platform file's `realization: { nodes: { <node>: { fault_reaction: { <subscriber>: { mechanism } } } } }`. `play_launch migrate` prints the platform-file entry to write. |
 

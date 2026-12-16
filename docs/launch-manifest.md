@@ -2210,10 +2210,41 @@ nodes:
         safe_state: { emits: brake_cmd, settle: 200ms }   # plant fact; measured
 ```
 
+**A watchdog reacts on its timer** (v0.3.44). Many nodes do not react in
+the callback that takes the message: they store it, and a timer checks its
+age on every tick (Autoware's `vehicle_cmd_gate` checks the heartbeat on its
+10 Hz timer, `mrm_handler` its operator's availability). The reaction is
+then that timer path, and `reaction:` names it directly:
+
+```yaml
+nodes:
+  vehicle_cmd_gate:
+    sub:
+      heartbeat:
+        max_age: 1s
+        fault_reaction: { on: omission, reaction: on_timer, within: 120ms }
+    paths:
+      on_timer:
+        trigger: { timer: { rate: 10Hz } }
+        output: [control_cmd]
+        max_latency: 5ms
+```
+
+The violation releases a timer reaction at its next tick, so its hop costs
+one period plus the timer's release jitter on top of its `max_latency`
+(105 ms here, which `within` must cover); `types::consequence::reaction_start`
+and `reaction_hop_ms` compute it for every consumer. A reaction path that is
+neither a timer nor triggered by the subscription is `reaction-unreachable`.
+
 Which mechanism detects the fault (`qos`, the default, `diagnostics` or
 `application`) is the target's choice, so since v0.3.34 its platform file
 states it: `realization: { nodes: { brake_controller: { fault_reaction: {
-obstacles: { mechanism: qos } } } } }` (`docs/scheduling.md`). A
+obstacles: { mechanism: qos } } } } }` (`docs/scheduling.md`). A contract
+alone is therefore not complete evidence for a hazard detected by an
+evaluated `max_age` (an application or `diagnostic_updater` timestamp
+check): its FDTI needs the target's platform file, and a check run without
+one reports `realization-unstated` and, for an omission, `hazard-unguarded`,
+rather than assume the detector (design issue 64). A
 `mechanism:` written here is refused since v0.3.36 (it read with a warning
 from v0.3.34). The same holds for a supervision's `mechanism`, `early` and
 `resume`, for `miss.action` (the platform file's `deadline_policy`), and
@@ -2315,7 +2346,7 @@ reported rather than assumed:
 | Rule | Severity | When |
 |------|----------|------|
 | `fault-reaction-time` | Error / Info | `FDTI + FRTI > ftti` (error, naming every term); otherwise an info stating the slack |
-| `reaction-unreachable` | Error | An `fault_reaction.reaction` naming no path on its own node, or one whose trigger does not include the subscription (the violation would never start it); a hazard `reaction:` naming no event chain in its scope; or no chain of `fault_reaction` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
+| `reaction-unreachable` | Error | An `fault_reaction.reaction` naming no path on its own node, or one that is neither a timer path nor triggered by the subscription (the violation would never start it; a timer path polls it, since v0.3.44); a hazard `reaction:` naming no event chain in its scope; or no chain of `fault_reaction` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
 | `reaction-unbudgeted` | Warning | No route **and** no declared `max_latency`, or a route that reaches the sink with no `safe_state` settle — the check runs on INCOMPLETE EVIDENCE |
 | `reaction-unguarded` | Warning | No subscriber of the reaction's output declares a `fault_reaction` — a stalled reaction would go unnoticed |
 | `reaction-within` | Error | An `fault_reaction.within` smaller than the reaction path's own `max_latency` |

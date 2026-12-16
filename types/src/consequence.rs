@@ -200,9 +200,91 @@ pub fn sub_rate_tolerance_ms(
     Some(jitter + link_measured_max_ms?)
 }
 
+/// How a subscriber's fault reaction path starts (contract-semantics.md
+/// 4.3 `fault_reaction.reaction`, register K34, v0.3.44).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReactionStart {
+    /// The path's trigger includes the subscription: the detection starts
+    /// it, and the hop costs its `max_latency`.
+    Triggered,
+    /// A timer path: the node evaluates the subscription on its tick (a
+    /// watchdog), so detection waits for the next release. The hop costs
+    /// `sampling_ms` (one period plus the timer's release jitter, as
+    /// [`sampling_cost_ms`]) on top of its `max_latency`.
+    Polled { sampling_ms: f64 },
+    /// Neither: the violation would never start it (`reaction-unreachable`).
+    /// A path with no trigger in effect (`Unclassified`) is one, as are
+    /// `once` and `aperiodic` paths.
+    Unreachable,
+}
+
+/// How `path`, named by `subscriber`'s `fault_reaction.reaction`, starts.
+/// Both consumers call this: the per-subscriber `reaction-unreachable`
+/// check, the reaction walk's first hop, and `reaction-within`.
+pub fn reaction_start(path: &crate::PathDecl, subscriber: &str) -> ReactionStart {
+    match path.effective_trigger() {
+        EffectiveTrigger::Input(eps) if eps.iter().any(|e| e == subscriber) => {
+            ReactionStart::Triggered
+        }
+        EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => ReactionStart::Polled {
+            sampling_ms: sampling_cost_ms(
+                rate_hz,
+                path.timer_jitter()
+                    .and_then(crate::bound::Bound::ms)
+                    .filter(|j| *j > 0.0),
+            ),
+        },
+        _ => ReactionStart::Unreachable,
+    }
+}
+
+/// The reaction hop a subscriber's `fault_reaction` starts, in ms: the
+/// path's `max_latency` plus, for a timer path, its sampling cost. This is
+/// the quantity `fault_reaction.within` bounds (`reaction-within`) and the
+/// first term of the reaction walk. `None` when the path is unreachable or
+/// states no `max_latency`.
+pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str) -> Option<f64> {
+    let latency = path
+        .max_latency
+        .as_ref()
+        .and_then(crate::bound::Bound::ms)?;
+    match reaction_start(path, subscriber) {
+        ReactionStart::Triggered => Some(latency),
+        ReactionStart::Polled { sampling_ms } => Some(latency + sampling_ms),
+        ReactionStart::Unreachable => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// K34: a timer path is a reaction a subscription starts by being
+    /// polled, charged one period and the timer's jitter; an input path
+    /// only when its trigger includes the subscription.
+    #[test]
+    fn k34_a_timer_path_is_a_polled_reaction() {
+        let m = crate::parse_manifest_str(
+            "nodes:\n  gate:\n    sub:\n      hb:\n        max_age: 1s\n        \
+             fault_reaction: { on: omission, reaction: tick, within: 200ms }\n      \
+             cmd: {}\n    pub:\n      out: {}\n    paths:\n      tick:\n        \
+             trigger: { timer: { rate: 10Hz, jitter: 2ms } }\n        output: [out]\n        \
+             max_latency: 5ms\n      fwd:\n        trigger: { input: [cmd] }\n        \
+             output: [out]\n        max_latency: 3ms\n      on_hb:\n        \
+             trigger: { input: [hb] }\n        output: [out]\n        max_latency: 1ms\n",
+        )
+        .unwrap();
+        let p = &m.nodes["gate"].paths;
+        assert_eq!(
+            reaction_start(&p["tick"], "hb"),
+            ReactionStart::Polled { sampling_ms: 102.0 }
+        );
+        assert_eq!(reaction_hop_ms(&p["tick"], "hb"), Some(107.0));
+        assert_eq!(reaction_start(&p["on_hb"], "hb"), ReactionStart::Triggered);
+        assert_eq!(reaction_hop_ms(&p["on_hb"], "hb"), Some(1.0));
+        assert_eq!(reaction_start(&p["fwd"], "hb"), ReactionStart::Unreachable);
+        assert_eq!(reaction_hop_ms(&p["fwd"], "hb"), None);
+    }
 
     #[derive(Default)]
     struct G {

@@ -1248,7 +1248,9 @@ pub struct OnViolation {
     /// Which fault classes trigger this reaction.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<FaultKind>,
-    /// A path on THIS node whose trigger includes the subscription.
+    /// A path on THIS node the violation starts: one whose trigger includes
+    /// the subscription, or a timer path that polls it (v0.3.44, register
+    /// K34; [`crate::consequence::reaction_start`]).
     pub reaction: String,
     /// This hop's share of the fault reaction time.
     #[serde(skip_serializing_if = "Option::is_none")]

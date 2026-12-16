@@ -1515,7 +1515,7 @@ pub const FIELDS: &[Field] = &[
         "reaction",
         Context::OnViolation,
         Kind::Meta,
-        "A path on this node whose trigger includes the subscription.",
+        "The path on this node the violation starts: one whose trigger includes the subscription, or (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does; that hop costs one period plus the timer's jitter on top of its `max_latency` (`types::consequence::reaction_start`). A path neither is `reaction-unreachable`.",
     ),
     live(
         "within",

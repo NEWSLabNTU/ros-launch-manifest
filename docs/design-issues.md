@@ -32,7 +32,8 @@ Status lines were last reconciled against the code on **2026-09-23**
 (19 rules in `check/src/rules/mod.rs::default_rules()`, five workspace
 members, format reference as generated).
 
-**Roll-up.** Issues 1–59 are resolved — of those, #29,
+**Roll-up.** Issues 1–60 and 64 are resolved (#64 accepted), and #61–#63
+are open (2026-12-16) — of the resolved, #29,
 #31, #32, #45, #48 and #50 have since been superseded, and #50 was
 *reversed* (see its status line). #52 and #55–#59 were reconciled
 against the code and both consumers on 2026-11-18.
@@ -1600,9 +1601,228 @@ levels were considered as the whole model and not adopted.
   scope where it is not (diversity, power, sensors).
 - nano-ros mirrors what its image can check.
 
+## ~~60. A Watchdog Reacts on Its Timer~~ — Done
+
+**Status (2026-12-16): done in rlm v0.3.44** (definition, `consequence::reaction_start`
+and `reaction_hop_ms`, register K34). Open in play_launch and nano-ros until
+their v0.3.44 bump; the list is under Consequences.
+
+### The question
+
+`fault_reaction.reaction` had to name a path whose trigger includes the
+watched subscription, or play_launch reported `reaction-unreachable`. Real
+watchdogs do not react in the callback that takes the message: they store
+it, and a timer judges its age on every tick. In Autoware 2.1.0 the
+`vehicle_cmd_gate` heartbeat check runs on its 10 Hz timer
+(`vehicle_cmd_gate.cpp:L460-L461`) and `mrm_handler`'s operator
+availability timeout on its 10 Hz timer (`mrm_handler_core.cpp:L349-L353`).
+The Autoware 2.1.0 contracts therefore wrote an input-triggered path that
+does not exist, a false nominal edge from the heartbeat to the command, and
+folded the tick into its `max_latency` by hand (GAP-SYS-007 in that
+repository). The walk takes the named path but charges no tick, and
+`reaction-within` compares `within` with `max_latency` alone.
+
+### The ruling
+
+A timer path is a reaction the subscription starts by being polled. The
+violation detected at t releases it by t + one period + the timer's release
+jitter, the sampling cost every timer boundary already pays
+(`consequence::sampling_cost_ms`, contract-theory.md's critical path). So
+the reaction hop is `max_latency` plus that cost, charged once and in the
+hop: the detector's bound (fdti) says when the age is exceeded, the tick
+when it is seen, and charging the period in both would count it twice. A
+path that is neither a timer nor triggered by the subscription is still
+`reaction-unreachable`. No key changes; the definition of
+`fault_reaction.reaction` in contract-semantics.md 4.3 does, and
+`fault_reaction.within` covers the wait for the tick.
+
+What detects the omission is unchanged and stays the platform file's
+(issue 64): a timer reaction does not imply `mechanism: application`.
+
+### Consequences
+
+- rlm: `types::consequence::reaction_start(path, subscriber)` answers
+  `Triggered`, `Polled { sampling_ms }` or `Unreachable`;
+  `reaction_hop_ms` gives the hop. Both consumers call them, so the two
+  derivations cannot drift (K4's rule).
+- play_launch, `resolve/src/ros/manifest_loader.rs`:
+  (1) the per-subscriber check (`triggered_by_sub`) reports
+  `reaction-unreachable` only on `ReactionStart::Unreachable`;
+  (2) `reaction-within` compares `within` with `reaction_hop_ms`, not
+  `max_latency`;
+  (3) `walk_reaction_at`, at the guard (`depth == 0`), passes
+  `sampled = true` to `advance` when the subscriber's reaction path is a
+  timer, so the first hop carries `sampling_ms` as later sampling hops do;
+  (4) the run-time `reaction-within-runtime` monitor allows the same
+  period: the reaction is the timer path's output after the bound runs out,
+  within `within`.
+- nano-ros: its FTTI budget's reaction hop (`ftti_budget`) and its
+  `reaction-unreachable` equivalent take the same function at its v0.3.44
+  bump; an image that realizes the watchdog itself polls on the path's timer.
+
+## ~~64. The Detection Mechanism Is the Platform File's~~ — Accepted
+
+**Status (2026-12-16): accepted**, confirmed against phase 107 C.
+
+### The question
+
+Authoring Autoware 2.1.0 found that a contract alone cannot be complete for
+a hazard whose detector is an application timestamp check: without the
+platform file's `realization.nodes.<n>.fault_reaction.<sub>.mechanism:
+application`, the default `qos` makes `max_age` count only for `late`, and
+`hazard-unguarded` fires.
+
+### The ruling
+
+That is the design. Phase 107 C moved `mechanism` to the platform file
+because which mechanism checks a bound is a realizer's choice: on Linux the
+node's own code or a `diagnostic_updater`, in a nano-ros image a generated
+monitor. The contract states what must hold (`max_age`, the reaction, the
+FTTI); a hazard is judged for a target, and the target's file completes
+the evidence. A check run without one reports the gap (`realization-unstated`,
+`hazard-unguarded`) rather than assuming a detector. Issue 60 does not
+change this: a timer reaction polls the subscription but says nothing about
+whether the omission is noticed, which is what the mechanism states.
+
+### Consequences
+
+- launch-manifest.md says that the FDTI of a `max_age` omission detector
+  is complete only with the target's platform file.
+- A contract repository ships a platform file per target it claims to be
+  checked for.
+
+## Open Issues
+
+## 61. An Endpoint the Code Creates Conditionally — Open
+
+**Status (2026-12-16): open**, needs a decision; nothing implemented.
+
+### The question
+
+Nodes, topics, services, actions, includes (issue 56) and paths carry
+`if:`/`unless:`; a node's endpoints do not. Autoware nodes create some
+publishers, subscriptions and clients only when a parameter or launch
+argument enables a feature, so a contract either declares the endpoint
+always (a phantom endpoint, which wiring and rate rules then judge) or never
+(a missing one when the feature is on). The conditions that matter here are
+mostly on node *parameters*, which the condition language cannot read: it
+reads `$(var)` only (lexical.md 3.6).
+
+### Options
+
+- **A. `if:`/`unless:` on `pub`/`sub`/`cli`/`srv` entries, launch
+  arguments only.** Issue 56's rule ("if the launch file has a condition on
+  X, the contract has one too") extended to endpoints. Small; covers only
+  the argument case.
+- **B. A, and conditions read `$(param [node] name)`.** The consumer
+  already evaluates parameters per scope instance (`values::Lookup`); a
+  condition becomes `$(param enable_x) == true`. Needs the condition parser
+  to accept the reference, `filter_manifest` to run after value
+  resolution, and a rule for an unknown parameter (keep the endpoint and
+  report the condition unverified, never drop it silently).
+- **C. Two node keys, each with a node-level condition.** Works today for
+  launch arguments only, and duplicates every other endpoint.
+
+Either A or B must also say what happens to a path whose `trigger` or
+`output` names a dropped endpoint: the name is removed, and a path whose
+whole trigger is dropped is dropped, as `cleanup_dangling_refs` does for a
+dropped node.
+
+### Recommendation
+
+B, since parameters are what Autoware actually switches on. `EndpointProps`
+gains the two fields (a workspace version bump), substitution and
+`filter_manifest` cover them, and play_launch must evaluate conditions after
+`parse_scope_instance`; nano-ros filters at build time with the same
+function.
+
+## 62. One Contract for a Launch File Included N Times — Open
+
+**Status (2026-12-16): open**, needs a decision; nothing implemented.
+
+### The question
+
+`autoware_component_state_monitor` includes
+`load_topic_state_monitor(_tf).launch.xml` 14 times, each naming its node
+`topic_state_monitor_$(var node_name_suffix)` in the same namespace
+(`load_topic_state_monitor.launch.xml:L15`). A contract beside that launch
+file is bound to each of the 14 scope instances (play_launch substitutes its
+`args` per instance), but its node key cannot read the argument:
+`substitute_manifest` documents "does NOT modify node/topic keys (they are
+manifest-local identifiers)". The key is parsed and kept verbatim while the
+endpoint references to it (`topics.<t>.sub: [mon_$(var s)/a]`) ARE
+substituted, so such a contract silently dangles. The Autoware contracts
+declared all 14 monitors with absolute keys in the parent's contract
+instead.
+
+### Options
+
+- **A. Substitute `$(var)` in node keys** (and topic, service and action
+  keys, which are ROS names since issue 33) per instance, refusing two keys
+  that substitute to the same name. The key stays the node's name relative
+  to the scope, as issue 46 says. Consumers must substitute the key before
+  any lookup by it: play_launch's `ScopeLookup` maps a `ValueRef.node` to an
+  FQN before substitution (`parse_scope_instance` resolves values first), and
+  spans are keyed by the written path.
+- **B. Refuse `$(` in a key**, with a message naming the per-include
+  workaround (absolute keys in the parent). Makes today's silent dangle an
+  error, adds nothing.
+- **C. Key the node by its role**, `nodes.monitor: { name: <expr> }`. A new
+  key for the ROS name, which issue 46 avoided.
+
+### Recommendation
+
+A. It follows the launch file's own shape, as issue 56 asks, and the
+substitution machinery exists. Until it is decided, B is the honest
+behaviour, and a contract author should use absolute keys.
+
+## 63. What an External Side Must Do — Open
+
+**Status (2026-12-16): open**, needs a decision; nothing implemented.
+
+### The question
+
+`external:` marks a side of a topic or service as outside the system, and
+the only requirement it can carry is `on_silence` on an external
+subscriber. The Autoware vehicle boundary
+(`sample_vehicle_launch/launch/vehicle_interface.contract.yaml` in the
+Autoware contract repository) had to keep in prose what the vehicle must
+guarantee: the stamp semantics and clock bound of its status messages, an
+offered QoS deadline, its command processing latency, the response time of
+the control-mode request server, and end-to-end protection of the command
+path. These are the assumption half of an assume-guarantee contract
+(contract-semantics.md 4.3): Autoware's guarantees hold only if the
+vehicle meets them, so they belong in the contract and should be judged
+where a measurement exists.
+
+### Options
+
+- **A. An external node.** `nodes.<n>: { external: true }` with ordinary
+  endpoints and paths: `pub.<e>.min_rate`, `qos.deadline`,
+  `srv.<e>.max_response`, a path's `max_latency` from command to actuation,
+  all read as assumptions (requirements on the outside party) and never as
+  this system's design. One flag; every existing key and rule reused.
+- **B. `external.offers:`** on the topic or service, a map of the endpoint
+  keys the outside side promises. Smaller, but a second home for keys that
+  already exist on endpoints.
+- **C. Prose and the register**, as now.
+
+A stamp's clock relation needs a key under any option (a link's `clock`
+was deprecated in v0.3.42 for want of a reader, K19); it is a target fact
+and could live in the platform file's `measured:` instead.
+
+### Recommendation
+
+A, as the primitives rule prefers: no new vocabulary for what an endpoint
+already says, and `independence` and `arbiter` checks see the outside
+party as a node. The checker must not count an external node's `max_latency`
+as derivable, only as assumed, and `measure` can judge it on a target.
+
+
 ## Summary
 
-Design issues 1–59 are resolved. #52 (one shared derivation of the
+Design issues 1–60 and 64 are resolved; #61–#63 (2026-12-16, from the
+Autoware 2.1.0 contracts) are open. #52 (one shared derivation of the
 mapper input) closed once nano-ros, like play_launch, called the
 `derive` crate; #55–#59 shipped through play_launch phases 97 to 102.
 

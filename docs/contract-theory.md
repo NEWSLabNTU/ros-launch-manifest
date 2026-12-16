@@ -882,7 +882,13 @@ again and the nominal callbacks rather than the reactions.
 
 The walk starts at the guard, where only a subscriber with an
 `fault_reaction` moves — the nominal path there is waiting for a message that
-will not come. From the first reaction onward it follows `fault_reaction`
+will not come. Its first hop is the subscriber's `fault_reaction.reaction`.
+When that path is a timer (a watchdog that checks the age on its tick), the
+violation releases it at the next tick, so the hop is charged one period
+plus the timer's release jitter on top of its `max_latency`, the same
+sampling cost every timer boundary pays (v0.3.44, register K34). The
+detection interval is not charged that period again: the detector's bound
+says when the age is exceeded, the tick when it is seen. From the first reaction onward it follows `fault_reaction`
 where one is declared and otherwise the ordinary input-triggered paths,
 because a reaction is a real message and downstream nodes forward it the
 way they forward anything. A fork-join takes the **longest branch**. The
