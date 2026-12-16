@@ -6,11 +6,12 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## Unreleased
+## v0.3.47 - 2026-12-17
 
 Found porting Autoware's `autoware_control_command_gate` unmodified to
-nano-ros (nano-ros #6937). No grammar change. Workspace version unchanged:
-no public API changes.
+nano-ros (nano-ros #6937). GRAMMAR_VERSION 0.3.47; no grammar change, the
+version moves with the tag. Workspace version unchanged: no public API
+changes.
 
 What each consumer does at its bump:
 - play_launch: its parser's own `flatten_params` drops the same keys and gets
