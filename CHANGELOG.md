@@ -6,6 +6,30 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## Unreleased
+
+Found porting Autoware's `autoware_control_command_gate` unmodified to
+nano-ros (nano-ros #6937). No grammar change. Workspace version unchanged:
+no public API changes.
+
+What each consumer does at its bump:
+- play_launch: its parser's own `flatten_params` drops the same keys and gets
+  the same fix in its own commit;
+- nano-ros: nothing beyond the bump.
+
+- **A parameter file's integer and boolean mapping keys are name segments.**
+  rcl's YAML parser takes a key as its scalar text, so
+  `inputs_names: {11: stop, 12: main}` declares `inputs_names.11` and
+  `inputs_names.12`. serde reads those keys as numbers (a `true` key as a
+  boolean), and `param_file_values` kept only string keys, so it dropped
+  them silently and a node declaring `inputs_names.11` got its default.
+  They are now spelled back as text. A non-scalar key still names no
+  parameter.
+  Known gap: serde normalises a key's spelling before it is read back
+  (`0x1F` as 31, `1.50` as 1.5), where rcl keeps the literal text. Plain
+  decimal integers and lowercase `true`/`false` agree. Tracked as nano-ros
+  #6960; quoting such a key gives the literal name.
+
 ## v0.3.46 - 2026-12-16
 
 Found authoring the Autoware 2.1.0 contracts. GRAMMAR_VERSION 0.3.46.

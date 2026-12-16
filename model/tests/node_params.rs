@@ -139,3 +139,23 @@ fn one_file_projects_onto_one_node() {
     assert_eq!(v.get("own"), Some(&ParamValue::Float(2.0)));
     assert!(!v.contains_key("not_mine"));
 }
+
+/// rcl takes a mapping key as its text, so integer and boolean keys are name
+/// segments like any other (Autoware's `inputs_names: {11: stop, 12: main}`,
+/// read as `declare_parameter("inputs_names." + std::to_string(input))`).
+#[test]
+fn integer_and_boolean_keys_flatten_as_name_segments() {
+    let file = "/**:\n  ros__parameters:\n    inputs_names:\n      11: stop\n      12: main\n    flags: {true: on, false: off}\n    nested:\n      7:\n        rate: 2\n";
+    let v = param_file_values(file, "/gate");
+    assert_eq!(
+        v.get("inputs_names.11"),
+        Some(&ParamValue::Str("stop".into()))
+    );
+    assert_eq!(
+        v.get("inputs_names.12"),
+        Some(&ParamValue::Str("main".into()))
+    );
+    assert_eq!(v.get("flags.true"), Some(&ParamValue::Str("on".into())));
+    assert_eq!(v.get("flags.false"), Some(&ParamValue::Str("off".into())));
+    assert_eq!(v.get("nested.7.rate"), Some(&ParamValue::Int(2)));
+}

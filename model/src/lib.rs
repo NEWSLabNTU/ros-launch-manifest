@@ -988,7 +988,9 @@ fn flatten_params(
         return;
     };
     for (k, v) in map {
-        let Some(name) = k.as_str() else { continue };
+        let Some(name) = param_key_text(k) else {
+            continue;
+        };
         let full = if prefix.is_empty() {
             name.to_string()
         } else {
@@ -1020,6 +1022,20 @@ fn flatten_params(
             }
             _ => {}
         }
+    }
+}
+
+/// A parameter-file mapping key as a name segment. rcl's YAML parser takes a
+/// key as its scalar text, so `inputs_names: {11: stop}` declares
+/// `inputs_names.11`; serde reads that `11` as a number, and a `true` key as a
+/// boolean, so both are spelled back as text here. A key that is not a scalar
+/// (a sequence or a mapping used as a key) names no parameter.
+fn param_key_text(k: &serde_yaml_ng::Value) -> Option<String> {
+    match k {
+        serde_yaml_ng::Value::String(s) => Some(s.clone()),
+        serde_yaml_ng::Value::Number(n) => Some(n.to_string()),
+        serde_yaml_ng::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
 }
 
