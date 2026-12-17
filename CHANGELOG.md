@@ -6,13 +6,13 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.48 - (unreleased)
+## v0.3.48 - 2026-12-17
 
 Transmission quality stated in time (nano-ros #6880, the maintainer's
 decisions of 2026-12-16 and 2026-12-17; register K35). Principle: every
 key the contract defines is enforced at build time or monitored at run
 time. GRAMMAR_VERSION moves to 0.3.48 at the tag. The API changes, so the
-workspace version moves at the tag too:
+workspace version moves to 0.27.0:
 - `EndpointProps`: `max_age` is gone; `max_latency`, `max_outage`,
   `availability` (`types::Availability`) and `link_loss` come;
 - `TopicDecl`: `drop` is gone; `lossless`, `depends_on` come;
