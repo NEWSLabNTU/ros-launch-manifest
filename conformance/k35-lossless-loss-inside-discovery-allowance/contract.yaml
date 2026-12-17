@@ -1,0 +1,13 @@
+# Register K35, run time: a sample published inside the discovery allowance
+# may precede the match, so it is not charged. Sample 1, at 0 ms inside a
+# 250 ms allowance, is never taken; every later one is: the topic holds.
+links:
+  ser: { max_transport: 5ms, loss: { max: 1, in: 20 } }
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s: { sub: { in: { link: ser, max_latency: 20ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], lossless: true }

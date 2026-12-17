@@ -979,7 +979,7 @@ pub const FIELDS: &[Field] = &[
         "depends_on",
         Context::Topic,
         Kind::Fact,
-        "A topic name (since v0.3.48): this topic's samples are usable only after the latest sample of that topic (delta frames on key frames). How the stream is put back together is the application's: ROS gives no ordering across topics. An unknown topic is `depends-on-unknown`, a cycle `depends-on-cycle`.",
+        "A topic name (since v0.3.48): this topic's samples are usable only after the latest sample of that topic (delta frames on key frames). How the stream is put back together is the application's: ROS gives no ordering across topics. An unknown topic is `depends-on-unknown`, a cycle `depends-on-cycle`. Both rules, and `outage-aperiodic`, see ONE manifest: a topic or publisher another contract of the tree declares is outside that view, so a consumer that merges the tree re-judges them on its merged index (as it does `dangling-entity`).",
     ),
     live(
         "external",

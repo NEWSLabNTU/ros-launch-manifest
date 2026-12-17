@@ -110,7 +110,11 @@ What each consumer does at its bump:
   takes and before the first take, a first take inside the discovery
   allowance, a dead publisher in an active mode, silence outside the mode,
   a late take opening an outage, availability under and over budget, a
-  lossless topic losing one sample).
+  lossless topic losing one sample, and one losing a sample inside the
+  discovery allowance, which is not charged).
+- **Single-manifest view.** `depends-on-unknown`, `depends-on-cycle` and
+  `outage-aperiodic` see one manifest; a consumer that merges the tree
+  re-judges them on its merged index, as it does `dangling-entity`.
 
 **A creation count on an endpoint** (nano-ros #7030, register K36). An
 endpoint entry may state how many times the node's code creates it and

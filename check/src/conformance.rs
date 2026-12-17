@@ -607,7 +607,15 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
             }
         }
         TraceCheck::Lossless(t) => {
-            if t.latency_ms.iter().any(|l| !on_time(t, *l)) {
+            // A sample published inside the discovery allowance (from the
+            // subscription's creation at 0) may precede the match, so it is
+            // not charged: the allowance covers loss as it covers silence.
+            let allowance = t.allowance_ms.unwrap_or(0.0);
+            if t.publish_at_ms
+                .iter()
+                .zip(&t.latency_ms)
+                .any(|(at, l)| (*at as f64) >= allowance && !on_time(t, *l))
+            {
                 Verdict::Violated
             } else {
                 Verdict::Holds
