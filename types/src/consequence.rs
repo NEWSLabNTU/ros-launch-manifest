@@ -108,6 +108,12 @@ fn topic_rate(
         DerivedRate::Hz(total)
     })();
     in_progress.remove(topic);
+    // Every topic is derived once (play_launch, autoware-contract #78): kept
+    // only by the caller's loop, an intermediate topic was derived again for
+    // each route reaching it, so a ladder of K fan-in diamonds cost 2^K. A
+    // result that met a cycle is `Unknown` from any entry into that cycle,
+    // so caching it changes no verdict.
+    memo.insert(topic.to_string(), result.clone());
     result
 }
 
@@ -349,6 +355,76 @@ mod tests {
         assert_eq!(
             derive_topic_rates(&fan_in(true))["/f"],
             DerivedRate::Hz(10.0)
+        );
+    }
+
+    /// Every topic is derived once: a ladder of `k` diamonds (`t_i` read by
+    /// `a_i` and `b_i`, both publishing `x_i`, which `m_i` forwards to
+    /// `t_{i+1}`) asks for each topic's publishers a bounded number of
+    /// times, where re-deriving shared topics asked 2^k times.
+    #[test]
+    fn a_diamond_ladder_is_derived_in_linear_time() {
+        struct Counted(G, std::cell::Cell<usize>);
+        impl RateGraph for Counted {
+            fn topics(&self) -> Vec<String> {
+                self.0.topics()
+            }
+            fn publishers(&self, t: &str) -> Option<Vec<(String, String)>> {
+                self.1.set(self.1.get() + 1);
+                self.0.publishers(t)
+            }
+            fn paths_producing(&self, n: &str, e: &str) -> Option<Vec<String>> {
+                self.0.paths_producing(n, e)
+            }
+            fn path(&self, n: &str, p: &str) -> Option<(EffectiveTrigger, bool)> {
+                self.0.path(n, p)
+            }
+            fn sub_topic(&self, n: &str, e: &str) -> Option<String> {
+                self.0.sub_topic(n, e)
+            }
+        }
+        let k = 40;
+        let mut g = G::default();
+        g.topics
+            .insert("/t0".into(), vec![("src".into(), "out".into())]);
+        g.produces
+            .insert(("src".into(), "out".into()), vec!["tick".into()]);
+        g.paths.insert(
+            ("src".into(), "tick".into()),
+            (EffectiveTrigger::Timer { rate_hz: 1.0 }, false),
+        );
+        for i in 0..k {
+            let x = format!("/x{i}");
+            let mut pubs = Vec::new();
+            for n in [format!("a{i}"), format!("b{i}")] {
+                g.subs.insert((n.clone(), "in".into()), format!("/t{i}"));
+                g.produces
+                    .insert((n.clone(), "out".into()), vec!["p".into()]);
+                g.paths.insert(
+                    (n.clone(), "p".into()),
+                    (EffectiveTrigger::Input(vec!["in".into()]), false),
+                );
+                pubs.push((n, "out".to_string()));
+            }
+            g.topics.insert(x.clone(), pubs);
+            let m = format!("m{i}");
+            g.subs.insert((m.clone(), "in".into()), x);
+            g.produces
+                .insert((m.clone(), "out".into()), vec!["p".into()]);
+            g.paths.insert(
+                (m.clone(), "p".into()),
+                (EffectiveTrigger::Input(vec!["in".into()]), false),
+            );
+            g.topics
+                .insert(format!("/t{}", i + 1), vec![(m, "out".into())]);
+        }
+        let c = Counted(g, std::cell::Cell::new(0));
+        let rates = derive_topic_rates(&c);
+        assert_eq!(rates[&format!("/t{k}")], DerivedRate::Hz(2f64.powi(k)));
+        assert!(
+            c.1.get() <= 2 * (2 * k as usize + 1),
+            "{} lookups",
+            c.1.get()
         );
     }
 

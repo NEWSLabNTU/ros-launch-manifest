@@ -16,6 +16,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   warning says the outage is looser than the old age by L. Before, such a
   row was left for a hand edit, and the migrated file was still refused.
   The maintainer's decision of 2026-12-18.
+- `consequence::derive_topic_rates` derives each topic once. It kept a
+  topic's rate only in its top-level loop, so a topic reached through
+  another was derived again for every route reaching it: a ladder of K
+  fan-in diamonds cost 2^K (play_launch, autoware-contract #78). No rate
+  changes; a result that met a cycle is `Unknown` from any entry into it.
 
 ## v0.3.48 - 2026-12-17
 
