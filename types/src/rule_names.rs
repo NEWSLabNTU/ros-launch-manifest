@@ -184,6 +184,15 @@ pub const RENAMED_RULES: &[RenamedRule] = &[
         since: "0.3.33",
         stage: Stage::Refused,
     },
+    // nano-ros #6880 (v0.3.48): `max_age` is `max_outage`, and the
+    // consumer's parameter rule is named for it. A hard rename: the old id
+    // matches nothing from the release that renames it.
+    RenamedRule {
+        old: "max-age-param",
+        new: "max-outage-param",
+        since: "0.3.48",
+        stage: Stage::Retired,
+    },
 ];
 
 /// A renamed key as a diagnostic path spells it: the segment `old` under a

@@ -106,7 +106,7 @@ pub const REWRITES: &[Rewrite] = &[
         unit: "G3",
         since: "0.1.60",
         from: "nodes.<n>.paths.<p>.drop: <spec>",
-        to: "topics.<t>.drop: <spec>, <t> the topic whose `pub:` lists the path's one output",
+        to: "topics.<t>.drop: <spec>, <t> the topic whose `pub:` lists the path's one output (since v0.3.48 `topic-drop-max-outage` rewrites it there on the next pass)",
         when: "the path has exactly one output and one topic of the same file publishes it, with no drop of its own or the same one; several outputs are left for a hand edit (which topic loses the messages is the author's call)",
         find: node_path_drop_topic,
     },
@@ -294,9 +294,9 @@ pub const REWRITES: &[Rewrite] = &[
         id: "weakly-hard-shape",
         unit: "107 N1",
         since: "0.3.32",
-        from: "drop: { max_count: \"N / W\" }; miss: { tolerate: \"N / W\", consecutive: n }",
-        to: "drop: { max: N, in: W }; miss: { max: N, in: W, max_consecutive: n }",
-        when: "always; the shorthand `drop: \"N / W\"` is unchanged",
+        from: "miss: { tolerate: \"N / W\", consecutive: n }",
+        to: "miss: { max: N, in: W, max_consecutive: n }",
+        when: "always (a `drop:` is deleted by `topic-drop-max-outage` and `chain-drop-removed` since v0.3.48)",
         find: weakly_hard_shape,
     },
     Rewrite {
@@ -397,6 +397,33 @@ pub const REWRITES: &[Rewrite] = &[
         to: "the target's platform file: `measured: { links | paths | ages | timers: { ... } }` (by hand); the bound keeps its number as the designed value",
         when: "never written: reported with the platform-file entry, since the contract does not say which target the run was on",
         find: contract_measured,
+    },
+    Rewrite {
+        id: "max-age-outage",
+        unit: "6880",
+        since: "0.3.48",
+        from: "nodes.<n>.sub.<e>.max_age: <a> (bare, or `{ duration, param, source }`)",
+        to: "max_latency: <L> and max_outage: <a - L>, L the `max_transport` of the link the subscriber names; with no link, max_outage: <a> alone",
+        when: "the value (or the map's `duration`) is a literal duration. `param` and `source` stay on `max_outage`. A warning when no link is named (the hop's latency is now unbudgeted) or when L >= the age (the outage keeps the whole age); a `max_latency` already written is kept",
+        find: max_age_outage,
+    },
+    Rewrite {
+        id: "topic-drop-max-outage",
+        unit: "6880",
+        since: "0.3.48",
+        from: "topics.<t>.drop: { max_consecutive: K, ... } beside topics.<t>.rate: R",
+        to: "max_outage: (K + 1) / R on each of the topic's subscribers declared in the same file; the `drop:` deleted",
+        when: "K and R are both known; otherwise, and for a subscriber declared elsewhere or already stating `max_outage`/`max_age`, deleted with a warning naming the subscribers that need a `max_outage`. A topic still carrying `max_transport` waits for the next pass",
+        find: topic_drop_max_outage,
+    },
+    Rewrite {
+        id: "chain-drop-removed",
+        unit: "6880",
+        since: "0.3.48",
+        from: "event_chains.<c>.drop",
+        to: "nothing: the chain's last subscribers state `max_outage` (and `availability`)",
+        when: "deleted, with a warning naming the subscribers of the chain's outputs declared in the same file (or the output topics when none is)",
+        find: chain_drop_removed,
     },
     Rewrite {
         id: "rule-id-renamed",
@@ -2139,7 +2166,9 @@ fn min_interarrival_arrival_curve(doc: &Doc) -> Vec<Edit> {
 fn weakly_hard_shape(doc: &Doc) -> Vec<Edit> {
     const ID: &str = "weakly-hard-shape";
     let mut out = Vec::new();
-    for (block, old) in [("drop", "max_count"), ("miss", "tolerate")] {
+    // A `drop:` is refused since v0.3.48 and deleted whole by
+    // `topic-drop-max-outage` / `chain-drop-removed`.
+    for (block, old) in [("miss", "tolerate")] {
         let maps = maps_named(doc, block);
         for (mpath, m) in &maps {
             if m[old].is_badvalue() {
@@ -3090,7 +3119,8 @@ fn contract_measured(doc: &Doc) -> Vec<Edit> {
             ["nodes", node, "paths", path, "max_latency"] => {
                 format!("measured: {{ paths: {{ {node}/{path}: {obs} }} }}")
             }
-            ["nodes", node, "sub", ep, "max_age"] => {
+            // A sample's age at the take is its hop latency (v0.3.48).
+            ["nodes", node, "sub", ep, "max_age" | "max_latency"] => {
                 format!("measured: {{ ages: {{ {node}/{ep}: {obs} }} }}")
             }
             _ => format!(
@@ -3476,6 +3506,312 @@ fn node_path_drop_topic(doc: &Doc) -> Vec<Edit> {
                 out.push(doc.edit(ID, &dotted, at..at, text));
                 out.push(doc.edit(ID, &dotted, del, String::new()));
             }
+        }
+    }
+    out
+}
+
+/// A duration a contract writes: a bare literal, or the `duration` of the
+/// map form.
+fn written_duration(v: &Yaml) -> Option<crate::duration::Duration> {
+    match v {
+        Yaml::Hash(_) => written_duration(&v["duration"]),
+        other => key_str(other)?.parse().ok(),
+    }
+}
+
+/// nano-ros #6880 (v0.3.48): a subscriber's `max_age` mixed the hop's
+/// latency with the silence between samples. With a link of transport L it
+/// becomes `max_latency: L` and `max_outage: max_age - L`; with none,
+/// `max_outage: max_age` and a warning.
+fn max_age_outage(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "max-age-outage";
+    let mut out = Vec::new();
+    for (level, y) in manifest_levels(doc) {
+        let Some(nodes) = y["nodes"].as_hash() else {
+            continue;
+        };
+        for (nk, node) in nodes {
+            let Some(nname) = key_str(nk) else { continue };
+            let Some(subs) = node["sub"].as_hash() else {
+                continue;
+            };
+            for (ek, props) in subs {
+                let Some(ep) = key_str(ek) else { continue };
+                if props["max_age"].is_badvalue() {
+                    continue;
+                }
+                let epath = with(&level, &["nodes", &nname, "sub", &ep]);
+                let kpath = with(&epath, &["max_age"]);
+                let dotted = kpath.join(".");
+                if !props["max_outage"].is_badvalue() {
+                    doc.skip(
+                        ID,
+                        &dotted,
+                        "`max_outage` is written beside it: delete one by hand",
+                    );
+                    continue;
+                }
+                let Some(age) = written_duration(&props["max_age"]) else {
+                    doc.skip(
+                        ID,
+                        &dotted,
+                        "the value is not a literal duration (a value read from the launch \
+                         tree): write `max_latency` and `max_outage` by hand",
+                    );
+                    continue;
+                };
+                // The value token to replace: the bare value, or the map's
+                // `duration`.
+                let vpath = if props["max_age"].as_hash().is_some() {
+                    with(&kpath, &["duration"])
+                } else {
+                    kpath.clone()
+                };
+                let Some(vr) = doc.key(&vpath) else {
+                    doc.skip(ID, &dotted, "key token not found");
+                    continue;
+                };
+                let vs = doc.value_start(&vr);
+                let ve = doc.inline_value_end(vs, doc.flow.contains(&vpath));
+                if ve <= vs {
+                    doc.skip(
+                        ID,
+                        &dotted,
+                        "the value is not written inline: rewrite by hand",
+                    );
+                    continue;
+                }
+                let link = props["link"].as_str();
+                let transport =
+                    link.and_then(|l| written_duration(&y["links"][l]["max_transport"]));
+                let (latency, outage) = match (link, transport) {
+                    (Some(_), Some(l)) if l.as_nanos() < age.as_nanos() => (
+                        Some(l),
+                        crate::duration::Duration::from_nanos(age.as_nanos() - l.as_nanos()),
+                    ),
+                    (Some(l), Some(t)) => {
+                        doc.skip(
+                            ID,
+                            &dotted,
+                            &format!(
+                                "the link `{l}`'s transport {t} is not below the age {age}: \
+                                 `max_outage` keeps the whole age and `max_latency: {t}` is \
+                                 written; check both by hand"
+                            ),
+                        );
+                        (Some(t), age)
+                    }
+                    (Some(l), None) => {
+                        doc.skip(
+                            ID,
+                            &dotted,
+                            &format!(
+                                "the link `{l}` is not declared in this file with a literal \
+                                 `max_transport`: `max_outage: {age}` is written and the hop's \
+                                 latency is now unbudgeted -- add `max_latency` by hand"
+                            ),
+                        );
+                        (None, age)
+                    }
+                    (None, _) => {
+                        doc.skip(
+                            ID,
+                            &dotted,
+                            &format!(
+                                "the subscriber names no link: `max_outage: {age}` is written \
+                                 and the hop's latency is now unbudgeted -- add `max_latency` \
+                                 (and a link) by hand"
+                            ),
+                        );
+                        (None, age)
+                    }
+                };
+                let mut mine = Vec::new();
+                if let (Some(l), true) = (latency, props["max_latency"].is_badvalue()) {
+                    match doc.add_entry(&epath, &format!("max_latency: {l}")) {
+                        Some((at, text)) => mine.push(doc.edit(ID, &dotted, at..at, text)),
+                        None => {
+                            doc.skip(
+                                ID,
+                                &dotted,
+                                "the subscriber takes no entry: rewrite by hand",
+                            );
+                            continue;
+                        }
+                    }
+                }
+                let refs: Vec<&str> = kpath.iter().map(String::as_str).collect();
+                let Some(rename) = doc.rename_key(ID, &refs, "max_outage") else {
+                    continue;
+                };
+                mine.push(rename);
+                mine.push(doc.edit(ID, &dotted, vs..ve, outage.to_string()));
+                out.extend(mine);
+            }
+        }
+    }
+    out
+}
+
+/// The subscribers a topic lists, split into those declared as a mapping
+/// under `nodes.<n>.sub.<e>` of the same level (with that path) and the
+/// rest.
+/// A subscriber declared in the file: its `node/endpoint`, its key path,
+/// its mapping.
+type DeclaredSub = (String, Vec<String>, Yaml);
+
+fn topic_subscribers(level: &[String], y: &Yaml, t: &Yaml) -> (Vec<DeclaredSub>, Vec<String>) {
+    let mut here = Vec::new();
+    let mut elsewhere = Vec::new();
+    for sref in yaml_strings(&t["sub"]).unwrap_or_default() {
+        match sref.rsplit_once('/') {
+            Some((n, e)) if y["nodes"][n]["sub"][e].as_hash().is_some() => here.push((
+                sref.clone(),
+                with(level, &["nodes", n, "sub", e]),
+                y["nodes"][n]["sub"][e].clone(),
+            )),
+            _ => elsewhere.push(sref),
+        }
+    }
+    (here, elsewhere)
+}
+
+/// nano-ros #6880 (v0.3.48): a topic's `drop:` is refused. With its
+/// `max_consecutive` K and the topic's `rate` R, the outage K consecutive
+/// losses produce is (K + 1) / R, written on each subscriber.
+fn topic_drop_max_outage(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "topic-drop-max-outage";
+    let mut out = Vec::new();
+    for (level, y) in manifest_levels(doc) {
+        let Some(topics) = y["topics"].as_hash() else {
+            continue;
+        };
+        for (tk, t) in topics {
+            let Some(tname) = key_str(tk) else { continue };
+            if t["drop"].is_badvalue() {
+                continue;
+            }
+            let kpath = with(&level, &["topics", &tname, "drop"]);
+            let dotted = kpath.join(".");
+            if !t["max_transport"].is_badvalue() {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    "moved on the next pass, once `max-transport-link` is applied",
+                );
+                continue;
+            }
+            let Some(del) = doc.entry_range(&kpath) else {
+                doc.skip(ID, &dotted, "cannot locate the key: delete it by hand");
+                continue;
+            };
+            let k = t["drop"]["max_consecutive"].as_i64();
+            let rate = ["rate", "rate_hz"].iter().find_map(|r| match &t[*r] {
+                Yaml::Integer(i) => Some(*i as f64),
+                Yaml::Real(_) => t[*r].as_f64(),
+                Yaml::String(text) => crate::parse::parse_rate_literal(text, r).ok(),
+                _ => None,
+            });
+            let (here, elsewhere) = topic_subscribers(&level, &y, t);
+            let mut need: Vec<String> = elsewhere;
+            let mut mine = Vec::new();
+            match (k, rate) {
+                (Some(k), Some(r)) if k >= 0 && r > 0.0 => {
+                    let outage = crate::duration::Duration::from_nanos(
+                        ((k as f64 + 1.0) / r * 1e9).round() as i64,
+                    );
+                    for (sref, epath, props) in here {
+                        if !props["max_outage"].is_badvalue() || !props["max_age"].is_badvalue() {
+                            continue; // its own bound stands
+                        }
+                        match doc.add_entry(&epath, &format!("max_outage: {outage}")) {
+                            Some((at, text)) => mine.push(doc.edit(ID, &dotted, at..at, text)),
+                            None => need.push(sref),
+                        }
+                    }
+                }
+                _ => need.extend(
+                    here.into_iter()
+                        .filter(|(_, _, p)| {
+                            p["max_outage"].is_badvalue() && p["max_age"].is_badvalue()
+                        })
+                        .map(|(s, _, _)| s),
+                ),
+            }
+            if !need.is_empty() {
+                doc.skip(
+                    ID,
+                    &dotted,
+                    &format!(
+                        "deleted; state the loss in time on {}: `max_outage` (the longest \
+                         silence each tolerates), and `availability` if wanted",
+                        need.iter()
+                            .map(|s| format!("`{s}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+            }
+            mine.push(doc.edit(ID, &dotted, del, String::new()));
+            out.extend(mine);
+        }
+    }
+    out
+}
+
+/// nano-ros #6880 (v0.3.48): an event chain's `drop:` is refused; its loss
+/// is the `max_outage` of its last subscribers.
+fn chain_drop_removed(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "chain-drop-removed";
+    let mut out = Vec::new();
+    for (level, y) in manifest_levels(doc) {
+        let key = chains_key(&y);
+        let Some(chains) = y[key].as_hash() else {
+            continue;
+        };
+        for (ck, c) in chains {
+            let Some(cname) = key_str(ck) else { continue };
+            if c["drop"].is_badvalue() {
+                continue;
+            }
+            let kpath = with(&level, &[key, &cname, "drop"]);
+            let dotted = kpath.join(".");
+            let Some(del) = doc.entry_range(&kpath) else {
+                doc.skip(ID, &dotted, "cannot locate the key: delete it by hand");
+                continue;
+            };
+            let outputs = yaml_strings(&c["output"]).unwrap_or_default();
+            let mut subs: Vec<String> = Vec::new();
+            for o in &outputs {
+                let t = &y["topics"][o.as_str()];
+                subs.extend(yaml_strings(&t["sub"]).unwrap_or_default());
+            }
+            let named = if subs.is_empty() {
+                format!(
+                    "the subscribers of {}",
+                    outputs
+                        .iter()
+                        .map(|o| format!("`{o}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            } else {
+                subs.iter()
+                    .map(|s| format!("`{s}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            doc.skip(
+                ID,
+                &dotted,
+                &format!(
+                    "deleted; the chain's end-to-end loss is stated in time on its last \
+                     subscribers, {named}: `max_outage` (and `availability`), which \
+                     `outage-tightness` composes with the hops' outages"
+                ),
+            );
+            out.push(doc.edit(ID, &dotted, del, String::new()));
         }
     }
     out
@@ -5124,7 +5460,11 @@ event_chains:
     #[test]
     fn g3b_a_node_path_drop_moves_to_its_one_output_topic() {
         let m = migrate_str(NODE_DROP).unwrap();
-        assert!(ids(&m).iter().all(|i| *i == "node-path-drop-topic"));
+        assert!(
+            ids(&m)
+                .iter()
+                .all(|i| *i == "node-path-drop-topic" || *i == "chain-drop-removed")
+        );
         let want = "\
 nodes:
   a:
@@ -5155,21 +5495,23 @@ topics:
 event_chains:
   e2e:
     output: [a_out]
-    drop: 1 / 10
 ";
         assert_eq!(m.output, want);
-        assert_eq!(m.skipped.len(), 1, "{:?}", m.skipped);
-        assert!(m.skipped[0].contains("2 outputs (x, y)"), "{:?}", m.skipped);
+        assert_eq!(m.skipped.len(), 2, "{:?}", m.skipped);
+        assert!(
+            m.skipped.iter().any(|s| s.contains("2 outputs (x, y)")),
+            "{:?}",
+            m.skipped
+        );
         // The input does not parse (a node-path drop is refused); the output
         // would, but for `b`, which is a hand edit.
         assert!(crate::parse_manifest_str(NODE_DROP).is_err());
         let fixed = m.output.replace("        drop: 1 / 10\n  c:", "  c:");
-        // A second pass gives the moved drop the weakly-hard shape (the old
-        // one is refused since v0.3.36).
+        // A second pass deletes the moved drops (refused since v0.3.48):
+        // neither topic has a subscriber here to carry a `max_outage`.
         let fixed = migrate_str(&fixed).unwrap().output;
         let after = crate::parse_manifest_str(&fixed).unwrap();
-        assert!(after.topics["a_out"].drop.is_some());
-        assert!(after.topics["c_z"].drop.is_some());
+        assert!(after.topics["a_out"].lossless.is_none());
     }
 
     #[test]
@@ -5417,7 +5759,7 @@ nodes:
     /// reported with the platform-file `measured:` entry, never written.
     #[test]
     fn contract_measured_is_reported_with_the_platform_entry() {
-        let src = "links:\n  ser:\n    max_transport: { duration: 56ms, source: { measured: { max: 46.42ms, n: 12, margin: 0.2, run: r1 } } }\nnodes:\n  n:\n    sub:\n      a: { max_age: { duration: 30ms, source: { measured: { max: 25ms, margin: 0.2 } } } }\n";
+        let src = "links:\n  ser:\n    max_transport: { duration: 56ms, source: { measured: { max: 46.42ms, n: 12, margin: 0.2, run: r1 } } }\nnodes:\n  n:\n    sub:\n      a: { max_latency: { duration: 30ms, source: { measured: { max: 25ms, margin: 0.2 } } } }\n";
         let m = run(src);
         assert_eq!(m.output, src, "nothing is written");
         let got: Vec<_> = m
@@ -5478,16 +5820,16 @@ nodes:
         assert!(!run(&m.output).changed());
     }
 
-    /// play_launch phase 107 N1: `max_count`/`tolerate` become `max` + `in`,
-    /// block and flow, and a miss's `consecutive` becomes `max_consecutive`;
-    /// the shorthand is left. The parsed bounds do not move.
+    /// play_launch phase 107 N1: a miss's `tolerate` becomes `max` + `in`
+    /// and its `consecutive` `max_consecutive`. A `drop:` is deleted
+    /// (v0.3.48), its loss restated in time on the subscribers.
     #[test]
-    fn drop_and_miss_take_the_weakly_hard_shape() {
-        let src = "topics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max_count: \"1 / 10\"\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n";
+    fn miss_takes_the_weakly_hard_shape_and_drop_goes() {
+        let src = "topics:\n  /a: { type: x/msg/A, drop: { max_count: 5 / 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max_count: \"1 / 10\"\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { tolerate: 2 / 100, consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n";
         let m = run(src);
         assert_eq!(
             m.output,
-            "topics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\n  /b:\n    type: x/msg/B\n    drop:\n      max: 1\n      in: 10\n  /c: { type: x/msg/C, drop: \"2 / 20\" }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n"
+            "topics:\n  /a: { type: x/msg/A }\n  /b:\n    type: x/msg/B\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n    sub:\n      a: {}\n    pub:\n      o: {}\n"
         );
         assert!(crate::parse_manifest_str(src).is_err());
         let back = crate::parse_manifest_str(&m.output).unwrap();
@@ -5498,12 +5840,69 @@ nodes:
             vec![
                 "nodes.n.paths.p.miss.max",
                 "nodes.n.paths.p.miss.max_consecutive",
-                "topics./a.drop.max",
-                "topics./a.drop.max_consecutive",
-                "topics./b.drop.max",
-                "topics./c.drop.max",
             ]
         );
+        assert!(!run(&m.output).changed());
+    }
+
+    /// nano-ros #6880 (v0.3.48): `max_age` becomes `max_latency` (the
+    /// link's transport) and `max_outage` (the rest of the age); with no
+    /// link, `max_outage` alone and a warning that the latency is
+    /// unbudgeted. `param` and `source` stay.
+    #[test]
+    fn max_age_becomes_latency_and_outage() {
+        let src = "links:\n  ser: { max_transport: 5ms }\nnodes:\n  n:\n    sub:\n      a: { link: ser, max_age: 50ms }\n      b: { max_age: { duration: 500ms, param: t, source: requirement } }\n      c:\n        link: ser\n        max_age: 4ms\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "links:\n  ser: { max_transport: 5ms }\nnodes:\n  n:\n    sub:\n      a: { link: ser, max_outage: 45ms, max_latency: 5ms }\n      b: { max_outage: { duration: 500ms, param: t, source: requirement } }\n      c:\n        link: ser\n        max_outage: 4ms\n        max_latency: 5ms\n"
+        );
+        let back = crate::parse_manifest_str(&m.output).unwrap();
+        let a = &back.nodes["n"].subscribers["a"];
+        use crate::OptBound;
+        assert_eq!(
+            (a.max_latency.ms(), a.max_outage.ms()),
+            (Some(5.0), Some(45.0))
+        );
+        assert!(
+            m.skipped
+                .iter()
+                .any(|s| s.contains("nodes.n.sub.b.max_age")
+                    && s.contains("latency is now unbudgeted")),
+            "{:?}",
+            m.skipped
+        );
+        assert!(
+            m.skipped
+                .iter()
+                .any(|s| s.contains("nodes.n.sub.c.max_age") && s.contains("not below the age")),
+            "{:?}",
+            m.skipped
+        );
+        assert!(!run(&m.output).changed());
+    }
+
+    /// nano-ros #6880 (v0.3.48): a topic's `drop` with `max_consecutive`
+    /// K and a rate R becomes `max_outage: (K + 1) / R` on each subscriber;
+    /// without them it is deleted naming the subscribers. An event chain's
+    /// `drop` is deleted naming its last subscribers.
+    #[test]
+    fn drop_becomes_max_outage_or_a_warning() {
+        let src = "topics:\n  /a: { type: T, rate: 10Hz, pub: [p/o], sub: [s/a, far/x], drop: { max: 1, in: 10, max_consecutive: 2 } }\n  /b: { type: T, sub: [s/b], drop: 1 / 10 }\nnodes:\n  s:\n    sub:\n      a: {}\n      b: {}\nevent_chains:\n  e: { output: [/b], max_latency: 1s, drop: 1 / 10 }\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "topics:\n  /a: { type: T, rate: 10Hz, pub: [p/o], sub: [s/a, far/x] }\n  /b: { type: T, sub: [s/b] }\nnodes:\n  s:\n    sub:\n      a: { max_outage: 300ms }\n      b: {}\nevent_chains:\n  e: { output: [/b], max_latency: 1s }\n"
+        );
+        let warned = |path: &str, needle: &str| {
+            m.skipped
+                .iter()
+                .any(|s| s.contains(path) && s.contains(needle))
+        };
+        assert!(warned("topics./a.drop", "`far/x`"), "{:?}", m.skipped);
+        assert!(warned("topics./b.drop", "`s/b`"), "{:?}", m.skipped);
+        assert!(warned("event_chains.e.drop", "`s/b`"), "{:?}", m.skipped);
+        crate::parse_manifest_str(&m.output).unwrap();
         assert!(!run(&m.output).changed());
     }
 

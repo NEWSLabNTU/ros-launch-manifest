@@ -8,9 +8,14 @@ they pin. A change that alters a verdict changes a case here in the same
 commit.
 
 A run-time case (since v0.3.40) gives a `trace` and the `verdict` the key's
-definition gives on it (`holds`, `violated` or `unverified`): a topic's
-`drop`, a publisher's or a subscriber's `min_rate`, or an event chain's
-`miss`. rlm resolves the bound and its tolerance from the contract and the
+definition gives on it (`holds`, `violated` or `unverified`): a
+subscriber's `max_outage` or `availability` and a topic's `lossless`
+(since v0.3.48: publish times and each sample's latency to the take, or
+`null` for a sample never taken; optionally `active_ms`, the intervals the
+mode has a path publishing the topic, and `synced: false`; the target may
+state `discovery: { allowance }`), a publisher's or a subscriber's
+`min_rate`, or an event chain's `miss`. A topic's `drop` was judged here
+until v0.3.48. rlm resolves the bound and its tolerance from the contract and the
 case's `target` (its `measured:` folded in) and judges the trace with
 `judge_trace`, the definition written as code. A realizer runs its own
 monitor on the same traces through `trace_cases()` and maps what the monitor

@@ -6,7 +6,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 
 ## Counts
 
-- Rows in `types/src/field_table.rs`: 282 (213 live, 0 deprecated alias, 0 deprecated (one release), 69 removed). Status cells updated by hand at v0.3.36; the counts of readers and writers are from the inputs below.
+- Rows in `types/src/field_table.rs`: 282 (213 live, 0 deprecated alias, 0 deprecated (one release), 69 removed). Status cells updated by hand at v0.3.36, and the v0.3.48 transmission keys' rows (nano-ros #6880) added by hand; the counts of readers and writers are from the inputs below.
 - Distinct live key names: 149; contexts: 52.
 - Live rows by kind: ByEndpoint 2, Consequence 2, Fact 95, Meta 72, Requirement 42.
 - Contracts walked: play_launch 132, rlm 32, island 3, nano-ros 39.
@@ -81,7 +81,10 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `min_rate` | byendpoint | live | 0.3.21 |  | pl 2 | pl 95, rlm 79, island 80, nros 23 | scalar 277 |  |
 | `max_rate_hz` |  | removed | <=0.1.22 | number |  |  |  |  |
 | `max_rate` | byendpoint | live | 0.3.21 |  | **none** | pl 2 | scalar 2 |  |
-| `max_age` | requirement | live | <=0.1.22 | duration \| {duration, param, source} | pl 19, exp 4, rt 6, ncg 8, nrt 15 | pl 52, rlm 1, island 8, nros 3 | scalar 53, map 11 |  |
+| `max_age` |  | removed | <=0.1.22 | duration \| {duration, param, source} |  |  |  | refused since v0.3.48: `max_latency` and `max_outage`; `migrate` rewrites it (written pl 52, rlm 1, island 8, nros 3 at the last regeneration) |
+| `max_latency` | requirement | live | 0.3.48 | duration \| {duration, source} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
+| `max_outage` | requirement | live | 0.3.48 | duration \| {duration, param, source} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
+| `availability` | requirement | live | 0.3.48 | {min, over} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
 | `max_age_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
 | `state` |  | removed | <=0.1.22 |  |  |  | scalar 77 |  |
 | `sampled` | fact | live | 0.3.32 |  | rt 4 | **none** |  |  |
@@ -134,7 +137,9 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `rate` | consequence | live | 0.3.21 |  | pl 7, rt 3, ncg 3 | pl 27, rlm 44, island 13, nros 4 | scalar 88 |  |
 | `max_transport` |  | removed | <=0.1.22 | duration \| {duration, source} |  |  | scalar 2 | G3: deprecated; read for one release as the default of subscribers stating none; `migrate` copies it onto them |
 | `max_transport_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
-| `drop` | requirement | live | <=0.1.22 | "N / W" \| {max_count, max_consecutive} | chk 11, pl 13, rt 3, nrt 3 (*shared*) | pl 2, rlm 6 | scalar 5, map 3 | G3: read by rate rules, the loss detector interval, the runtime drop monitor |
+| `drop` |  | removed | <=0.1.22 | "N / W" \| {max, in, max_consecutive} |  |  |  | refused since v0.3.48: loss is stated in time, `max_outage` on the subscribers, or `lossless`; `migrate` rewrites it |
+| `lossless` | requirement | live | 0.3.48 |  |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
+| `depends_on` | fact | live | 0.3.48 |  |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
 | `external` | meta | live | <=0.1.22 |  | chk 7, pl 14, rt 15, ncg 5 (*shared*) | pl 220, rlm 1, island 32, nros 21 | scalar 254, map 20 |  |
 
 ### `services.<name>`
@@ -187,7 +192,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `correlation` |  | removed | <=0.1.22 |  |  |  |  |  |
 | `tolerance` |  | removed | <=0.1.22 | duration |  |  |  |  |
 | `tolerance_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
-| `drop` | requirement | live | <=0.1.22 | "N / W" \| {max_count, max_consecutive} | chk 11, pl 13, rt 3, nrt 3 (*shared*) | pl 1 | scalar 1 | G3: scope path only, the E2E budget (`drop-tightness`); refused on a node path, `migrate` moves it to the output topic |
+| `drop` |  | removed | <=0.1.22 | "N / W" \| {max, in, max_consecutive} |  |  |  | refused on an event chain since v0.3.48 (a node path's since v0.1.60): its loss is its last subscribers' `max_outage` (`outage-tightness`) |
 | `trigger` | fact | live | <=0.1.22 | once \| spontaneous \| {timer: {...}} \| {input: [...]} | chk 9, drv 14, pl 34, ncg 12, nrt 13 | pl 546, rlm 40, island 46, nros 38 | map 665, scalar 5 |  |
 | `sync` | fact | live | <=0.1.22 |  | chk 3, pl 4, ncg 11 | pl 1 | map 1 |  |
 | `max_jitter` | requirement | live | <=0.1.22 | duration \| {duration, source} | chk 3, drv 2, pl 5, exp 1, ncg 1 | pl 2 | scalar 2 |  |
@@ -224,14 +229,12 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `timeout` | fact | live | <=0.1.22 |  | chk 2, pl 6, rt 3, ncg 9, nrt 10 | pl 1 | scalar 1 |  |
 | `timeout_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
 
-### `drop`
+### `links.<name>.loss` (`drop` before v0.3.48)
 
 | key | kind | status | since | accepted forms | readers | writers | forms written | note |
 |---|---|---|---|---|---|---|---|---|
-| `max` | requirement | live | 0.3.32 |  | chk 1, drv 17, pl 23, exp 8, rt 96, ncg 80, nrt 186 (*shared*) | **none** |  |  |
-| `in` | requirement | live | 0.3.32 |  | ncg 4, nrt 11 | **none** |  |  |
-| `max_count` |  | removed | <=0.1.22 |  | chk 5, pl 5, rt 4 | pl 1, rlm 2 | scalar 3 |  |
-| `max_consecutive` | requirement | live | <=0.1.22 |  | chk 1, pl 5 | pl 1, rlm 2 | scalar 3 |  |
+| `max` | fact | live | 0.3.48 |  |  |  |  | (hand-added at v0.3.48; counts at the next regeneration); `drop.max` (requirement, 0.3.32) was refused with `drop` |
+| `in` | fact | live | 0.3.48 |  |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
 
 ### `qos`
 
@@ -474,6 +477,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 
 | key | kind | status | since | accepted forms | readers | writers | forms written | note |
 |---|---|---|---|---|---|---|---|---|
+| `loss` | fact | live | 0.3.48 | {max, in} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
 | `max_transport` | requirement | live | 0.3.4 |  | chk 2, drv 2, pl 19, rt 6 (*shared*) | **none** |  |  |
 | `clock` | fact | live | 0.3.4 |  | rt 7, nrt 11 | **none** |  |  |
 | `monitor` |  | removed | 0.3.4 |  |  |  |  |  |
@@ -598,8 +602,6 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 - `paths.<name> / event_chains.<name>.unless` (meta), readers: chk 3
 - `trigger.timer.period` (fact), readers: drv 2, pl 17, exp 3, rt 2, ncg 2, nrt 34
 - `sync.max_interval` (fact), readers: chk 2, pl 5
-- `drop.max` (requirement), readers: chk 1, drv 17, pl 23, exp 8, rt 96, ncg 80, nrt 186
-- `drop.in` (requirement), readers: ncg 4, nrt 11
 - `miss.max` (requirement), readers: chk 1, drv 17, pl 23, exp 8, rt 96, ncg 80, nrt 186
 - `miss.in` (requirement), readers: ncg 4, nrt 11
 - `miss.max_consecutive` (requirement), readers: chk 1, pl 5
@@ -750,7 +752,6 @@ Deliberately bad fixtures (unknown-key tests) land here too.
 | row A | written | row B | written | relation |
 |---|---|---|---|---|
 | `pub/sub/cli.<endpoint>.max_transport` | pl 3 | `topics.<name>.max_transport` | pl 2 | G3 done: the subscriber's is kept; the topic's is deprecated and `migrate` copies it onto each subscriber stating none |
-| `paths.<name> / event_chains.<name>.drop` | pl 1 | `topics.<name>.drop` | pl 2, rlm 6 | G3 done: the topic's is the hop loss; a scope path's is the E2E budget (`drop-tightness`); a node path's is refused |
 | `manifest.external_topics` | pl 1 | `topics.<name>.external` | pl 220, rlm 1, island 32, nros 21 | both land in the model's one `externals` set (G3) |
 | `None.external` | **none** | `None.side` | **none** | deprecated alias and its canonical key; only the alias is written |
 | `paths.<name> / event_chains.<name>.input` | pl 2 | `trigger.input` | pl 359, rlm 38, island 28, nros 7 | legacy and current spelling of an input trigger; `effective_trigger()` merges them (new) |
@@ -766,7 +767,7 @@ Deliberately bad fixtures (unknown-key tests) land here too.
 |---|---|---|
 | `reaction` | `hazards.<name>`: a mode (ladder) or a scope path (one rung) (pl 46, island 2); `modes.<name>`: a scope path (pl 129, island 7, nros 3); `fault_reaction`: a path on the subscriber's own node (pl 140, island 9, nros 3) | G4 |
 | `on` | `hazards.<name>`: fault classes (pl 126, island 9, nros 3); `fault_reaction`: fault classes (pl 140, island 9, nros 3); `modes.<name>.exit`: a function name (pl 1) | new |
-| `param` | `trigger.timer`: bare parameter on the path's node, Hz or s (pl 1); `<bound> (map form)`: bare on `max_age`'s node, or `<node>.<parameter>` on a window, s (pl 3, island 3) | G2 done: one `ParamBinding` |
+| `param` | `trigger.timer`: bare parameter on the path's node, Hz or s (pl 1); `<bound> (map form)`: bare on `max_outage`'s node, or `<node>.<parameter>` on a window, s (pl 3, island 3) | G2 done: one `ParamBinding` |
 | `duration` | `<bound> (map form)`: the bound (a mode's window too) (pl 37, island 75); `safe_state.settle`: the written settle (pl 11, island 6) | G6 done |
 | `rate_hz` | `topics.<name>`: a consequence (**none**); `trigger.timer`: a fact (**none**) | deferred |
 | `type` | `topics.<name>`: message type (pl 468, rlm 109, island 55, nros 65); `params.<name>`: ROS 2 parameter type (pl 144, island 30, nros 38); `args.<name>`: `bool` or free string (rlm 5) | benign |

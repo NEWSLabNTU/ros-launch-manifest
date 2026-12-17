@@ -1,0 +1,4 @@
+# Register K35: `availability` is the share of each window during which
+# `max_outage` holds, so it needs one.
+nodes:
+  s: { sub: { in: { availability: { min: 0.99, over: 60s } } } }

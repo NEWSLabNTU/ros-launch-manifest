@@ -1,0 +1,2 @@
+{ "register": "K35",
+  "parse_error_contains": "needs a `max_outage`" }

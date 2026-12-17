@@ -1,0 +1,10 @@
+# Register K35: a `lossless` topic is checked against the `loss` bound of
+# the link its subscriber names. This link states none, so no transport
+# can promise delivery within a deadline over it.
+links:
+  ser: { max_transport: 5ms }
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: { link: ser, max_latency: 10ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], lossless: true }

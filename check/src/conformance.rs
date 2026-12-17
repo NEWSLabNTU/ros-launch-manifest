@@ -72,6 +72,15 @@ struct Target {
     name: String,
     #[serde(default)]
     measured: Measured,
+    /// The platform file's `discovery: { allowance }` (since v0.3.48).
+    #[serde(default)]
+    discovery: Option<Discovery>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Discovery {
+    allowance: ros_launch_manifest_types::duration::Duration,
 }
 
 /// Run one case directory. `Err` names what differed.
@@ -215,9 +224,27 @@ pub enum Verdict {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TraceSpec {
-    /// Judge the `drop` declared on this topic.
+    /// Judge the `max_outage` of this subscriber, `<node>/<endpoint>`, on
+    /// its takes (since v0.3.48).
     #[serde(default)]
-    drop: Option<String>,
+    max_outage: Option<String>,
+    /// Judge the `availability` of this subscriber (since v0.3.48).
+    #[serde(default)]
+    availability: Option<String>,
+    /// Judge the `lossless` of this topic on its one subscriber (since
+    /// v0.3.48).
+    #[serde(default)]
+    lossless: Option<String>,
+    /// `max_outage` / `availability` / `lossless`: whether the link's ends
+    /// share a clock (default true). When not, only arrivals can be timed:
+    /// every take counts as on time.
+    #[serde(default)]
+    synced: Option<bool>,
+    /// `max_outage` / `availability`: the intervals `[from, to]`, ms, in
+    /// which the current mode has a path publishing the topic, so the
+    /// publisher is expected to send. Default: the whole trace.
+    #[serde(default)]
+    active_ms: Option<Vec<(u64, u64)>>,
     /// Judge the `min_rate` of this publisher, `<node>/<endpoint>`.
     #[serde(default)]
     min_rate: Option<String>,
@@ -233,19 +260,40 @@ struct TraceSpec {
     miss: Option<String>,
     /// `miss`: each activation's latency to the output carrying its stamp,
     /// ms, or `null` for an activation no output answers. Activation i
-    /// (from 1) is at `i * 100` ms.
+    /// (from 1) is at `i * 100` ms. `max_outage` / `availability` /
+    /// `lossless`: publish i's latency to the subscriber's take, or `null`
+    /// for a sample never taken.
     #[serde(default)]
     latency_ms: Vec<Option<u64>>,
     /// `sub_min_rate`: the subscriber's take times.
     #[serde(default)]
     take_at_ms: Vec<u64>,
-    /// `drop`: the stamps the subscriber does not take; every other publish
-    /// is taken 1 ms after it.
-    #[serde(default)]
-    lost: Vec<u32>,
-    /// `min_rate`: when the trace ends; silence up to it is judged.
+    /// When the trace ends; silence up to it is judged (`min_rate`,
+    /// `max_outage`, `availability`).
     #[serde(default)]
     end_ms: Option<u64>,
+}
+
+/// A subscriber's trace, with its bounds resolved: publish i (from 1) is at
+/// `publish_at_ms[i - 1]`, taken `latency_ms[i - 1]` later or never
+/// (`None`). The subscription is created at 0.
+#[derive(Debug, Clone)]
+pub struct SubTrace {
+    /// `<node>/<endpoint>` as the contract names it.
+    pub endpoint: String,
+    /// `max_latency`, when stated: a later take counts as lost.
+    pub max_latency_ms: Option<f64>,
+    /// `max_outage`; `None` for a `lossless` case that states none.
+    pub max_outage_ms: Option<f64>,
+    /// The target's discovery allowance, added to the first interval only.
+    pub allowance_ms: Option<f64>,
+    /// The link's ends share a clock; when not, every take is on time.
+    pub synced: bool,
+    /// When the publisher is expected to send, `[from, to]` ms.
+    pub active_ms: Vec<(u64, u64)>,
+    pub publish_at_ms: Vec<u64>,
+    pub latency_ms: Vec<Option<u64>>,
+    pub end_ms: u64,
 }
 
 /// One run-time case, resolved: the bound and its facts in numbers.
@@ -260,17 +308,22 @@ pub struct TraceCase {
 /// What a run-time case judges, with the trace.
 #[derive(Debug, Clone)]
 pub enum TraceCheck {
-    /// `topics.<t>.drop` over one publisher and one subscriber. Publish i
-    /// (from 1) at `publish_at_ms[i - 1]` carries stamp i; the subscriber
-    /// takes it 1 ms later unless i is in `lost`.
-    Drop {
-        topic: String,
-        /// `drop: { max, in }` as (max, in).
-        window: Option<(u32, u32)>,
-        max_consecutive: Option<u32>,
-        publish_at_ms: Vec<u64>,
-        lost: Vec<u32>,
+    /// `sub.<e>.max_outage` (since v0.3.48, contract-semantics.md 4.3): no
+    /// interval with no on-time take accrues more than `max_outage`, the
+    /// first (from the subscription's creation at 0) more than `max_outage +
+    /// allowance`.
+    Outage(SubTrace),
+    /// `sub.<e>.availability`: in every window of `over_ms` from creation,
+    /// the down-time (the time each gap spends past its `max_outage`) is at
+    /// most `(1 - min) * over_ms`.
+    Availability {
+        trace: SubTrace,
+        min: f64,
+        over_ms: f64,
     },
+    /// `topics.<t>.lossless` on its subscriber: no sample is lost, never
+    /// taken or taken later than `max_latency`.
+    Lossless(SubTrace),
     /// `pub.<e>.min_rate`: every gap between publishes, and the silence from
     /// the last publish to `end_ms`, is at most `1 / min_rate + tolerance`.
     MinRate {
@@ -295,7 +348,7 @@ pub enum TraceCheck {
         take_at_ms: Vec<u64>,
         end_ms: u64,
     },
-    /// `event_chains.<c>.miss`: the `drop` definition over the chain's
+    /// `event_chains.<c>.miss`: the weakly-hard window definition over the chain's
     /// activations, an activation missing when no output carrying its stamp
     /// comes within `max_latency`. Activation i (from 1) is an input publish
     /// at `i * 100` ms with stamp i; `latency_ms[i - 1]` is when its output
@@ -322,20 +375,74 @@ fn trace_case_from(
     if let Some(t) = &case.target {
         t.measured.fold_timers(&mut manifest, "/");
     }
-    let check = match (&spec.drop, &spec.min_rate) {
-        (Some(topic), None) => {
-            let d = manifest
-                .topics
-                .get(topic)
-                .and_then(|t| t.drop.as_ref())
-                .ok_or_else(|| format!("[{reg}] topic {topic} declares no `drop`"))?;
-            TraceCheck::Drop {
-                topic: topic.clone(),
-                window: d.max_count.count_per().map(|c| (c.n, c.w)),
-                max_consecutive: d.max_consecutive.count(),
-                publish_at_ms: spec.publish_at_ms,
-                lost: spec.lost,
+    let allowance_ms = case
+        .target
+        .as_ref()
+        .and_then(|t| t.discovery.as_ref())
+        .map(|d| d.allowance.as_millis_f64());
+    let sub_trace = |ep_ref: &str| -> Result<SubTrace, String> {
+        let (node, ep) = ep_ref
+            .rsplit_once('/')
+            .ok_or_else(|| format!("[{reg}] a subscriber is named <node>/<endpoint>"))?;
+        let props = manifest
+            .nodes
+            .get(node)
+            .and_then(|n| n.subscribers.get(ep))
+            .ok_or_else(|| format!("[{reg}] no subscriber {ep_ref}"))?;
+        let end_ms = spec
+            .end_ms
+            .or_else(|| {
+                spec.publish_at_ms
+                    .iter()
+                    .zip(&spec.latency_ms)
+                    .filter_map(|(p, l)| l.map(|l| p + l))
+                    .max()
+            })
+            .unwrap_or(0);
+        Ok(SubTrace {
+            endpoint: ep_ref.to_string(),
+            max_latency_ms: props.max_latency.ms(),
+            max_outage_ms: props.max_outage.ms(),
+            allowance_ms,
+            synced: spec.synced.unwrap_or(true),
+            active_ms: spec.active_ms.clone().unwrap_or(vec![(0, end_ms)]),
+            publish_at_ms: spec.publish_at_ms.clone(),
+            latency_ms: spec.latency_ms.clone(),
+            end_ms,
+        })
+    };
+    let check = match (&spec.max_outage, &spec.min_rate) {
+        (Some(ep_ref), None) => {
+            let t = sub_trace(ep_ref)?;
+            if t.max_outage_ms.is_none() {
+                return Err(format!("[{reg}] {ep_ref} declares no `max_outage`"));
             }
+            TraceCheck::Outage(t)
+        }
+        (None, None) if spec.availability.is_some() => {
+            let ep_ref = spec.availability.clone().unwrap();
+            let t = sub_trace(&ep_ref)?;
+            let (node, ep) = ep_ref.rsplit_once('/').unwrap();
+            let a = manifest.nodes[node].subscribers[ep]
+                .availability
+                .ok_or_else(|| format!("[{reg}] {ep_ref} declares no `availability`"))?;
+            TraceCheck::Availability {
+                trace: t,
+                min: a.min,
+                over_ms: a.over.as_millis_f64(),
+            }
+        }
+        (None, None) if spec.lossless.is_some() => {
+            let topic = spec.lossless.clone().unwrap();
+            let decl = manifest
+                .topics
+                .get(&topic)
+                .filter(|t| t.lossless == Some(true))
+                .ok_or_else(|| format!("[{reg}] topic {topic} is not `lossless`"))?;
+            let [sub] = decl.subscribers.as_slice() else {
+                return Err(format!("[{reg}] a `lossless` case names one subscriber"));
+            };
+            TraceCheck::Lossless(sub_trace(sub)?)
         }
         (None, Some(ep_ref)) => {
             let (node, ep) = ep_ref
@@ -442,7 +549,8 @@ fn trace_case_from(
         }
         _ => {
             return Err(format!(
-                "[{reg}] a trace names exactly one of `drop`, `min_rate`, `sub_min_rate`, `miss`"
+                "[{reg}] a trace names exactly one of `max_outage`, `availability`, `lossless`, \
+                 `min_rate`, `sub_min_rate`, `miss`"
             ));
         }
     };
@@ -477,17 +585,33 @@ pub fn trace_cases() -> Result<Vec<TraceCase>, String> {
 /// The reference judge: each key's definition (dynamic.md) over the trace.
 pub fn judge_trace(check: &TraceCheck) -> Verdict {
     match check {
-        TraceCheck::Drop {
-            window,
-            max_consecutive,
-            publish_at_ms,
-            lost,
-            ..
+        TraceCheck::Outage(t) => {
+            if down_intervals(t).is_empty() {
+                Verdict::Holds
+            } else {
+                Verdict::Violated
+            }
+        }
+        TraceCheck::Availability {
+            trace,
+            min,
+            over_ms,
         } => {
-            let outcome: Vec<bool> = (1..=publish_at_ms.len() as u32)
-                .map(|i| lost.contains(&i))
-                .collect();
-            judge_window(&outcome, *window, *max_consecutive)
+            let budget = (1.0 - min) * over_ms;
+            if worst_window_down_ms(&down_intervals(trace), *over_ms, trace.end_ms as f64)
+                > budget + 1e-9
+            {
+                Verdict::Violated
+            } else {
+                Verdict::Holds
+            }
+        }
+        TraceCheck::Lossless(t) => {
+            if t.latency_ms.iter().any(|l| !on_time(t, *l)) {
+                Verdict::Violated
+            } else {
+                Verdict::Holds
+            }
         }
         TraceCheck::Miss {
             max_latency_ms,
@@ -537,10 +661,95 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
     }
 }
 
-/// The `drop` definition over a sequence of outcomes (true: lost, or a
-/// missed deadline): every W consecutive hold at most N, and no run is
-/// longer than K. A window is the last W outcomes at each one, fewer at
-/// the start.
+/// A take is on time when it is taken within the subscriber's
+/// `max_latency`; with no `max_latency`, or a link whose ends share no
+/// clock (only arrivals can be timed), every take is.
+fn on_time(t: &SubTrace, latency: Option<u64>) -> bool {
+    match (latency, t.max_latency_ms) {
+        (None, _) => false,
+        (Some(l), Some(max)) if t.synced => l as f64 <= max,
+        (Some(_), _) => true,
+    }
+}
+
+/// The intervals, ms, during which `max_outage` is exceeded (contract-
+/// semantics.md 4.3): in each gap between on-time takes (the first from the
+/// subscription's creation at 0, the last to `end_ms`), the silence accrues
+/// only while the publisher is expected to send (`active_ms`), and every
+/// instant after it passed `max_outage` (plus the allowance, in the first
+/// gap) is down until the next on-time take.
+fn down_intervals(t: &SubTrace) -> Vec<(f64, f64)> {
+    let Some(outage) = t.max_outage_ms else {
+        return Vec::new();
+    };
+    let mut takes: Vec<f64> = t
+        .publish_at_ms
+        .iter()
+        .zip(&t.latency_ms)
+        .filter(|(_, l)| on_time(t, **l))
+        .map(|(p, l)| (p + l.unwrap()) as f64)
+        .filter(|at| *at <= t.end_ms as f64)
+        .collect();
+    takes.sort_by(f64::total_cmp);
+    let mut bounds = vec![0.0];
+    bounds.extend(takes);
+    bounds.push(t.end_ms as f64);
+    let mut active: Vec<(f64, f64)> = t
+        .active_ms
+        .iter()
+        .map(|&(a, b)| (a as f64, b as f64))
+        .collect();
+    active.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut down = Vec::new();
+    for (i, gap) in bounds.windows(2).enumerate() {
+        let (from, to) = (gap[0], gap[1]);
+        let threshold = outage
+            + if i == 0 {
+                t.allowance_ms.unwrap_or(0.0)
+            } else {
+                0.0
+            };
+        let mut accrued = 0.0;
+        for &(a, b) in &active {
+            let (a, b) = (a.max(from), b.min(to));
+            if a >= b {
+                continue;
+            }
+            let len = b - a;
+            if accrued + len > threshold {
+                let start = a + (threshold - accrued).max(0.0);
+                down.push((start, b));
+            }
+            accrued += len;
+        }
+    }
+    down
+}
+
+/// The most down-time any window of `over` ms holds, windows sliding over
+/// `[0, end]` (one window, `[0, end]`, when the trace is shorter).
+fn worst_window_down_ms(down: &[(f64, f64)], over: f64, end: f64) -> f64 {
+    let last_start = (end - over).max(0.0);
+    let mut starts = vec![0.0, last_start];
+    for &(a, b) in down {
+        starts.push(a);
+        starts.push(b - over);
+    }
+    starts
+        .into_iter()
+        .map(|s| s.clamp(0.0, last_start))
+        .map(|s| {
+            down.iter()
+                .map(|&(a, b)| (b.min(s + over) - a.max(s)).max(0.0))
+                .sum::<f64>()
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The weakly-hard definition over a sequence of outcomes (true: a missed
+/// deadline): every W consecutive hold at most N, and no run is longer
+/// than K. A window is the last W outcomes at each one, fewer at the
+/// start.
 fn judge_window(
     outcome: &[bool],
     window: Option<(u32, u32)>,

@@ -1,7 +1,7 @@
 //! Static checker for launch manifest contracts.
 //!
 //! Builds a dataflow graph from a [`Manifest`] and runs validation rules
-//! to detect inconsistencies (wiring, QoS, rate, latency budgets, drops).
+//! to detect inconsistencies (wiring, QoS, rate, latency budgets, outages).
 
 pub mod check;
 pub mod emit;
@@ -9,8 +9,8 @@ pub mod graph;
 pub mod rates;
 pub mod rules;
 pub use rules::{
-    drop_tightness::judge_route as judge_drop_route, links::judge_links_on_target,
-    measured::judge_measured_on_target,
+    links::judge_links_on_target, measured::judge_measured_on_target,
+    outage_tightness::judge_hop as judge_outage_hop,
 };
 
 pub use check::{

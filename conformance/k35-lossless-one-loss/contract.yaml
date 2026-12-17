@@ -1,0 +1,13 @@
+# Register K35, run time: on a `lossless` topic any sample settled as lost
+# (never taken, or taken past `max_latency`) is a violation. Sample 3 is
+# never taken.
+links:
+  ser: { max_transport: 5ms, loss: { max: 1, in: 20 } }
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s: { sub: { in: { link: ser, max_latency: 20ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], lossless: true }

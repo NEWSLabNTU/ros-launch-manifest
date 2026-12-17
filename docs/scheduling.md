@@ -202,7 +202,8 @@ of `n` and `run`). It reports `link-measured-exceeds` where the measured or
 configured maximum is over the designed bound. The consumer also judges
 each path and age: `path-measured-exceeds` and `age-measured-exceeds`
 report a maximum over the path's `max_latency` or the subscriber's
-`max_age`.
+`max_latency` (a measured age at the take is the sample's one-hop latency;
+`max_age` before v0.3.48).
 
 The consumer reads two values from here that replace deprecated contract
 keys: a timer's jitter (replacing `trigger.timer.jitter`) and a path's

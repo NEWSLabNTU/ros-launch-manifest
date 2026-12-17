@@ -898,11 +898,31 @@ fn parse_links(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, LinkDecl>, Pars
                 ));
             }
         };
+        let loss = match &v["loss"] {
+            Yaml::BadValue => None,
+            l @ Yaml::Hash(_) => {
+                let loss_ctx = &format_path(lctx, "loss");
+                reject_unknown_keys(l, loss_ctx, Context::Loss)?;
+                let b = weakly_hard_count(l, loss_ctx, Context::Loss)?;
+                if b.is_none() && ref_text(&l["max"]).is_none() && ref_text(&l["in"]).is_none() {
+                    return Err(field_err(
+                        loss_ctx,
+                        "max",
+                        "required: `{ max, in }`, at most `max` lost in any `in` consecutive",
+                    ));
+                }
+                b
+            }
+            other => {
+                return Err(type_err(lctx, "loss", "`{ max: <n>, in: <n> }`", other));
+            }
+        };
         out.insert(
             name,
             LinkDecl {
                 max_transport,
                 clock,
+                loss,
             },
         );
     }
@@ -913,7 +933,7 @@ fn parse_links(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, LinkDecl>, Pars
 /// the [`Bound`] its row of [`crate::BOUND_KEYS`] gives. A bare duration
 /// (`max_latency: 149ms`), or -- for a key whose form allows it -- the map
 /// form `{ duration, source }` (phase 10 B7), which also takes `param` on a
-/// key that can be bound to a parameter (`max_age`).
+/// key that can be bound to a parameter (`max_outage`).
 fn yaml_bound(
     doc: &Yaml,
     key: &str,
@@ -957,8 +977,8 @@ fn yaml_bound(
             bctx,
             "param",
             &format!(
-                "`{key}` cannot be bound to a parameter; `param:` binds `max_age` (a subscriber's \
-                 staleness bound) and a dwell. A value read from the launch tree is written \
+                "`{key}` cannot be bound to a parameter; `param:` binds `max_outage` (a subscriber's \
+                 silence bound) and a dwell. A value read from the launch tree is written \
                  `$(param <name>) <unit>`"
             ),
         ));
@@ -3179,6 +3199,24 @@ fn parse_endpoints(
                 reject_endpoint_path(ctx, key, &name)?;
                 let path = format_path(ctx, &format!("{key}.{name}"));
                 let props = parse_endpoint_props(v, &path)?;
+                if key != "sub" {
+                    for (set, k) in [
+                        (props.max_latency.is_some(), "max_latency"),
+                        (props.max_outage.is_some(), "max_outage"),
+                        (props.availability.is_some(), "availability"),
+                    ] {
+                        if set {
+                            return Err(field_err(
+                                &path,
+                                k,
+                                &format!(
+                                    "`{k}` is a subscriber's requirement on what it receives; \
+                                     a `{key}:` endpoint cannot state it"
+                                ),
+                            ));
+                        }
+                    }
+                }
                 if key != "sub" && props.arrival_curve.is_some() {
                     return Err(field_err(
                         &path,
@@ -3321,12 +3359,15 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
     let props = EndpointProps {
         min_rate_hz: yaml_rate_bound(yaml, "min_rate", ctx, Context::Endpoint)?,
         max_rate_hz: yaml_rate_bound(yaml, "max_rate", ctx, Context::Endpoint)?,
-        max_age: yaml_bound(yaml, "max_age", ctx, Context::Endpoint)?,
+        max_latency: yaml_bound(yaml, "max_latency", ctx, Context::Endpoint)?,
+        max_outage: yaml_bound(yaml, "max_outage", ctx, Context::Endpoint)?,
+        availability: parse_availability(yaml, ctx)?,
         state: yaml_bool(yaml, "sampled", ctx)?,
         required: yaml_bool(yaml, "required", ctx)?,
         qos: parse_qos(yaml, ctx)?,
         // Filled from the link the endpoint names (`transport::apply_links`).
         max_transport: None,
+        link_loss: None,
         link: yaml_string(yaml, "link", ctx)?,
         buffer: parse_buffer(yaml, ctx)?,
         on_violation: parse_on_violation(yaml, ctx)?,
@@ -3381,6 +3422,14 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
              one: state one or the other",
         ));
     }
+    if !yaml["availability"].is_badvalue() && yaml["max_outage"].is_badvalue() {
+        return Err(field_err(
+            ctx,
+            "availability",
+            "`availability` is the share of each window during which `max_outage` holds, so it \
+             needs a `max_outage` on the same subscriber (`availability-without-outage`)",
+        ));
+    }
     if props.buffer.is_some() && props.state != Some(true) {
         return Err(field_err(
             ctx,
@@ -3389,6 +3438,54 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         ));
     }
     Ok(props)
+}
+
+/// `availability: { min, over }` on a subscriber (since v0.3.48).
+fn parse_availability(doc: &Yaml, ctx: &str) -> Result<Option<Availability>, ParseError> {
+    let key = "availability";
+    let section = &doc[key];
+    if section.is_badvalue() {
+        return Ok(None);
+    }
+    let actx = &format_path(ctx, key);
+    if !matches!(section, Yaml::Hash(_)) {
+        return Err(type_err(
+            ctx,
+            key,
+            "`{ min: <fraction>, over: <duration> }`",
+            section,
+        ));
+    }
+    reject_unknown_keys(section, actx, Context::Availability)?;
+    let min = yaml_f64(section, "min", actx)?.ok_or_else(|| {
+        field_err(
+            actx,
+            "min",
+            "required: the least share of each window that is available, a fraction in (0, 1]",
+        )
+    })?;
+    if !(min > 0.0 && min <= 1.0) {
+        return Err(field_err(
+            actx,
+            "min",
+            &format!("{min} is not a fraction in (0, 1] (`0.999` is 99.9 %)"),
+        ));
+    }
+    let read = ref_text(&section["over"]).is_some();
+    let Some(over) = yaml_duration_at(section, "over", actx, true)? else {
+        if read {
+            return Ok(None);
+        }
+        return Err(field_err(
+            actx,
+            "over",
+            "required: the window the share is taken over, a duration (`60s`)",
+        ));
+    };
+    if over.as_nanos() <= 0 {
+        return Err(field_err(actx, "over", "must be a positive duration"));
+    }
+    Ok(Some(Availability { min, over }))
 }
 
 /// Parse the `buffer:` discriminator (Vocabulary v2, Phase 44.1 §3).
@@ -3800,7 +3897,8 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
             subscribers: vec![],
             qos: None,
             rate_hz: None,
-            drop: None,
+            lossless: None,
+            depends_on: None,
             external: None,
             on_silence: None,
         });
@@ -3815,7 +3913,8 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
         subscribers: yaml_string_list(yaml, "sub", ctx)?,
         qos: parse_qos(yaml, ctx)?,
         rate_hz: yaml_hz(yaml, "rate", ctx)?,
-        drop: parse_drop_spec(yaml, "drop", ctx)?,
+        lossless: yaml_bool(yaml, "lossless", ctx)?,
+        depends_on: yaml_string(yaml, "depends_on", ctx)?,
         external,
         on_silence,
     })
@@ -4077,11 +4176,10 @@ fn parse_arg_decl(yaml: &Yaml, ctx: &str) -> Result<ArgDecl, ParseError> {
 
 /// The message of a node path's `drop:` (removed in v0.1.60, phase 90 G3).
 pub const NODE_PATH_DROP_REMOVED: &str = "Removed in v0.1.60 (phase 90 G3) -- a node path's \
-     `drop:` was read by nothing (no rule, monitor or code generator), while the same loss \
-     stated on the topic is: the rate rule, the loss detector's interval and the runtime drop \
-     monitor read `topics.<t>.drop`. State it on the topic the path outputs, \
-     `topics: { <t>: { drop: ... } }`; `play_launch migrate` moves it when the path has one \
-     output. On an event chain `drop:` stays: the end-to-end loss budget.";
+     `drop:` was read by nothing (no rule, monitor or code generator). Since v0.3.48 loss is \
+     stated in time on the subscribers of the topic the path outputs (`max_outage`, \
+     `availability`), or as `topics.<t>.lossless: true`; a topic's and an event chain's `drop:` \
+     are refused too. `play_launch migrate` deletes it, naming the subscribers.";
 
 /// `paths:` of a manifest level (`node == false`: scope paths) or of a
 /// node (`node == true`).
@@ -4155,7 +4253,6 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
         unless_condition: yaml_string(yaml, "unless", ctx)?,
         output: yaml_string_list(yaml, "output", ctx)?,
         max_latency: yaml_bound(yaml, "max_latency", ctx, Context::Path)?,
-        drop: parse_drop_spec(yaml, "drop", ctx)?,
         trigger,
         sync,
         max_jitter: yaml_bound(yaml, "max_jitter", ctx, Context::Path)?,
@@ -4468,7 +4565,7 @@ fn parse_sync(doc: &Yaml, ctx: &str) -> Result<Option<Sync>, ParseError> {
 /// no check, no mapper, no arithmetic. `age` and `reaction` produced identical
 /// results, which made it a write-only field of exactly the kind
 /// `contract-axes.md` §2 is about. The fact that actually expresses staleness
-/// today is a subscriber's `max_age:`, which the `lifespan-age` rule reads.
+/// today is a subscriber's `max_latency:` and `max_outage:`.
 /// Reject a key the schema does not define in this context.
 ///
 /// Before phase 69 an unrecognised key was silently discarded, so
@@ -4623,7 +4720,7 @@ fn reject_chains(doc: &Yaml, ctx: &str) -> Result<(), ParseError> {
          \x20     output: [<last topic>]\n\
          \x20     max_latency: <the chain's max_latency>\n\
          A `semantics:` line can be dropped: nothing ever branched on it, and \
-         a subscriber's `max_age:` is what states staleness today.",
+         a subscriber's `max_outage:` is what states staleness today.",
     ))
 }
 
@@ -4684,37 +4781,6 @@ fn weakly_hard_count(
             Ok(Some(count_bound(context, "max", DropCount { n, w })))
         }
     }
-}
-
-fn parse_drop_spec(doc: &Yaml, key: &str, ctx: &str) -> Result<Option<DropSpec>, ParseError> {
-    let section = &doc[key];
-    if section.is_badvalue() {
-        return Ok(None);
-    }
-    // Nested block: diagnostics name the block, not its parent.
-    let ctx = &format_path(ctx, key);
-    // Shorthand: "5 / 100"
-    if let Some(s) = section.as_str() {
-        let count: DropCount = s.parse().map_err(|e: String| field_err(ctx, key, &e))?;
-        if count.n > count.w {
-            return Err(field_err(ctx, key, &more_than_window(count.n, count.w)));
-        }
-        return Ok(Some(DropSpec {
-            max_count: Some(count_bound(Context::Drop, "max", count)),
-            max_consecutive: None,
-        }));
-    }
-    // Full form: { max: 5, in: 100, max_consecutive: 3 } (since v0.3.32;
-    // `max_count: "5 / 100"` before, read with a warning).
-    reject_unknown_keys(section, ctx, Context::Drop)?;
-    let max_count = weakly_hard_count(section, ctx, Context::Drop)?;
-    let max_consecutive = yaml_count_at(section, "max_consecutive", ctx)?
-        .map(|n| spelled(Context::Drop, "max_consecutive", Quantity::Count(n)));
-
-    Ok(Some(DropSpec {
-        max_count,
-        max_consecutive,
-    }))
 }
 
 // ── QoS ──
@@ -4933,10 +4999,8 @@ fn yaml_duration(doc: &Yaml, key: &str) -> Result<Option<Duration>, ParseError> 
 
 /// `miss:` — deadline-miss tolerance and handling (phase 67).
 ///
-/// Mirrors `parse_drop_spec`'s author-facing shape, including the "N / W"
-/// shorthand, because it is the same arithmetic on a different event. The
-/// types stay distinct: a dropped message and a late message are different
-/// failures.
+/// The weakly-hard shape `{ max, in, max_consecutive }`, with the "N / W"
+/// shorthand.
 fn parse_miss_spec(doc: &Yaml, ctx: &str) -> Result<Option<MissSpec>, ParseError> {
     let section = &doc["miss"];
     if section.is_badvalue() {
@@ -5198,7 +5262,7 @@ mod tests {
         let cases: &[(&str, &str)] = &[
             // a string where a count is expected
             (
-                "topics:\n  t:\n    type: T\n    drop: { max: five, in: 5 }\n",
+                "links:\n  l: { max_transport: 1ms, loss: { max: five, in: 5 } }\n",
                 "expected a non-negative integer",
             ),
             // a quoted number
@@ -5241,11 +5305,11 @@ mod tests {
     #[test]
     fn a_type_error_carries_its_path() {
         let err = super::parse_manifest_str(
-            "event_chains:\n  clean:\n    output: [o]\n    drop: { max: five, in: 5 }\n",
+            "event_chains:\n  clean:\n    output: [o]\n    miss: { max: five, in: 5 }\n",
         )
         .unwrap_err()
         .to_string();
-        assert!(err.contains("event_chains.clean.drop.max"), "got: {err}");
+        assert!(err.contains("event_chains.clean.miss.max"), "got: {err}");
     }
 
     /// v0.3.15: the legacy `input:` is refused, naming `trigger:`.
@@ -6011,7 +6075,7 @@ nodes:
   brake:
     sub:
       obstacles:
-        max_age: 60ms
+        max_outage: 60ms
         fault_reaction:
           on: [late, omission]
           reaction: emergency_stop
@@ -6318,10 +6382,6 @@ event_chains:
   localization:
     trigger: { input: [sensor_points] }
     output: [ndt_pose]
-    drop:
-      max: 10
-      in: 100
-      max_consecutive: 5
 "#;
         let m = parse_manifest_str(yaml).unwrap();
         let ndt = &m.nodes["ndt"];
@@ -6334,10 +6394,6 @@ event_chains:
         );
         assert_eq!(loc.output, vec!["ndt_pose"]);
         assert_eq!(loc.max_latency.ms(), Some(50.0));
-        let drop = m.paths["localization"].drop.as_ref().unwrap();
-        assert_eq!(drop.max_count.count_per().unwrap().n, 10);
-        assert_eq!(drop.max_count.count_per().unwrap().w, 100);
-        assert_eq!(drop.max_consecutive.count(), Some(5));
 
         let debug = &ndt.paths["debug"];
         assert_eq!(
@@ -6359,7 +6415,8 @@ topics:
       reliability: best_effort
       depth: 1
     rate: 10Hz
-    drop: 1 / 100
+    lossless: true
+    depends_on: debug_output
   debug_output: sensor_msgs/msg/PointCloud2
 "#;
         let m = parse_manifest_str(yaml).unwrap();
@@ -6371,9 +6428,8 @@ topics:
         let qos = pc.qos.as_ref().unwrap();
         assert_eq!(qos.reliability.as_deref(), Some("best_effort"));
         assert_eq!(qos.depth, Some(1));
-        let drop = pc.drop.as_ref().unwrap();
-        assert_eq!(drop.max_count.count_per().unwrap().n, 1);
-        assert_eq!(drop.max_count.count_per().unwrap().w, 100);
+        assert_eq!(pc.lossless, Some(true));
+        assert_eq!(pc.depends_on.as_deref(), Some("debug_output"));
 
         // Shorthand form
         let debug = &m.topics["debug_output"];
@@ -6672,19 +6728,72 @@ topics:
         );
     }
 
+    /// v0.3.48 (nano-ros #6880): a topic's and an event chain's `drop:`
+    /// and a subscriber's `max_age:` are refused, each naming what states
+    /// the loss now.
     #[test]
-    fn test_drop_shorthand() {
-        let yaml = r#"
-topics:
-  pointcloud:
-    type: sensor_msgs/msg/PointCloud2
-    drop: 5 / 100
-"#;
-        let m = parse_manifest_str(yaml).unwrap();
-        let drop = m.topics["pointcloud"].drop.as_ref().unwrap();
-        assert_eq!(drop.max_count.count_per().unwrap().n, 5);
-        assert_eq!(drop.max_count.count_per().unwrap().w, 100);
-        assert!(drop.max_consecutive.is_none());
+    fn drop_and_max_age_are_refused_naming_the_replacement() {
+        for (yaml, needle) in [
+            ("topics:\n  t: { type: T, drop: 5 / 100 }\n", "max_outage"),
+            (
+                "event_chains:\n  e: { output: [o], drop: 1 / 10 }\n",
+                "outage-tightness",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { max_age: 50ms }\n",
+                "max_latency",
+            ),
+        ] {
+            let err = parse_manifest_str(yaml).unwrap_err().to_string();
+            assert!(err.contains("since v0.3.48"), "{yaml}: {err}");
+            assert!(err.contains(needle), "{yaml}: {err}");
+        }
+    }
+
+    /// v0.3.48: the transmission keys of a subscriber and a link.
+    #[test]
+    fn transmission_keys_parse() {
+        let m = parse_manifest_str(
+            "links:\n  l: { max_transport: 5ms, loss: { max: 1, in: 20 } }\n\
+             nodes:\n  n:\n    sub:\n      a: { link: l, max_latency: 10ms, max_outage: 200ms, \
+             availability: { min: 0.99, over: 60s } }\n",
+        )
+        .unwrap();
+        let a = &m.nodes["n"].subscribers["a"];
+        assert_eq!(a.max_latency.ms(), Some(10.0));
+        assert_eq!(a.max_outage.ms(), Some(200.0));
+        let av = a.availability.unwrap();
+        assert_eq!(av.min, 0.99);
+        assert_eq!(av.budget().as_millis_f64(), 600.0);
+        assert_eq!(
+            m.links["l"].loss.count_per(),
+            Some(&DropCount { n: 1, w: 20 })
+        );
+        for (yaml, needle) in [
+            (
+                "nodes:\n  n:\n    sub:\n      a: { availability: { min: 0.9, over: 1s } }\n",
+                "needs a `max_outage`",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { max_outage: 1s, availability: { min: 1.5, over: 1s } }\n",
+                "not a fraction",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { max_outage: 1s, availability: { min: 0.5 } }\n",
+                "required",
+            ),
+            (
+                "nodes:\n  n:\n    pub:\n      a: { max_outage: 1s }\n",
+                "subscriber's requirement",
+            ),
+            (
+                "links:\n  l: { max_transport: 5ms, loss: { max: 3, in: 2 } }\n",
+                "more than",
+            ),
+        ] {
+            let err = parse_manifest_str(yaml).unwrap_err().to_string();
+            assert!(err.contains(needle), "{yaml}: {err}");
+        }
     }
 
     // ── phase 67 vocabulary ──
@@ -7559,13 +7668,12 @@ nodes:
         );
         assert!(
             e.contains("nodes.n.paths.p.drop")
-                && e.contains("topics.<t>.drop")
+                && e.contains("max_outage")
                 && e.contains("play_launch migrate"),
             "{e}"
         );
-        let m = parse_manifest_str("event_chains:\n  e2e:\n    output: [o]\n    drop: 1 / 10\n")
-            .unwrap();
-        assert!(m.paths["e2e"].drop.is_some());
+        let e = err_of("event_chains:\n  e2e:\n    output: [o]\n    drop: 1 / 10\n");
+        assert!(e.contains("Refused on an event chain since v0.3.48"), "{e}");
     }
 
     /// v0.3.15: the topic-level `max_transport` is refused (deprecated
@@ -7646,7 +7754,7 @@ nodes:
         assert!(parse_manifest_str("").is_ok());
     }
 
-    /// Phase 10 B1, B2, B7: a timer and a `max_age` bound to their
+    /// Phase 10 B1, B2, B7: a timer and a `max_outage` bound to their
     /// parameters, a settle's response, and a budget's source in each form.
     #[test]
     fn phase10_budget_keys_parse() {
@@ -7675,7 +7783,7 @@ nodes:
       response: { type: double }
     sub:
       a:
-        max_age: { duration: 500ms, param: timeout, source: requirement }
+        max_outage: { duration: 500ms, param: timeout, source: requirement }
         link: serial
         fault_reaction:
           reaction: react
@@ -7716,9 +7824,9 @@ nodes:
             Some(18.0)
         );
         let a = &n.subscribers["a"];
-        assert_eq!(a.max_age.ms(), Some(500.0));
+        assert_eq!(a.max_outage.ms(), Some(500.0));
         assert_eq!(
-            a.max_age.param(),
+            a.max_outage.param(),
             Some(&crate::ParamBinding::Own("timeout".into()))
         );
         assert_eq!(a.max_transport.ms(), Some(56.0));
@@ -7732,7 +7840,10 @@ nodes:
         let src = |k: &str| *sources.get(k).unwrap_or_else(|| panic!("{k}"));
         assert_eq!(src("hazards.h.ftti").kind, SourceKind::Requirement);
         assert_eq!(src("modes.tor.dwell").kind, SourceKind::Requirement);
-        assert_eq!(src("nodes.n.sub.a.max_age").kind, SourceKind::Requirement);
+        assert_eq!(
+            src("nodes.n.sub.a.max_outage").kind,
+            SourceKind::Requirement
+        );
         assert_eq!(
             src("nodes.n.sub.a.fault_reaction.within").kind,
             SourceKind::Derived
@@ -8445,11 +8556,6 @@ nodes:
             (path(", param: r"), "trigger.timer.param", "$(param <name>) Hz"),
             (path(", period_param: s"), "trigger.timer.period_param", "$(param <name>) s"),
             (
-                "topics:\n  /a: { type: T, drop: { max_count: 1 / 5 } }\n".into(),
-                "topics./a.drop.max_count",
-                "max: N, in: W",
-            ),
-            (
                 "nodes:\n  n:\n    pub:\n      o: {}\n    paths:\n      p: { trigger: { timer: { rate: 10Hz } }, output: [o], miss: { tolerate: 1 / 5 } }\n".into(),
                 "miss.tolerate",
                 "max: N, in: W",
@@ -8559,7 +8665,7 @@ nodes:
     #[test]
     fn drop_and_miss_are_one_weakly_hard_shape() {
         let new = super::parse_manifest_str(
-            "topics:\n  /a: { type: x/msg/A, drop: { max: 5, in: 100, max_consecutive: 3 } }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n",
+            "links:\n  l: { max_transport: 1ms, loss: { max: 5, in: 100 } }\nnodes:\n  n:\n    paths:\n      p:\n        trigger: { input: [a] }\n        output: [o]\n        miss: { max: 2, in: 100, max_consecutive: 1 }\n",
         )
         .unwrap();
         assert!(new.deprecated_spellings.is_empty());
@@ -8569,30 +8675,25 @@ nodes:
             vec![
                 "nodes.n.paths.p.miss.max",
                 "nodes.n.paths.p.miss.max_consecutive",
-                "topics./a.drop.max",
-                "topics./a.drop.max_consecutive",
+                "links.l.loss.max",
             ]
         );
         for (bad, needle) in [
             (
-                "topics:\n  /a: { type: T, drop: { max: 5 } }\n",
+                "links:\n  l: { max_transport: 1ms, loss: { max: 5 } }\n",
                 "required beside `max`",
             ),
             (
-                "topics:\n  /a: { type: T, drop: { in: 5 } }\n",
+                "links:\n  l: { max_transport: 1ms, loss: { in: 5 } }\n",
                 "required beside `in`",
             ),
             (
-                "topics:\n  /a: { type: T, drop: { max: 5, in: 0 } }\n",
+                "links:\n  l: { max_transport: 1ms, loss: { max: 5, in: 0 } }\n",
                 "must be >= 1",
             ),
             (
-                "topics:\n  /a: { type: T, drop: { max: 6, in: 5 } }\n",
+                "links:\n  l: { max_transport: 1ms, loss: { max: 6, in: 5 } }\n",
                 "more than the 5 events",
-            ),
-            (
-                "topics:\n  /a: { type: T, drop: { max: 1, in: 5, max_count: 1 / 5 } }\n",
-                "Refused since v0.3.36",
             ),
         ] {
             let err = super::parse_manifest_str(bad).unwrap_err().to_string();

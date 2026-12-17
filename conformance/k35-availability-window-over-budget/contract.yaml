@@ -1,0 +1,12 @@
+# Register K35, run time: two such gaps in one 1s window are 120ms of
+# down-time, past the 100ms budget, though each alone is within it: many
+# short outages add up, which `max_outage` alone cannot bound.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 90ms, availability: { min: 0.9, over: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

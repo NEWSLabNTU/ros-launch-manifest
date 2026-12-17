@@ -12,7 +12,7 @@ launch tree, never retyped. A number that is a REQUIREMENT is written in the
 contract, and the parameter that enforces it is checked against it.
 
 Both already half exist. Three keys bind a parameter to CHECK it
-(`trigger.timer.param`/`period_param`, `max_age: { duration, param }`, a
+(`trigger.timer.param`/`period_param`, `max_outage: { duration, param }` (`max_age` before v0.3.48), a
 mode's `window: { duration, param }`), and an rlx extension key typed
 `param <Dimension>` READS a parameter by bare name (`decel:
 target_acceleration`). Nothing else can name a parameter, so every other
@@ -226,7 +226,7 @@ nodes:
   mrm_handler:
     sub:
       availability:                                    # a requirement: unchanged
-        max_age: { duration: 500ms, param: timeout_operation_mode_availability, source: requirement }
+        max_outage: { duration: 500ms, param: timeout_operation_mode_availability, source: requirement }
 ```
 
 ### `rt_av_demo`
@@ -243,13 +243,13 @@ nodes:
       points:
         min_rate_hz: $(let lidar_rate)
         qos: { liveliness: manual_by_topic, lease_duration: $(param watchdog_ms) ms }
-        max_age: 3 / $(let lidar_rate)
+        max_outage: 3 / $(let lidar_rate)
 ```
 
 ### The errors, as an author meets them
 
 ```
-error[param-dimension]: safety_island.contract.yaml:837: `max_age` is a Time, and
+error[param-dimension]: safety_island.contract.yaml:837: `max_outage` is a Time, and
   `$(param update_rate) Hz` is a Frequency (10 Hz, mrm_handler.param.yaml).
   Did you mean `1 / $(param update_rate) Hz`?
 

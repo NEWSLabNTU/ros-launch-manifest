@@ -551,7 +551,7 @@ hazards:
 nodes:
   fcc_monitor:
     sub:
-      pitch_cmd: { max_age: 50ms, on_violation: { reaction: switch_lane, within: 20ms } }
+      pitch_cmd: { max_outage: 50ms, on_violation: { reaction: switch_lane, within: 20ms } }
 ```
 
 ```

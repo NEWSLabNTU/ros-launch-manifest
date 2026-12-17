@@ -1,8 +1,9 @@
 # Register K33 and contract-semantics.md 2.3: a target's measured response
-# and data age, each within its designed bound, is clean.
+# and data age (a sample's age at the take is its one hop's latency,
+# judged against the subscriber's `max_latency` since v0.3.48), each within its designed bound, is clean.
 nodes:
   ctrl:
-    sub: { odom: { max_age: 20ms } }
+    sub: { odom: { max_latency: 20ms } }
     pub: { cmd: {} }
     paths: { loop: { trigger: { input: [odom] }, output: [cmd], max_latency: 5ms } }
 topics:

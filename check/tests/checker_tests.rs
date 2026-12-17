@@ -452,97 +452,6 @@ topics:
     );
 }
 
-// ── Drop sanity ──
-
-#[test]
-fn test_drop_sanity_max_consecutive_zero() {
-    let yaml = r#"
-version: 1
-nodes:
-  a:
-    paths:
-      main:
-        trigger: { input: [x] }
-        output: [y]
-topics:
-  y:
-    type: String
-    pub: [a/y]
-    drop:
-      max: 5
-      in: 100
-      max_consecutive: 0
-"#;
-    let errs = errors(yaml);
-    assert!(
-        errs.iter().any(|e| e.contains("max_consecutive is 0")),
-        "expected drop-sanity error for max_consecutive 0: {errs:?}"
-    );
-}
-
-#[test]
-fn test_drop_sanity_valid_values() {
-    let yaml = r#"
-version: 1
-nodes:
-  a:
-    paths:
-      main:
-        trigger: { input: [x] }
-        output: [y]
-topics:
-  y:
-    type: String
-    pub: [a/y]
-    drop:
-      max: 2
-      in: 100
-      max_consecutive: 3
-event_chains:
-  main:
-    trigger: { input: [raw] }
-    output: [out]
-    drop:
-      max: 3
-      in: 100
-      max_consecutive: 5
-"#;
-    let m = parse_manifest_str(yaml).unwrap();
-    let result = run_checks(&m);
-    let sanity_errs: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.rule_id == "drop-sanity" && d.severity == Severity::Error)
-        .collect();
-    assert!(sanity_errs.is_empty(), "unexpected errors: {sanity_errs:?}");
-}
-
-#[test]
-fn test_drop_sanity_effective_rate_insufficient() {
-    let yaml = r#"
-version: 1
-nodes:
-  consumer:
-    sub:
-      data:
-        min_rate: 10Hz
-topics:
-  sensor:
-    type: PointCloud2
-    pub: []
-    sub: [consumer/data]
-    rate: 10Hz
-    drop:
-      max: 50
-      in: 100
-"#;
-    let errs = errors(yaml);
-    assert!(
-        errs.iter().any(|e| e.contains("effective delivery rate")),
-        "expected drop-sanity effective rate error: {errs:?}"
-    );
-}
-
 // ── Wiring ──
 
 #[test]
@@ -599,7 +508,6 @@ topics:
   objects:
     type: DetectedObjects
     pub: [centerpoint/objects]
-    drop: 5 / 100
   cropped:
     type: PointCloud2
     pub: [cropbox/output]
@@ -615,7 +523,6 @@ event_chains:
     trigger: { input: [raw_data] }
     output: [detections]
     max_latency: 60ms
-    drop: 6 / 100
 "#;
     let m = parse_manifest_str(yaml).unwrap();
     let result = run_checks(&m);
@@ -2731,8 +2638,10 @@ fn test_registry_has_no_placeholder_rules() {
         "the no-op `consistency` rule must not be registered: {ids:?}"
     );
     // 19 since v0.3.37: links are judged per target
-    // (`judge_links_on_target`), not per manifest.
-    assert_eq!(ids.len(), 19, "registered rules: {ids:?}");
+    // (`judge_links_on_target`), not per manifest. 24 since v0.3.48:
+    // `drop-sanity` and `drop-tightness` go, `outage-tightness` and the
+    // six transmission rules come.
+    assert_eq!(ids.len(), 24, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();

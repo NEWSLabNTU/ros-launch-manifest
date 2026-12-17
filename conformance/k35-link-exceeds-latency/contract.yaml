@@ -1,0 +1,10 @@
+# Register K35: a subscriber's `max_latency` is its requirement on one hop;
+# the link it names is designed for 20ms, so a sample the link takes its
+# full bound for would count as lost (`link-exceeds-latency`).
+links:
+  ser: { max_transport: 20ms }
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: { link: ser, max_latency: 10ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

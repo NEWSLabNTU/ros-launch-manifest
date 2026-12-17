@@ -120,7 +120,7 @@ state it, and so which oracle can check it.
 | wiring, endpoint-unique, service-wiring, service-type, dangling-entity, causal-dag, explicit-trigger, once-durability, state-consistency | R | Datalog (this crate) |
 | qos-match, qos-compat | R (a compatibility table over enum values) | not yet: the table is `types::qos::compatible`, shared |
 | satisfiability | R over conditions | the evaluator itself (D9) |
-| rate-hierarchy, drop-sanity, drop-tightness, queue-drain-rate, sync-feasibility, jitter-range, chain-latency | A | conformance cases |
+| rate-hierarchy, outage-tightness, link-exceeds-latency, queue-drain-rate, sync-feasibility, jitter-range, chain-latency | A | conformance cases |
 
 ### Resolver (play_launch, merged graph)
 

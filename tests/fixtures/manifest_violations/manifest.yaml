@@ -5,7 +5,6 @@
 #   [error]   rate-hierarchy     — pub min_rate (5) < topic rate (10)
 #   [error]   rate-hierarchy     — topic rate (8) < subscriber min_rate (15)
 #   [error]   causal-dag         — cycle between node_a and node_b
-#   [error]   drop-sanity        — drop count N > window W (or other sanity issues)
 #   [warning] scope-budget       — scope latency may be less than sum of node latencies
 #   [warning] wiring             — path endpoint not wired by any topic
 
@@ -82,16 +81,11 @@ topics:
     type: std_msgs/msg/String
     pub: [node_a/to_b]
     sub: [node_b/from_a]
-    drop: { max: 5, in: 100, max_consecutive: 5 }
 
   b_to_a:
     type: std_msgs/msg/String
     pub: [node_b/to_a]
     sub: [node_a/from_b]
-    drop:
-      max: 5
-      in: 100
-      max_consecutive: 4
 
   output_topic:
     type: std_msgs/msg/Float64
@@ -109,7 +103,3 @@ event_chains:
     trigger: { input: [raw] }
     output: [results]
     max_latency: 100ms
-    drop:
-      max: 3
-      in: 100
-      max_consecutive: 2

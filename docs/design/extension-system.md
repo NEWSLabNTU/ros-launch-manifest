@@ -49,7 +49,7 @@ Seven primitives:
 | hazard | guard, fault classes, deadline (`ftti`), reaction |
 | safe state | what is emitted, and the time to reach it (`settle`, a bound) |
 
-The readable keys (`max_latency`, `max_age`, `ftti`, `window`, `settle`,
+The readable keys (`max_latency`, `max_outage`, `ftti`, `window`, `settle`,
 `response`) are spellings of a bound. Stage 2 adds to the core only what
 the seven domains showed every extension interface needs:
 

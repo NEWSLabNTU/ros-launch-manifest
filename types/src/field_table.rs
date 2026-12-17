@@ -66,8 +66,10 @@ pub enum Context {
     TriggerTimer,
     /// The map under `sync:`.
     Sync,
-    /// The map form of `drop:`.
-    Drop,
+    /// `links.<name>.loss` (since v0.3.48): `{ max, in }`.
+    Loss,
+    /// `sub.<endpoint>.availability` (since v0.3.48): `{ min, over }`.
+    Availability,
     /// The map under `qos:`.
     Qos,
     /// The map form of `miss:`.
@@ -116,7 +118,7 @@ pub enum Context {
     /// profile (v0.1.46).
     Settle,
     /// The map form of a budget (phase 10): `{ duration, source }`, and on
-    /// `max_age` and a mode's `window` also `param` (phase 90 G2: the
+    /// `max_outage` and a mode's `window` also `param` (phase 90 G2: the
     /// window's map form is a budget's, no context of its own).
     Budget,
     /// The map under `source: { measured: ... }` (phase 10).
@@ -175,7 +177,8 @@ impl Context {
             Context::Trigger => "trigger",
             Context::TriggerTimer => "trigger.timer",
             Context::Sync => "sync",
-            Context::Drop => "drop",
+            Context::Loss => "links.<name>.loss",
+            Context::Availability => "sub.<endpoint>.availability",
             Context::Qos => "qos",
             Context::Miss => "miss",
             Context::Concurrency => "concurrency",
@@ -666,7 +669,7 @@ pub const FIELDS: &[Field] = &[
         "min_rate",
         Context::Endpoint,
         Kind::ByEndpoint,
-        "Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21.",
+        "Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_outage` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21.",
     ),
     removed(
         "max_rate_hz",
@@ -679,16 +682,33 @@ pub const FIELDS: &[Field] = &[
         Kind::ByEndpoint,
         "Upper bound on this endpoint's long-run rate, judged against the topic's rate, derived where a timer produces it (`rate-hierarchy`; a publisher's only when it is the topic's one publisher). A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21.",
     ),
-    live(
+    removed(
         "max_age",
         Context::Endpoint,
-        Kind::Requirement,
-        "Subscriber: maximum data age at receive (now - header.stamp).",
+        "Refused since v0.3.48 (nano-ros #6880): a data age bound mixed the hop's latency with the silence between samples. Write the two requirements it stood for: `max_latency` (one hop, publish to take; a later sample counts as lost) and `max_outage` (the longest interval with no on-time sample); the age at the consumer is then at most their sum. `play_launch migrate <contract> --write` rewrites it: with a link of transport L, `max_latency: L` and `max_outage: max_age - L`; with none, `max_outage: max_age` and a warning that the latency is unbudgeted.",
     ),
     removed(
         "max_age_ms",
         Context::Endpoint,
-        "Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
+        "Removed in phase 70, and `max_age` itself since v0.3.48 — write `max_latency` and `max_outage` (see `max_age`).",
+    ),
+    live(
+        "max_latency",
+        Context::Endpoint,
+        Kind::Requirement,
+        "Subscriber (since v0.3.48): the longest delay of a delivered sample over this one hop, from the publish to the take. A sample later than this counts as lost, so it opens or extends an outage. The transport of the link the subscriber names (`links.<l>.max_transport`) must be at most this (`link-exceeds-latency`). Where the link's clocks are not synchronised, only arrivals can be timed: at run time every take counts as on time, and the bound is judged statically only. Refused under `pub:`/`cli:`.",
+    ),
+    live(
+        "max_outage",
+        Context::Endpoint,
+        Kind::Requirement,
+        "Subscriber (since v0.3.48, replacing `max_age`): the longest interval, on the receiver's own monotonic clock, with no on-time take (one within `max_latency`). The clock starts when the subscription is CREATED, so a missing first sample counts; the target's platform file may state `discovery: { allowance: <duration> }`, added to that first interval only. It accrues only while the current mode's contract has a path publishing the topic, so a dead or hung publisher still accrues it. A silence bound: a breach is always a finding, and a fault reaction happens only where `fault_reaction` is stated. Refused when every publisher of the topic is `aperiodic`, `once`, or external with no rate (`outage-aperiodic`). The map form takes `param`, a parameter of this node in seconds (`max-outage-param`). Refused under `pub:`/`cli:`.",
+    ),
+    live(
+        "availability",
+        Context::Endpoint,
+        Kind::Requirement,
+        "Subscriber (since v0.3.48): `{ min, over }`, the share of each window of length `over` (sliding, from the subscription's creation) during which `max_outage` holds: the down-time a window holds -- the time each gap spends past `max_outage` -- is at most `(1 - min) * over`. Requires `max_outage` on the same endpoint. Monitored at run time; proven at build time only against a stated link model, so a consumer reports it as monitored, not proven (`availability-unproven`). Refused under `pub:`/`cli:`.",
     ),
     removed(
         "state",
@@ -920,11 +940,22 @@ pub const FIELDS: &[Field] = &[
         Context::Topic,
         "Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
     ),
-    live(
+    removed(
         "drop",
         Context::Topic,
+        "Refused since v0.3.48 (nano-ros #6880): a loss count depends on the publisher's rate. State loss in time on the topic's subscribers, `max_outage` (and `availability`), or `lossless: true` against a link's `loss` bound. `play_launch migrate <contract> --write` writes `max_outage: (max_consecutive + 1) / rate` on each subscriber declared in the same file when both are known, and otherwise deletes it naming the subscribers that need one.",
+    ),
+    live(
+        "lossless",
+        Context::Topic,
         Kind::Requirement,
-        "Permitted message loss on this topic.",
+        "`true` (since v0.3.48): no sample of this topic may be lost. Checked against the `loss` bound of the link each subscriber names: a subscriber on no link, or on a link that states no `loss`, is `lossless-unbounded-link`, since no transport can promise delivery within a deadline over a link whose losses are unbounded. Monitored at run time: a sample settled as lost (never taken, or taken later than the subscriber's `max_latency`) is a violation.",
+    ),
+    live(
+        "depends_on",
+        Context::Topic,
+        Kind::Fact,
+        "A topic name (since v0.3.48): this topic's samples are usable only after the latest sample of that topic (delta frames on key frames). How the stream is put back together is the application's: ROS gives no ordering across topics. An unknown topic is `depends-on-unknown`, a cycle `depends-on-cycle`.",
     ),
     live(
         "external",
@@ -1076,11 +1107,10 @@ pub const FIELDS: &[Field] = &[
         Context::Path,
         "Removed in phase 70; its successor `tolerance` was removed in v0.3.16 — write `sync: { max_interval: <n>ms }`.",
     ),
-    live(
+    removed(
         "drop",
         Context::Path,
-        Kind::Requirement,
-        "Event chain only: the end-to-end loss bound, `max: N, in: W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it.",
+        "Refused on an event chain since v0.3.48 (on a node path since v0.1.60): a chain's end-to-end loss is stated in time, as `max_outage` (and `availability`) on its last subscriber, and the outages of the hops must fit within it (`outage-tightness`). `play_launch migrate <contract> --write` deletes it, naming the chain's last subscribers.",
     ),
     live(
         "trigger",
@@ -1199,29 +1229,31 @@ pub const FIELDS: &[Field] = &[
         Context::Sync,
         "Removed in phase 70 — write `timeout: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse.",
     ),
-    // ── drop ──
+    // ── links.<name>.loss (v0.3.48) ──
     live(
         "max",
-        Context::Drop,
-        Kind::Requirement,
-        "Permitted losses in any `in` consecutive messages, an integer >= 0 (a weakly-hard constraint, Bernat, Burns and Llamosí 2001: at most m misses in any K). Written with `in`. The shorthand `drop: \"N / W\"` is `{ max: N, in: W }`.",
+        Context::Loss,
+        Kind::Fact,
+        "Losses across the link in any `in` consecutive messages, at most, an integer >= 0 (the weakly-hard (m, k) form). Written with `in`.",
     ),
     live(
         "in",
-        Context::Drop,
-        Kind::Requirement,
-        "The window of `max`, in consecutive messages (K), an integer >= 1 and >= `max`.",
+        Context::Loss,
+        Kind::Fact,
+        "The window of `max`, in consecutive messages (k), an integer >= 1 and >= `max`.",
     ),
-    removed(
-        "max_count",
-        Context::Drop,
-        "Refused since v0.3.36 (deprecated in v0.3.32, play_launch phase 107 N1): `max_count: \"N / W\"` is `max: N, in: W`, the weakly-hard shape `miss:` shares. `play_launch migrate <contract> --write` rewrites it.",
+    // ── sub.<endpoint>.availability (v0.3.48) ──
+    live(
+        "min",
+        Context::Availability,
+        Kind::Requirement,
+        "The least share of each window that is available, a fraction in (0, 1] (`0.999`). Required.",
     ),
     live(
-        "max_consecutive",
-        Context::Drop,
+        "over",
+        Context::Availability,
         Kind::Requirement,
-        "Permitted consecutive losses (weakly-hard: at most n missed in a row).",
+        "The window, a duration > 0 on the receiver's monotonic clock, sliding. Required.",
     ),
     // ── qos ──
     live(
@@ -1748,13 +1780,13 @@ pub const FIELDS: &[Field] = &[
         "duration",
         Context::Budget,
         Kind::Requirement,
-        "The bound itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same bound as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response`. A mode's dwell is `dwell: { min, max, param, source }`, a map of its own (v0.3.33). See Bounds below.",
+        "The bound itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same bound as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_outage`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response`. A mode's dwell is `dwell: { min, max, param, source }`, a map of its own (v0.3.33). See Bounds below.",
     ),
     live(
         "param",
         Context::Budget,
         Kind::Fact,
-        "The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_age`: a parameter of this subscriber's node (`max-age-param`). On a mode's `dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one.",
+        "The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_outage`: a parameter of this subscriber's node (`max-outage-param`). On a mode's `dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one.",
     ),
     live(
         "source",
@@ -1888,6 +1920,12 @@ pub const FIELDS: &[Field] = &[
         "Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): `{ after }` tunes the run-time monitor, so the platform file states it beside the supervision's `mechanism`. `play_launch migrate` prints the platform-file entry to write.",
     ),
     // -- links.<name> (phase 97) --
+    live(
+        "loss",
+        Context::Link,
+        Kind::Fact,
+        "A FACT (since v0.3.48): `{ max, in }`, at most `max` messages lost in any `in` consecutive across the link. What a `lossless` topic is checked against (`lossless-unbounded-link`): a lossless topic's subscriber must name a link that states one.",
+    ),
     live(
         "max_transport",
         Context::Link,
@@ -2392,8 +2430,16 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Endpoint, "fault_reaction", "0.3.32"),
     (Context::SrvEndpoint, "arrival_curve", "0.3.32"),
     (Context::ArrivalCurve, "min_interarrival", "0.3.32"),
-    (Context::Drop, "max", "0.3.32"),
-    (Context::Drop, "in", "0.3.32"),
+    (Context::Endpoint, "max_latency", "0.3.48"),
+    (Context::Endpoint, "max_outage", "0.3.48"),
+    (Context::Endpoint, "availability", "0.3.48"),
+    (Context::Availability, "min", "0.3.48"),
+    (Context::Availability, "over", "0.3.48"),
+    (Context::Topic, "lossless", "0.3.48"),
+    (Context::Topic, "depends_on", "0.3.48"),
+    (Context::Link, "loss", "0.3.48"),
+    (Context::Loss, "max", "0.3.48"),
+    (Context::Loss, "in", "0.3.48"),
     (Context::Miss, "max", "0.3.32"),
     (Context::Miss, "in", "0.3.32"),
     (Context::Miss, "max_consecutive", "0.3.32"),
@@ -2698,7 +2744,10 @@ mod tests {
             nearest_all(Context::Endpoint, "max_rate_ms"),
             vec!["max_rate"]
         );
-        assert_eq!(nearest_all(Context::Endpoint, "max_age_s"), vec!["max_age"]);
+        assert_eq!(
+            nearest_all(Context::Endpoint, "max_outage_s"),
+            vec!["max_outage"]
+        );
         // Too short to be a word prefix: falls back to edit distance.
         assert!(!nearest_all(Context::Endpoint, "max").contains(&"max_rate"));
     }

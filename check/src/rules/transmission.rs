@@ -1,0 +1,404 @@
+//! Rules of the transmission keys (since v0.3.48, nano-ros #6880): a
+//! subscriber's `max_latency`, `max_outage` and `availability`, a topic's
+//! `lossless` and `depends_on`, and a link's `loss`.
+//!
+//! - `link-exceeds-latency` (error): the link a subscriber names is
+//!   designed slower than the subscriber requires (`links.<l>.max_transport`
+//!   above `sub.<e>.max_latency`).
+//! - `outage-aperiodic` (error): a `max_outage` (or `availability`) on a
+//!   topic whose every publisher is `aperiodic`, `once`, or external with no
+//!   rate: no publisher is expected to send, so a silence is no outage.
+//! - `lossless-unbounded-link` (error): a `lossless` topic's subscriber on
+//!   no link, or on a link that states no `loss`.
+//! - `depends-on-unknown`, `depends-on-cycle` (error): a `depends_on` that
+//!   names no topic of this manifest, or that leads back to its own topic.
+//! - `availability-unproven` (info): an `availability` cannot be proven at
+//!   build time without a link loss and outage model, so it is monitored.
+
+use super::{ValidationRule, endpoint_topic::topic_for_sub};
+use crate::{CheckContext, check::Severity, graph::DataflowGraph};
+use ros_launch_manifest_types::{
+    EffectiveTrigger, EndpointProps, ExternalSide, Manifest, OptBound, TopicDecl,
+};
+use std::collections::BTreeSet;
+
+/// Every subscriber endpoint of the manifest, as (node, endpoint, props).
+fn subscribers(manifest: &Manifest) -> impl Iterator<Item = (&str, &str, &EndpointProps)> {
+    manifest.nodes.iter().flat_map(|(n, d)| {
+        d.subscribers
+            .iter()
+            .map(move |(e, p)| (n.as_str(), e.as_str(), p))
+    })
+}
+
+pub struct LinkExceedsLatencyRule;
+
+impl ValidationRule for LinkExceedsLatencyRule {
+    fn id(&self) -> &str {
+        "link-exceeds-latency"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (n, e, p) in subscribers(manifest) {
+            let (Some(link), Some(t), Some(l)) =
+                (p.link.as_deref(), p.max_transport.ms(), p.max_latency.ms())
+            else {
+                continue;
+            };
+            if t > l {
+                ctx.error(
+                    self.id(),
+                    &format!("nodes.{n}.sub.{e}.max_latency"),
+                    format!(
+                        "subscriber '{n}/{e}' requires a sample within {l}ms of its publish \
+                         (`max_latency`), but the link '{link}' it names is designed for \
+                         {t}ms (`links.{link}.max_transport`): every sample the link takes \
+                         its full bound for would count as lost. Use a faster link, or relax \
+                         the requirement"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// Whether one publisher endpoint, `node/endpoint`, promises no period:
+/// `aperiodic: true`, or every path producing it is `once` or `aperiodic`.
+/// `None` when the endpoint is not declared in this manifest.
+fn publisher_unrated(manifest: &Manifest, pub_ref: &str) -> Option<bool> {
+    let (n, e) = pub_ref.split_once('/')?;
+    let node = manifest.nodes.get(n)?;
+    let props = node.publishers.get(e)?;
+    if props.min_rate_hz.is_some() {
+        return Some(false);
+    }
+    if props.aperiodic == Some(true) {
+        return Some(true);
+    }
+    let producers: Vec<EffectiveTrigger> = node
+        .paths
+        .values()
+        .filter(|p| p.output.iter().any(|o| o == e))
+        .map(|p| p.effective_trigger())
+        .collect();
+    Some(
+        !producers.is_empty()
+            && producers
+                .iter()
+                .all(|t| matches!(t, EffectiveTrigger::Once | EffectiveTrigger::Aperiodic)),
+    )
+}
+
+/// Whether no publisher of `topic` is expected to send: it states no rate,
+/// and every publisher this manifest can see is unrated (an external one
+/// with no rate counts as unrated). A publisher declared elsewhere may be
+/// periodic, so it never makes the topic unrated.
+fn topic_unrated(manifest: &Manifest, topic: &TopicDecl) -> bool {
+    if topic.rate_hz.is_some() {
+        return false;
+    }
+    let external = matches!(topic.external, Some(ExternalSide::Pub | ExternalSide::Both));
+    if topic.publishers.is_empty() {
+        return external;
+    }
+    topic
+        .publishers
+        .iter()
+        .all(|p| publisher_unrated(manifest, p) == Some(true))
+}
+
+pub struct OutageAperiodicRule;
+
+impl ValidationRule for OutageAperiodicRule {
+    fn id(&self) -> &str {
+        "outage-aperiodic"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (n, e, p) in subscribers(manifest) {
+            if p.max_outage.is_none() {
+                continue;
+            }
+            let Some((tname, topic)) = topic_for_sub(manifest, n, e) else {
+                continue;
+            };
+            if topic_unrated(manifest, topic) {
+                ctx.error(
+                    self.id(),
+                    &format!("nodes.{n}.sub.{e}.max_outage"),
+                    format!(
+                        "subscriber '{n}/{e}' states `max_outage`, but no publisher of topic \
+                         '{tname}' is expected to send: each is `aperiodic`, `once`, or \
+                         external with no rate. A silence there is no outage. State the \
+                         publisher's rate (a heartbeat), or drop the key"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+pub struct LosslessUnboundedLinkRule;
+
+impl ValidationRule for LosslessUnboundedLinkRule {
+    fn id(&self) -> &str {
+        "lossless-unbounded-link"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (tname, topic) in &manifest.topics {
+            if topic.lossless != Some(true) {
+                continue;
+            }
+            for sref in &topic.subscribers {
+                let Some((n, e)) = sref.split_once('/') else {
+                    continue;
+                };
+                let Some(props) = manifest.nodes.get(n).and_then(|d| d.subscribers.get(e)) else {
+                    continue; // declared in another manifest: judged there
+                };
+                let why = match (&props.link, &props.link_loss) {
+                    (None, _) => "names no link".to_string(),
+                    (Some(l), None) => format!("names the link '{l}', which states no `loss`"),
+                    (Some(_), Some(_)) => continue,
+                };
+                ctx.error(
+                    self.id(),
+                    &format!("topics.{tname}.lossless"),
+                    format!(
+                        "topic '{tname}' is `lossless`, but its subscriber '{sref}' {why}: no \
+                         transport can promise delivery within a deadline over a link whose \
+                         losses are unbounded. State `links.<l>.loss: {{ max, in }}` on the \
+                         link it crosses"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// The key under `topics:` that `name` names: itself, or the same name
+/// with or without the root's leading `/`.
+fn topic_key<'m>(manifest: &'m Manifest, name: &str) -> Option<&'m str> {
+    if let Some((k, _)) = manifest.topics.get_key_value(name) {
+        return Some(k);
+    }
+    let other = match name.strip_prefix('/') {
+        Some(rel) => rel.to_string(),
+        None => format!("/{name}"),
+    };
+    manifest
+        .topics
+        .get_key_value(&other)
+        .map(|(k, _)| k.as_str())
+}
+
+pub struct DependsOnUnknownRule;
+
+impl ValidationRule for DependsOnUnknownRule {
+    fn id(&self) -> &str {
+        "depends-on-unknown"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (tname, topic) in &manifest.topics {
+            let Some(dep) = &topic.depends_on else {
+                continue;
+            };
+            if topic_key(manifest, dep).is_none() {
+                ctx.error(
+                    self.id(),
+                    &format!("topics.{tname}.depends_on"),
+                    format!(
+                        "topic '{tname}' depends on '{dep}', which is not a topic of this \
+                         manifest: declare it under `topics:`"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+pub struct DependsOnCycleRule;
+
+impl ValidationRule for DependsOnCycleRule {
+    fn id(&self) -> &str {
+        "depends-on-cycle"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for start in manifest.topics.keys() {
+            let mut chain: Vec<&str> = vec![start.as_str()];
+            let mut seen: BTreeSet<&str> = BTreeSet::from([start.as_str()]);
+            let mut at = start.as_str();
+            while let Some(next) = manifest.topics[at]
+                .depends_on
+                .as_deref()
+                .and_then(|d| topic_key(manifest, d))
+            {
+                chain.push(next);
+                if next == start.as_str() {
+                    ctx.error(
+                        self.id(),
+                        &format!("topics.{start}.depends_on"),
+                        format!(
+                            "topic '{start}' depends on itself through {}: no sample of \
+                             these topics could ever be usable",
+                            chain.join(" -> ")
+                        ),
+                    );
+                    break;
+                }
+                if !seen.insert(next) {
+                    break; // a cycle not through `start`: reported from its own topics
+                }
+                at = next;
+            }
+        }
+    }
+}
+
+pub struct AvailabilityUnprovenRule;
+
+impl ValidationRule for AvailabilityUnprovenRule {
+    fn id(&self) -> &str {
+        "availability-unproven"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (n, e, p) in subscribers(manifest) {
+            let Some(a) = p.availability else { continue };
+            ctx.emit(
+                self.id(),
+                Severity::Info,
+                &format!("nodes.{n}.sub.{e}.availability"),
+                format!(
+                    "subscriber '{n}/{e}' requires {} of every {} available: monitored at \
+                     run time, not proven -- a proof needs a model of the link's losses and \
+                     outage lengths, which the contract does not state",
+                    a.min, a.over
+                ),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::run_checks;
+    use ros_launch_manifest_types::parse_manifest_str;
+
+    fn rules(yaml: &str) -> Vec<(String, String)> {
+        let m = parse_manifest_str(yaml).unwrap();
+        run_checks(&m)
+            .diagnostics
+            .into_iter()
+            .filter(|d| {
+                [
+                    "link-exceeds-latency",
+                    "outage-aperiodic",
+                    "lossless-unbounded-link",
+                    "depends-on-unknown",
+                    "depends-on-cycle",
+                    "availability-unproven",
+                ]
+                .contains(&d.rule_id.as_str())
+            })
+            .map(|d| (d.rule_id, d.path))
+            .collect()
+    }
+
+    #[test]
+    fn a_link_slower_than_the_requirement_is_refused() {
+        let base = "links:\n  l: { max_transport: 20ms }\nnodes:\n  s:\n    sub:\n      a: { link: l, max_latency: LAT }\n";
+        assert_eq!(
+            rules(&base.replace("LAT", "10ms")),
+            [(
+                "link-exceeds-latency".into(),
+                "nodes.s.sub.a.max_latency".into()
+            )]
+        );
+        assert!(rules(&base.replace("LAT", "20ms")).is_empty());
+    }
+
+    #[test]
+    fn an_outage_needs_a_publisher_expected_to_send() {
+        let yaml = |pub_props: &str, path: &str| {
+            format!(
+                "nodes:\n  p:\n    pub:\n      o: {pub_props}\n    paths:\n      w: {path}\n  s:\n    sub:\n      a: {{ max_outage: 1s }}\ntopics:\n  /t: {{ type: T, pub: [p/o], sub: [s/a] }}\n"
+            )
+        };
+        let hit = vec![(
+            "outage-aperiodic".to_string(),
+            "nodes.s.sub.a.max_outage".to_string(),
+        )];
+        assert_eq!(
+            rules(&yaml(
+                "{ aperiodic: true }",
+                "{ trigger: aperiodic, output: [o] }"
+            )),
+            hit
+        );
+        assert_eq!(rules(&yaml("{}", "{ trigger: once, output: [o] }")), hit);
+        assert!(
+            rules(&yaml(
+                "{}",
+                "{ trigger: { timer: { rate: 10Hz } }, output: [o] }"
+            ))
+            .is_empty()
+        );
+        // A publisher declared elsewhere may be periodic.
+        assert!(
+            rules("nodes:\n  s:\n    sub:\n      a: { max_outage: 1s }\ntopics:\n  /t: { type: T, pub: [q/o], sub: [s/a] }\n")
+                .is_empty()
+        );
+        // External with no rate: refused; with a rate: expected to send.
+        let ext = "nodes:\n  s:\n    sub:\n      a: { max_outage: 1s }\ntopics:\n  /t: { type: T, external: pub, sub: [s/a] RATE}\n";
+        assert_eq!(rules(&ext.replace("RATE", "")), hit);
+        assert!(rules(&ext.replace("RATE", ", rate: 10Hz")).is_empty());
+    }
+
+    #[test]
+    fn lossless_needs_a_stated_link_loss() {
+        let yaml = "links:\n  l: { max_transport: 5ms LOSS }\nnodes:\n  s:\n    sub:\n      a: { link: l }\n      b: {}\ntopics:\n  /t: { type: T, lossless: true, sub: [s/a, s/b] }\n";
+        assert_eq!(
+            rules(&yaml.replace("LOSS", "")).len(),
+            2,
+            "no link, and a link with no loss"
+        );
+        assert_eq!(
+            rules(&yaml.replace("LOSS", ", loss: { max: 0, in: 100 }")),
+            [(
+                "lossless-unbounded-link".into(),
+                "topics./t.lossless".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn depends_on_names_a_topic_and_no_cycle() {
+        assert_eq!(
+            rules("topics:\n  /d: { type: T, depends_on: /k }\n"),
+            [("depends-on-unknown".into(), "topics./d.depends_on".into())]
+        );
+        assert!(rules("topics:\n  /d: { type: T, depends_on: k }\n  /k: { type: T }\n").is_empty());
+        let cyc = rules(
+            "topics:\n  /a: { type: T, depends_on: /b }\n  /b: { type: T, depends_on: /a }\n",
+        );
+        assert_eq!(cyc.len(), 2, "{cyc:?}");
+        assert!(cyc.iter().all(|(r, _)| r == "depends-on-cycle"));
+    }
+
+    #[test]
+    fn availability_is_reported_as_monitored() {
+        assert_eq!(
+            rules(
+                "nodes:\n  s:\n    sub:\n      a: { max_outage: 1s, availability: { min: 0.99, over: 60s } }\n"
+            ),
+            [(
+                "availability-unproven".into(),
+                "nodes.s.sub.a.availability".into()
+            )]
+        );
+    }
+}

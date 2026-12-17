@@ -31,7 +31,7 @@ order. Direct links:
   pass over the format (including Vocabulary v2: `trigger:`, `sync:`,
   `buffer:`, scope `paths:`), and validation rules.
 - **[Contract Theory](docs/contract-theory.md)** — formal foundations:
-  latency/drop/age composition, the sampling cost a derived route pays
+  latency/outage/age composition, the sampling cost a derived route pays
   at every timer boundary, burstiness, empirical contract derivation.
 - **[Contract Verification](docs/contract-verification.md)** — the
   checker as implemented: parsing with spans, the rule registry,

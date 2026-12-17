@@ -65,11 +65,14 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `min_rate_hz` |  | core | **removed** | Renamed `min_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`min_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
-| `min_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_age` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21. |
+| `min_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Lower bound on this endpoint's rate. A REQUIREMENT, not a mechanism: nothing fires when a period passes. A fault is detected only by a mechanism that does -- a QoS `lease_duration` or `deadline`, or a `max_outage` someone evaluates (a `fault_reaction` whose platform mechanism is `diagnostics` or `application`) -- so `min_rate` never counts as a hazard's detector. A publisher that promises no rate states `aperiodic: true` instead of leaving this out. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `min_rate_hz` (a number of Hz) before v0.3.21. |
 | `max_rate_hz` |  | core | **removed** | Renamed `max_rate:` in v0.3.21 and refused since v0.3.27 (phase 104 S3): a rate is a value with its unit (`max_rate: 100Hz`). `play_launch migrate <contract> --write` rewrites it. |
 | `max_rate` | design (pub) / requirement (sub) | core | since v0.3.21 | Upper bound on this endpoint's long-run rate, judged against the topic's rate, derived where a timer produces it (`rate-hierarchy`; a publisher's only when it is the topic's one publisher). A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `max_rate_hz` (a number of Hz) before v0.3.21. |
-| `max_age` | requirement | core |  | Subscriber: maximum data age at receive (now - header.stamp). |
-| `max_age_ms` |  | core | **removed** | Removed in phase 70 — write `max_age: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
+| `max_age` |  | core | **removed** | Refused since v0.3.48 (nano-ros #6880): a data age bound mixed the hop's latency with the silence between samples. Write the two requirements it stood for: `max_latency` (one hop, publish to take; a later sample counts as lost) and `max_outage` (the longest interval with no on-time sample); the age at the consumer is then at most their sum. `play_launch migrate <contract> --write` rewrites it: with a link of transport L, `max_latency: L` and `max_outage: max_age - L`; with none, `max_outage: max_age` and a warning that the latency is unbudgeted. |
+| `max_age_ms` |  | core | **removed** | Removed in phase 70, and `max_age` itself since v0.3.48 — write `max_latency` and `max_outage` (see `max_age`). |
+| `max_latency` | requirement | core | since v0.3.48 | Subscriber (since v0.3.48): the longest delay of a delivered sample over this one hop, from the publish to the take. A sample later than this counts as lost, so it opens or extends an outage. The transport of the link the subscriber names (`links.<l>.max_transport`) must be at most this (`link-exceeds-latency`). Where the link's clocks are not synchronised, only arrivals can be timed: at run time every take counts as on time, and the bound is judged statically only. Refused under `pub:`/`cli:`. |
+| `max_outage` | requirement | core | since v0.3.48 | Subscriber (since v0.3.48, replacing `max_age`): the longest interval, on the receiver's own monotonic clock, with no on-time take (one within `max_latency`). The clock starts when the subscription is CREATED, so a missing first sample counts; the target's platform file may state `discovery: { allowance: <duration> }`, added to that first interval only. It accrues only while the current mode's contract has a path publishing the topic, so a dead or hung publisher still accrues it. A silence bound: a breach is always a finding, and a fault reaction happens only where `fault_reaction` is stated. Refused when every publisher of the topic is `aperiodic`, `once`, or external with no rate (`outage-aperiodic`). The map form takes `param`, a parameter of this node in seconds (`max-outage-param`). Refused under `pub:`/`cli:`. |
+| `availability` | requirement | core | since v0.3.48 | Subscriber (since v0.3.48): `{ min, over }`, the share of each window of length `over` (sliding, from the subscription's creation) during which `max_outage` holds: the down-time a window holds -- the time each gap spends past `max_outage` -- is at most `(1 - min) * over`. Requires `max_outage` on the same endpoint. Monitored at run time; proven at build time only against a stated link model, so a consumer reports it as monitored, not proven (`availability-unproven`). Refused under `pub:`/`cli:`. |
 | `state` |  | core | **removed** | Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N6): write `sampled: true`, the communication semantics of cause-effect chain analysis (the input is read when the path runs, not a trigger). `play_launch migrate <contract> --write` rewrites it. |
 | `sampled` | fact | core | since v0.3.32 | Subscriber: sampled rather than triggering (cause-effect chain analysis: register, last-is-best communication; `state:` before v0.3.32). The node caches the message and a timer path reads it, so a reaction arriving here waits for that timer: the walk charges one period (the timer's `jitter` too, when stated) as a sampling hop, shown as `(+Nms sampling)` in a route. |
 | `required` | fact | core |  | Subscriber: this endpoint must be connected. |
@@ -121,7 +124,9 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `rate` | **consequence** | core | since v0.3.21 | Publication rate. Derivable from the timers that drive it — see `derivable-rate`. A frequency with its unit (`100Hz`, `1.5kHz`, `$(param rate) Hz`); a bare number is refused, so a rate cannot be read as a period. `rate_hz` (a number of Hz) before v0.3.21. |
 | `max_transport` |  | core | **removed** | Removed in v0.3.15 (deprecated since v0.1.60, phase 90 G3): a transport is the hop into ONE subscriber, stated on that subscriber through a link (`nodes.<n>.sub.<ep>.link` naming a `links:` entry). `play_launch migrate <contract> --write` writes the value as one link and names it on each of the topic's subscribers declared in the same file. |
 | `max_transport_ms` |  | core | **removed** | Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
-| `drop` | requirement | core |  | Permitted message loss on this topic. |
+| `drop` |  | core | **removed** | Refused since v0.3.48 (nano-ros #6880): a loss count depends on the publisher's rate. State loss in time on the topic's subscribers, `max_outage` (and `availability`), or `lossless: true` against a link's `loss` bound. `play_launch migrate <contract> --write` writes `max_outage: (max_consecutive + 1) / rate` on each subscriber declared in the same file when both are known, and otherwise deletes it naming the subscribers that need one. |
+| `lossless` | requirement | core | since v0.3.48 | `true` (since v0.3.48): no sample of this topic may be lost. Checked against the `loss` bound of the link each subscriber names: a subscriber on no link, or on a link that states no `loss`, is `lossless-unbounded-link`, since no transport can promise delivery within a deadline over a link whose losses are unbounded. Monitored at run time: a sample settled as lost (never taken, or taken later than the subscriber's `max_latency`) is a violation. |
+| `depends_on` | fact | core | since v0.3.48 | A topic name (since v0.3.48): this topic's samples are usable only after the latest sample of that topic (delta frames on key frames). How the stream is put back together is the application's: ROS gives no ordering across topics. An unknown topic is `depends-on-unknown`, a cycle `depends-on-cycle`. |
 | `external` | meta | core |  | Mark one side of this topic as provided by an external system: `pub | sub | both`, or the map `{ side, on_silence }`. |
 
 ## `services.<name>`
@@ -174,7 +179,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `correlation` |  | core | **removed** | Removed in phase 70 — nothing ever read it. State fan-in policy with `sync:`. |
 | `tolerance` |  | core | **removed** | Removed in v0.3.16 — the stamp spread a fan-in path accepts is `sync.max_interval`, one quantity under one key. With a `sync:` block, write it there; without one no synchroniser waits, so the key bounded nothing: add `sync: { policy: approximate, max_interval: <d> }` if the path does synchronise (its derived output rate becomes the MIN of its inputs, not their sum), else delete it. `migrate` folds it into an existing `sync:`. |
 | `tolerance_ms` |  | core | **removed** | Removed in phase 70; its successor `tolerance` was removed in v0.3.16 — write `sync: { max_interval: <n>ms }`. |
-| `drop` | requirement | core |  | Event chain only: the end-to-end loss bound, `max: N, in: W` and `max_consecutive: K` (or the bare `N / W`). No topic on the path's route may permit more loss than the whole (`drop-tightness`). On a node path it is refused since v0.1.60 (phase 90 G3): nothing read it there; the loss belongs on the topic the path outputs (`topics.<t>.drop`), where `play_launch migrate` moves it. |
+| `drop` |  | core | **removed** | Refused on an event chain since v0.3.48 (on a node path since v0.1.60): a chain's end-to-end loss is stated in time, as `max_outage` (and `availability`) on its last subscriber, and the outages of the hops must fit within it (`outage-tightness`). `play_launch migrate <contract> --write` deletes it, naming the chain's last subscribers. |
 | `trigger` | fact | core |  | What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `sampled: true` subscriber, a latched service request) is where a reaction waits for a tick. |
 | `sync` | fact | core |  | Fan-in synchronization policy for an input trigger with two or more endpoints. |
 | `max_jitter` | requirement | core |  | Permitted variation in this path's latency. |
@@ -211,14 +216,19 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `timeout` | design | core |  | How long to wait for the remaining inputs. |
 | `timeout_ms` |  | core | **removed** | Removed in phase 70 — write `timeout: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 
-## `drop`
+## `links.<name>.loss`
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `max` | requirement | core | since v0.3.32 | Permitted losses in any `in` consecutive messages, an integer >= 0 (a weakly-hard constraint, Bernat, Burns and Llamosí 2001: at most m misses in any K). Written with `in`. The shorthand `drop: "N / W"` is `{ max: N, in: W }`. |
-| `in` | requirement | core | since v0.3.32 | The window of `max`, in consecutive messages (K), an integer >= 1 and >= `max`. |
-| `max_count` |  | core | **removed** | Refused since v0.3.36 (deprecated in v0.3.32, play_launch phase 107 N1): `max_count: "N / W"` is `max: N, in: W`, the weakly-hard shape `miss:` shares. `play_launch migrate <contract> --write` rewrites it. |
-| `max_consecutive` | requirement | core |  | Permitted consecutive losses (weakly-hard: at most n missed in a row). |
+| `max` | fact | core | since v0.3.48 | Losses across the link in any `in` consecutive messages, at most, an integer >= 0 (the weakly-hard (m, k) form). Written with `in`. |
+| `in` | fact | core | since v0.3.48 | The window of `max`, in consecutive messages (k), an integer >= 1 and >= `max`. |
+
+## `sub.<endpoint>.availability`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `min` | requirement | core | since v0.3.48 | The least share of each window that is available, a fraction in (0, 1] (`0.999`). Required. |
+| `over` | requirement | core | since v0.3.48 | The window, a duration > 0 on the receiver's monotonic clock, sliding. Required. |
 
 ## `qos`
 
@@ -412,8 +422,8 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `duration` | requirement | core | since v0.1.58 | The bound itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same bound as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_age`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response`. A mode's dwell is `dwell: { min, max, param, source }`, a map of its own (v0.3.33). See Bounds below. |
-| `param` | fact | core | since v0.1.58 | The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_age`: a parameter of this subscriber's node (`max-age-param`). On a mode's `dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one. |
+| `duration` | requirement | core | since v0.1.58 | The bound itself, with a unit. Required. `max_latency: { duration: 149ms, source: ... }` states the same bound as `max_latency: 149ms`, plus where it comes from. Accepted by `max_latency`, `max_jitter`, `max_transport`, `max_outage`, `max_response`, `within` (a subscriber's reaction, and a mode's own deadline since v0.3.18), `ftti`, a timer's `jitter`, a settle's `response`. A mode's dwell is `dwell: { min, max, param, source }`, a map of its own (v0.3.33). See Bounds below. |
+| `param` | fact | core | since v0.1.58 | The parameter whose resolved launch value, in seconds, must equal `duration`. On `max_outage`: a parameter of this subscriber's node (`max-outage-param`). On a mode's `dwell`: `<node>.<parameter>` (`dwell-param`), whose value must lie in the range when the dwell is one. No other bound takes one. |
 | `source` | meta | core | since v0.1.58 | Where the bound comes from: `requirement` (chosen: a hazard analysis, a decision, a configured value), `measured` (an observed maximum plus a margin: NOT a bound), `derived` (computed from other numbers of the contract or the image's parameters) or `analysed` (an upper bound from an analysis). `{ measured: { max, n, margin } }` states the observations, and the consumer checks that `max x (1 + margin)`, rounded up to the next ms, reproduces `duration` (`budget-rule`). `allocated` (since v0.1.61): chosen inside a range the consumer derives. |
 | `supervise` | requirement | safety | since v0.1.61 | The runtime checks the bound while the system runs and a miss starts a fallback: `{ reaction: <path> | enters: <mode>, mechanism: executor | timer }`. The consumer derives the detection delay and checks that the overrun case (the bound + the detection + the fallback's route and settle) fits the hazard's FTTI. A bound's level is derived from this and `source`: analysed -> bound; supervised; measured alone -> unsupervised. Not on a `min_dwell` (a least time). |
 
@@ -461,6 +471,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
+| `loss` | fact | core | since v0.3.48 | A FACT (since v0.3.48): `{ max, in }`, at most `max` messages lost in any `in` consecutive across the link. What a `lossless` topic is checked against (`lossless-unbounded-link`): a lossless topic's subscriber must name a link that states one. |
 | `max_transport` | requirement | core | since v0.3.4 | The bound on one message's transport across the link, from the publish to the subscriber's take. Required. It is the designed bound, the same on every target. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case, so each target's platform file states what was measured there, under `measured.links.<n>` (`link-unsourced` otherwise, and `link-measured-exceeds` where the measurement breaks the design; registers K11, K25). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`. |
 | `clock` |  | core | deprecated — use `nothing (a target fact no rule reads)` | `synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. Deprecated in v0.3.42 (register K19): whether two ends share a clock is the target's. |
 | `monitor` |  | core | **removed** | Removed in v0.3.15: it was parsed and read by nothing (play_launch phase 97 P5, a runtime link monitor, was not adopted). A link's bound is measured and sourced, and `check --against` holds it against runs; a fault on the link is detected by the receiver's own silence detector. |
@@ -564,7 +575,8 @@ Every key below is a spelling of one bound: a value with a unit, what it limits 
 | `jitter` | `trigger.timer` | jitter | at most | duration | `{ duration, source }` **deprecated** (phase 90 G3) |
 | `min_rate` | `pub/sub/cli.<endpoint>` | rate | at least | Hz |  |
 | `max_rate` | `pub/sub/cli.<endpoint>` | rate | at most | Hz |  |
-| `max_age` | `pub/sub/cli.<endpoint>` | age | at most | duration | `{ duration, source, param }`; `param`: a parameter of the subscriber's node, seconds (`max-age-param`) |
+| `max_latency` | `pub/sub/cli.<endpoint>` | latency | at most | duration | `{ duration, source }` |
+| `max_outage` | `pub/sub/cli.<endpoint>` | outage | at most | duration | `{ duration, source, param }`; `param`: a parameter of the subscriber's node, seconds (`max-outage-param`) |
 | `max_transport` | `pub/sub/cli.<endpoint>` | transport | at most | duration | `{ duration, source }` |
 | `max_transport` | `topics.<name>` | transport | at most | duration | `{ duration, source }` |
 | `max_transport` | `links.<name>` | transport | at most | duration | `{ duration, source }` |
@@ -577,8 +589,7 @@ Every key below is a spelling of one bound: a value with a unit, what it limits 
 | `settle` | `safe_state` | response | at most | duration | `{ duration ; response ; source }` plus a used extension's keys (`settle: <d>` is `{ duration: <d> }`) |
 | `duration` | `safe_state.settle` | response | at most | duration |  |
 | `response` | `safe_state.settle` | response | at most | duration | `{ duration, source }` |
-| `max` | `drop` | count | at most | count / window |  |
-| `max_consecutive` | `drop` | count | at most | count |  |
+| `max` | `links.<name>.loss` | count | at most | count / window |  |
 | `max` | `miss` | count | at most | count / window |  |
 | `max_consecutive` | `miss` | count | at most | count |  |
 

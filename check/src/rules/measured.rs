@@ -2,10 +2,13 @@
 //! (contract-semantics.md 2.3, the *fact against design* class; register
 //! K33).
 //!
-//! A path's `max_latency` and a subscriber's `max_age` are designed bounds,
+//! A path's `max_latency` and a subscriber's `max_latency` (since v0.3.48;
+//! the data age `max_age` before) are designed bounds,
 //! the same on every target. What one target measured lives in its platform
 //! file, `measured.paths.<node>/<path>` (take-to-publish response) and
-//! `measured.ages.<node>/<subscriber>` (data age at the take). A measured
+//! `measured.ages.<node>/<subscriber>` (data age at the take: a sample's
+//! publish-to-take latency over its one hop, judged against the
+//! subscriber's `max_latency`). A measured
 //! maximum over the designed bound is reported, as `link-measured-exceeds`
 //! reports a link's:
 //!
@@ -76,7 +79,7 @@ pub fn judge_measured_on_target(
         }
         for (e, sub) in &decl.subscribers {
             let (Some(bound), Some(obs)) = (
-                sub.max_age.as_ref().and_then(|b| b.ms()),
+                sub.max_latency.as_ref().and_then(|b| b.ms()),
                 Measured::lookup(&measured.ages, &fqn, e),
             ) else {
                 continue;
@@ -85,7 +88,7 @@ pub fn judge_measured_on_target(
             if max > bound {
                 out.push(finding(
                     "age-measured-exceeds",
-                    format!("nodes.{node}.sub.{e}.max_age"),
+                    format!("nodes.{node}.sub.{e}.max_latency"),
                     format!("subscriber '{node}/{e}' data age"),
                     max,
                     bound,
@@ -103,7 +106,7 @@ mod tests {
 
     fn judge(measured: &str) -> Vec<Diagnostic> {
         let m = parse_manifest_str(
-            "nodes:\n  ctrl:\n    sub: { odom: { max_age: 20ms } }\n    pub: { cmd: {} }\n    \
+            "nodes:\n  ctrl:\n    sub: { odom: { max_latency: 20ms } }\n    pub: { cmd: {} }\n    \
              paths: { loop: { trigger: { input: [odom] }, output: [cmd], max_latency: 5ms } }\n",
         )
         .unwrap();

@@ -2,8 +2,6 @@
 
 mod causal_dag;
 mod dangling_entity;
-mod drop_sanity;
-pub mod drop_tightness;
 mod endpoint_topic;
 mod endpoint_unique;
 mod explicit_trigger;
@@ -11,6 +9,7 @@ mod jitter_range;
 pub mod links;
 pub mod measured;
 mod once_durability;
+pub mod outage_tightness;
 mod qos_compat;
 mod qos_match;
 mod queue_drain_rate;
@@ -54,6 +53,7 @@ mod service_type;
 mod service_wiring;
 mod state_consistency;
 mod sync_feasibility;
+mod transmission;
 mod wiring;
 
 use crate::{check::CheckContext, graph::DataflowGraph};
@@ -75,7 +75,6 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(rate_hierarchy::RateHierarchyRule),
         Box::new(scope_budget::ScopeBudgetRule),
         Box::new(causal_dag::CausalDagRule),
-        Box::new(drop_sanity::DropSanityRule),
         Box::new(service_wiring::ServiceWiringRule),
         Box::new(service_type::ServiceTypeRule),
         Box::new(dangling_entity::DanglingEntityRule),
@@ -95,7 +94,14 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(queue_drain_rate::QueueDrainRateRule),
         // Phase 70: the rules the consumer census found missing.
         Box::new(jitter_range::JitterRangeRule),
-        // Phase 90 G3: the scope-vs-topic drop check contract-theory designs.
-        Box::new(drop_tightness::DropTightnessRule),
+        // v0.3.48 (nano-ros #6880): the transmission keys. An event chain's
+        // outage over its hops (`drop-tightness` over loss counts before).
+        Box::new(outage_tightness::OutageTightnessRule),
+        Box::new(transmission::LinkExceedsLatencyRule),
+        Box::new(transmission::OutageAperiodicRule),
+        Box::new(transmission::LosslessUnboundedLinkRule),
+        Box::new(transmission::DependsOnUnknownRule),
+        Box::new(transmission::DependsOnCycleRule),
+        Box::new(transmission::AvailabilityUnprovenRule),
     ]
 }

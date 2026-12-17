@@ -278,6 +278,13 @@ pub struct Meta {
     /// values. Absent: no target's facts were folded in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The resolve target's discovery allowance, ms (`discovery.allowance`
+    /// in its platform file, since v0.3.48): added to the FIRST interval of
+    /// every subscriber's `max_outage`, from the subscription's creation to
+    /// its first on-time take, and to no other. Absent: that interval is
+    /// judged from creation, strictly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_allowance_ms: Option<f64>,
     // The `record` field (a bound `record.json`
     // companion) is retired: the producer only ever wrote `None`, the files it
     // named were never committed, and its sole reader was a round-trip test.
@@ -1133,7 +1140,7 @@ pub struct Contracts {
     /// instead of from built-in worst cases.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub node_params: BTreeMap<String, BTreeMap<String, ParamContract>>,
-    /// Per-topic channel contracts (rate, transport, drops, QoS).
+    /// Per-topic channel contracts (rate, QoS, `lossless`, `depends_on`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub topics: BTreeMap<String, TopicContract>,
     /// Externally-provided topics: FQN → which side is external
@@ -1214,6 +1221,19 @@ pub struct LinkContract {
     /// when the target measured none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured_max_ms: Option<f64>,
+    /// At most `max` lost in any `window` consecutive messages across the
+    /// link (contract `links.<l>.loss`, since v0.3.48): a fact a `lossless`
+    /// topic is checked against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss: Option<LossContract>,
+}
+
+/// `links.<l>.loss: { max, in }` (since v0.3.48).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LossContract {
+    pub max: u32,
+    /// The window `in`, in consecutive messages.
+    pub window: u32,
 }
 
 /// One mode after merge (phase 75).
@@ -1268,7 +1288,7 @@ pub struct ModeContract {
     pub commands: BTreeMap<String, Vec<PredicateContract>>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
-    /// (`max_age_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
+    /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
@@ -1424,7 +1444,7 @@ pub struct ResolvedOverride {
     /// FQN.
     pub key: String,
     /// The requirement's field, as the contract spells it (`max_latency`,
-    /// `min_rate_hz`, `max_age`, `rate_hz`, ...). Its value is the
+    /// `min_rate_hz`, `max_outage`, `rate_hz`, ...). Its value is the
     /// override's `value`, typed against that field.
     pub field: String,
 }
@@ -1495,7 +1515,7 @@ pub struct HazardContract {
     pub detection_derived: Option<DerivedSource>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
-    /// (`max_age_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
+    /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
@@ -2092,7 +2112,7 @@ pub struct PubContract {
     pub aperiodic: bool,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
-    /// (`max_age_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
+    /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
@@ -2105,9 +2125,23 @@ pub struct SubContract {
     pub min_rate_hz: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_rate_hz: Option<f64>,
-    /// Max data age at receive: `now - header.stamp` at take.
+    /// The longest delay of a delivered sample over this hop, publish to
+    /// take, ms (contract `max_latency`, since v0.3.48). A later sample
+    /// counts as lost. A model written before v0.3.48 carried the data age
+    /// `max_age_ms` instead; it is ignored on read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_age_ms: Option<f64>,
+    pub max_latency_ms: Option<f64>,
+    /// The longest interval, on the receiver's monotonic clock, with no
+    /// on-time take, ms (contract `max_outage`, since v0.3.48), from the
+    /// subscription's creation (plus [`Meta::discovery_allowance_ms`] for
+    /// the first interval), accruing only while the current mode has a
+    /// path publishing the topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_outage_ms: Option<f64>,
+    /// The least share of each window that `max_outage_ms` holds (contract
+    /// `availability`, since v0.3.48).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<AvailabilityContract>,
     /// Polled (read-latest), not causal — breaks cycles in the dataflow DAG.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub state: bool,
@@ -2174,10 +2208,21 @@ pub struct SubContract {
     pub budget_period_ms: Option<f64>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
-    /// (`max_age_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
+    /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
+}
+
+/// `sub.<e>.availability` (since v0.3.48): in every sliding window of
+/// `over_ms` from the subscription's creation, the time spent past
+/// `max_outage_ms` is at most `(1 - min) * over_ms`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AvailabilityContract {
+    /// The least available share of a window, in (0, 1].
+    pub min: f64,
+    /// The window, ms.
+    pub over_ms: f64,
 }
 
 /// A subscriber's arrival curve, token-bucket form (since v0.1.64;
@@ -2231,7 +2276,7 @@ pub struct SrvContract {
     pub stale_after_ms: Option<f64>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
-    /// (`max_age_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
+    /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
@@ -2301,8 +2346,7 @@ pub enum CallMode {
 /// A causal path with a latency budget. Node paths: input/output are
 /// endpoint refs and the budget is pure processing (take → publish). Scope
 /// paths: input/output are topic FQNs and the budget is E2E across the
-/// scope's subtree (includes internal transport); only scope paths carry
-/// drop budgets.
+/// scope's subtree (includes internal transport).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PathContract {
     /// The endpoints this path consumes: the `Input` trigger's sources on a
@@ -2359,9 +2403,9 @@ pub struct PathContract {
     // toolchain. `correlation` sat beside it until phase 70. Old models
     // carrying either still load (the field is dropped on read); the golden
     // fixture keeps both on disk to prove it.
-    /// E2E drop budget (scope paths only).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drop: Option<DropContract>,
+    // `drop` (an event chain's end-to-end loss budget) was here until
+    // v0.3.48: a chain's loss is the `max_outage` of its last subscriber.
+    // An old model carrying it still loads (the field is dropped on read).
     /// Tolerable spread in this path's contribution to end-to-end latency
     /// (phase 67). A *spread*, not a second budget: control stability depends
     /// on how much latency VARIES, not only on its maximum.
@@ -2394,7 +2438,7 @@ pub struct PathContract {
     pub supervise: Option<SuperviseContract>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
-    /// (`max_age_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
+    /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
@@ -2443,9 +2487,18 @@ pub struct TopicContract {
     /// Negotiated channel rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_hz: Option<f64>,
-    /// Transport drop budget.
+    // `drop` (a loss count) was here until v0.3.48, refused in a contract
+    // since: loss is stated in time on the subscribers. An old model
+    // carrying it still loads (the field is dropped on read).
+    /// No sample of this topic may be lost (contract `lossless`, since
+    /// v0.3.48): monitored at run time, a sample settled as lost is a
+    /// violation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lossless: bool,
+    /// The topic whose latest sample this topic's samples need before
+    /// they are usable (contract `depends_on`, since v0.3.48), as an FQN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drop: Option<DropContract>,
+    pub depends_on: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qos: Option<Qos>,
     /// The external consumer's silence behaviour (v0.3.13): after this long
@@ -2454,28 +2507,10 @@ pub struct TopicContract {
     pub on_silence_after_ms: Option<f64>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
-    /// (`max_age_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
+    /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
-}
-
-/// Drop budget: `drop: { max, in, max_consecutive }` as the window bound
-/// contract-semantics.md 4.3 defines. A model older than v0.3.37 carried a
-/// `max_drop_rate` fraction instead; it is ignored on read, and the window is
-/// then absent (unmonitored).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct DropContract {
-    /// At most this many lost in every window of `window` consecutive
-    /// messages (`drop: { max, in }`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max: Option<u32>,
-    /// The window, in messages.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window: Option<u32>,
-    /// Never lose more than this many in a row (runtime-only check).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_consecutive: Option<u32>,
 }
 
 /// QoS profile (string forms match the manifest format reference).

@@ -1,0 +1,12 @@
+# Register K35, run time: outage accrues only while the current mode has a
+# path publishing the topic. The mode leaves at 350: 48ms accrue after the
+# last take at 302, and nothing after.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 150ms } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

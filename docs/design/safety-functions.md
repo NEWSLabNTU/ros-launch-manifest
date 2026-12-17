@@ -150,7 +150,7 @@ second copy of something the contract or the launch tree already says:
 | `final_elements.<e>.arbiter` | **derived** | The arbiter is the publisher of the commanded topic, which the resolved graph knows. What is a requirement is that there is exactly one, and that follows from the topic being commanded by a level (below). |
 | `final_elements.<e>.safe` | **folded** into `modes.<m>.commands` | The safe predicate is the minimal risk condition's own condition, and the minimal risk condition is a mode. Stating it on the element and on the mode would be two copies. |
 | `final_elements.<e>.channel` | **folded** | A channel is a topic a level commands; naming it in `commands` declares it. |
-| `final_elements.<e>.silence` | **derived**, one fact where it cannot be | What the consumer does when the channel goes quiet is its subscriber's `max_age` and `on_violation` when the consumer is in the contract. Only an external consumer needs it stated (`fault-tolerance.md` §4.4). |
+| `final_elements.<e>.silence` | **derived**, one fact where it cannot be | What the consumer does when the channel goes quiet is its subscriber's `max_outage` and `on_violation` when the consumer is in the contract. Only an external consumer needs it stated (`fault-tolerance.md` §4.4). |
 | `final_elements:` as a section | **dropped** | Nothing is left in it. "Final element" stays the checker's word for a topic some level commands, in diagnostics and `--explain`. |
 | `hazards.<h>.requirement` | **core** | A trace to the hazard analysis is not computable from anything, and every safety standard has one. |
 | protective-stop distance | **extension** | Use-case specific arithmetic, on the existing `deadline_by` pattern. |
@@ -187,7 +187,7 @@ modes:
   - the runtime invariant runs from the reaction's derived bound until the
     level is left (`safe-state-violated`, error);
   - silence on it while the level holds is judged by what its consumer
-    does on silence: the consumer's `sub.max_age` + `on_violation` when the
+    does on silence: the consumer's `sub.max_outage` + `on_violation` when the
     consumer is in the contract, the external side's fact when it is not
     (`fault-tolerance.md` §4.4). A consumer that does nothing on silence
     makes silence `final-element-silent` (error).

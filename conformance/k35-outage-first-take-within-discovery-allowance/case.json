@@ -1,0 +1,4 @@
+{ "register": "K35",
+  "target": {"name": "bench", "discovery": {"allowance": "2s"}},
+  "trace": {"max_outage": "s/in", "publish_at_ms": [1500, 1600, 1700], "latency_ms": [2, 2, 2], "end_ms": 1800},
+  "verdict": "holds" }

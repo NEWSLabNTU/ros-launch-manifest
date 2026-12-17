@@ -1557,9 +1557,7 @@ fn routing() {
     assert!(!accepts(&path("$(let undeclared)")));
     // A count key takes a reference without a unit.
     let count = |v: &str| {
-        format!(
-            "topics:\n  /a: {{ type: std_msgs/msg/Empty, drop: {{ max_consecutive: '{v}' }} }}\n"
-        )
+        format!("links:\n  l: {{ max_transport: 1ms, loss: {{ max: '{v}', in: 10 }} }}\n")
     };
     assert!(accepts(&count("$(param k)")));
     // `let:` entries are always expressions, `$(` or not.
@@ -1614,15 +1612,11 @@ fn conditions_before_substitution() {
 }
 
 /// D8 of lexical.md, fixed: `max` more than its window is refused in the
-/// `N / W` shorthand as in the map form, with the same message, for `drop:`
-/// and `miss:`; within its window both spellings read the same count.
+/// `N / W` shorthand as in the map form, with the same message, for
+/// `miss:`; within its window both spellings read the same count. (`drop:`
+/// shared the shape until v0.3.48.)
 #[test]
 fn ratio_within_its_window() {
-    let drop = |v: &str| {
-        parse_manifest_str(&format!(
-            "topics:\n  /a: {{ type: std_msgs/msg/Empty, drop: {v} }}\n"
-        ))
-    };
     let miss = |v: &str| {
         parse_manifest_str(&format!(
             "nodes:\n  n:\n    paths:\n      p:\n        max_latency: 5ms\n        miss: {v}\n"
@@ -1637,14 +1631,13 @@ fn ratio_within_its_window() {
         let w = 1 + rng.below(50) as u32;
         let over = w + 1 + rng.below(5) as u32;
         let under = rng.below(w as usize + 1) as u32;
-        for parse in [&drop as &dyn Fn(&str) -> _, &miss] {
-            let short = message(parse(&format!("'{over} / {w}'")));
-            let map = message(parse(&format!("{{ max: {over}, in: {w} }}")));
-            assert_eq!(short, map, "{over} / {w}");
-            assert!(short.contains("more than the"), "{short}");
-            assert!(parse(&format!("'{under} / {w}'")).is_ok(), "{under} / {w}");
-            assert!(parse(&format!("{{ max: {under}, in: {w} }}")).is_ok());
-        }
+        let parse = &miss;
+        let short = message(parse(&format!("'{over} / {w}'")));
+        let map = message(parse(&format!("{{ max: {over}, in: {w} }}")));
+        assert_eq!(short, map, "{over} / {w}");
+        assert!(short.contains("more than the"), "{short}");
+        assert!(parse(&format!("'{under} / {w}'")).is_ok(), "{under} / {w}");
+        assert!(parse(&format!("{{ max: {under}, in: {w} }}")).is_ok());
     }
 }
 
@@ -1684,7 +1677,7 @@ fn one_range_per_key() {
         literal_range.is_some()
     };
     let bound = |v: &str| format!("nodes:\n  n:\n    paths:\n      p:\n        max_latency: {v}\n");
-    let age = |v: &str| format!("nodes:\n  n:\n    sub:\n      s: {{ max_age: {v} }}\n");
+    let age = |v: &str| format!("nodes:\n  n:\n    sub:\n      s: {{ max_outage: {v} }}\n");
     let rate = |v: &str| format!("topics:\n  /a: {{ type: std_msgs/msg/Empty, rate: {v} }}\n");
     for _ in 0..300 {
         // No `+`: a value expression has no unary plus (D6).
@@ -1694,7 +1687,7 @@ fn one_range_per_key() {
         let negative = sign == "-" && !zero;
         let d = format!("{sign}{n} {}", rng.pick(&["ms", "s", "us"]));
         assert_eq!(verdicts(&bound, &d), negative, "max_latency {d}");
-        assert_eq!(verdicts(&age, &d), negative, "max_age {d}");
+        assert_eq!(verdicts(&age, &d), negative, "max_outage {d}");
         let r = format!("{sign}{n} {}", rng.pick(&["Hz", "kHz"]));
         assert_eq!(verdicts(&rate, &r), sign == "-" || zero, "rate {r}");
     }

@@ -261,7 +261,7 @@ Dimensions and ranges are judged when the consumer evaluates the value against t
 
 | Key or position | YAML form | Literal (no `$(`) | With `$(` |
 |---|---|---|---|
-| A duration (`max_latency`, `max_age`, `ftti`, `period`, `settle`, …), scalar or a map's `duration` | string | 3.1 | 4, dimension Time |
+| A duration (`max_latency`, `max_outage`, `ftti`, `period`, `settle`, …), scalar or a map's `duration` | string | 3.1 | 4, dimension Time |
 | A rate (`rate`, `min_rate`, `max_rate`, a timer's `rate` or `rate.value`) | string | 3.2 | 4, dimension Frequency |
 | A count (`max`, `in`, `max_consecutive`) | integer | YAML integer, fits u32 | 4, a count |
 | `drop:` / `miss:` written as a string | string | 3.3 | refused by 3.3 |

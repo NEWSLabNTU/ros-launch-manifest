@@ -1,0 +1,63 @@
+# v0.3.48 (nano-ros #6880): `outage-tightness`, an event chain's outage over
+# its hops (it compared loss counts before). The chain's loss is
+# the `max_outage` of its last subscriber; a hop subscriber's silence
+# reaches it after the route's latency (node paths' `max_latency` plus each
+# hop's transport), so hop.max_outage + latency(hop -> end) must fit.
+#
+#   /sensor/raw --> filter --(filtered)--> tracker --(tracks)--> sink
+#
+# The end, sink/tracks, tolerates 200ms. From filter's take: 10ms + 20ms of
+# processing = 30ms. filter/raw's 150ms + 30ms fits; tracker/filtered's
+# 190ms + 20ms = 210ms does not. `side` is not on the route.
+
+nodes:
+  filter:
+    sub:
+      raw: { max_outage: 150ms }
+    pub:
+      filtered: {}
+      side: {}
+    paths:
+      main:
+        trigger: { input: [raw] }
+        output: [filtered, side]
+        max_latency: 10ms
+  tracker:
+    sub:
+      filtered: { max_outage: 190ms }
+    pub:
+      tracks: {}
+    paths:
+      main:
+        trigger: { input: [filtered] }
+        output: [tracks]
+        max_latency: 20ms
+  sink:
+    sub:
+      tracks: { max_outage: 200ms }
+  side_sink:
+    sub:
+      side: { max_outage: 1ms }
+
+topics:
+  /sensor/raw:
+    type: sensor_msgs/msg/PointCloud2
+    sub: [filter/raw]
+  filtered:
+    type: std_msgs/msg/String
+    pub: [filter/filtered]
+    sub: [tracker/filtered]
+  side:
+    type: std_msgs/msg/String
+    pub: [filter/side]
+    sub: [side_sink/side]
+  tracks:
+    type: std_msgs/msg/String
+    pub: [tracker/tracks]
+    sub: [sink/tracks]
+
+event_chains:
+  e2e:
+    trigger: { input: [/sensor/raw] }
+    output: [tracks]
+    max_latency: 100ms

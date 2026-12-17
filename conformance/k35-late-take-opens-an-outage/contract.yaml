@@ -1,0 +1,13 @@
+# Register K35, run time: a sample later than `max_latency` counts as lost.
+# Sample 2 arrives 50ms after its publish, past 10ms, so no on-time take
+# comes from 2 to 202: 200ms past `max_outage: 150ms`. Counted as on time it
+# would hold.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 150ms } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

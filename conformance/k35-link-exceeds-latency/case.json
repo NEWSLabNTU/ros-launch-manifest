@@ -1,0 +1,3 @@
+{ "register": "K35",
+  "rules": ["link-exceeds-latency"],
+  "expect": [{"rule": "link-exceeds-latency", "path": "nodes.s.sub.in.max_latency"}] }

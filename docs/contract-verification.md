@@ -99,7 +99,6 @@ in `default_rules()`.
 | 5 | `rate-hierarchy` | Error | `pub.min_rate < topic.rate`; `topic.rate < sub.min_rate`; and since phase 70 the upper bounds `topic.rate > pub.max_rate` and `topic.rate > sub.max_rate` |
 | 6 | `chain-latency` | Warning | Flat conservative sum: scope `max_latency` < Σ node latencies + declared topic `max_transport` (the deprecated topic-level value only; subscriber transports are read by the consumer's route), each node contributing the **max** over its declared paths. Per-manifest fallback — the topology-aware critical path is the consumer's cross-scope diagnostic, which deletes this warning for every event chain it resolves a route for |
 | 7 | `causal-dag` | Error | Cycle in the causal dataflow graph (`sampled: true` on feedback endpoints breaks it) |
-| 8 | `drop-sanity` | Error | Effective delivery rate < subscriber demand; a `drop` rate (`max / in`) outside [0,1]; `n > w` in `"N / W"`; `max_consecutive == 0`. Checked on topics and event chains (a node path's `drop:` is a parse error since v0.1.60) |
 | 9 | `service-wiring` | Warning | Service client with no matching server |
 | 10 | `service-type` | Error / Warning | Service without `type` (E); server/client ref not declared on its node (W) |
 | 11 | `dangling-entity` | Warning / Error | Topic with 0 pubs or 0 subs (W); service/action with 0 servers (E) — unless that side is declared `external:` |
@@ -110,7 +109,12 @@ in `default_rules()`.
 | 17 | `sync-feasibility` | Warning | `sync.max_interval` / `sync.timeout` shorter than the slowest declared input period |
 | 18 | `queue-drain-rate` | Warning | Timer path `rate` lower than the summed input rates of its `buffer: queue` subscriptions |
 | 19 | `jitter-range` | Error / Info | `min_latency` above `max_latency` (E); `max_latency - min_latency > max_jitter` when both bounds are declared (E); `max_jitter` declared with no `min_latency`, so the bound cannot be checked (Info — an absent floor is unknown, not zero). A `max_latency` at or below `max_jitter` is clean without a floor: whatever it is, the spread cannot exceed the ceiling |
-| 20 | `drop-tightness` | Warning | A topic on an event chain's route, within the path's own manifest, permits a larger drop rate (`max / in`) than the event chain's end-to-end `drop` (phase 90 G3, contract-theory's tightness check). The consumer checks the same on the global route, across scopes |
+| 20 | `outage-tightness` | Warning | A hop subscriber on an event chain's route, within the chain's own manifest, whose `max_outage` plus its latency to the chain's last subscriber exceeds that subscriber's `max_outage` (v0.3.48; it compared loss counts before). The consumer checks the same on the global route with `judge_outage_hop` |
+| 21 | `link-exceeds-latency` | Error | A subscriber's link designed slower than its `max_latency` (v0.3.48) |
+| 22 | `outage-aperiodic` | Error | `max_outage` on a topic whose every publisher is `aperiodic`, `once`, or external with no rate (v0.3.48) |
+| 23 | `lossless-unbounded-link` | Error | A `lossless` topic's subscriber on no link, or on a link with no `loss` bound (v0.3.48) |
+| 24 | `depends-on-unknown`, `depends-on-cycle` | Error | A `depends_on` naming no topic, or leading back to its own (v0.3.48) |
+| 25 | `availability-unproven` | Info | An `availability`: monitored at run time, not proven (v0.3.48) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,
@@ -188,8 +192,10 @@ checks read, re-runs them and diffs against the default, reporting only
 what that mode introduces under `mode:<rule>`.
 
 Runtime monitors live in play_launch's interception layer (Phase 29), fed
-by `rcl_publish`/`rcl_take` and the DDS QoS events: `drop-rate-runtime`,
-`rate-hierarchy-runtime`, `max-age-runtime`, `max-latency-runtime`,
+by `rcl_publish`/`rcl_take` and the DDS QoS events:
+`rate-hierarchy-runtime`, the outage, availability and lossless monitors of
+v0.3.48 (contract-semantics.md 4.3; `drop-rate-runtime` and
+`max-age-runtime` retire with their keys), `max-latency-runtime`,
 `qos-match-runtime`, `consistency-runtime`, `graph-deviation-runtime`,
 `deadline-runtime`, `liveliness-runtime`, and — since phase 73 — the
 hazard rules `hazard-detected`, `hazard-reaction`, `hazard-recovered` and

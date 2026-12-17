@@ -643,7 +643,7 @@ chains:
     let err = parse_manifest_str(yaml).unwrap_err().to_string();
     assert!(err.contains("semantics"), "{err}");
     assert!(
-        err.contains("max_age"),
+        err.contains("max_outage"),
         "must point at the fact that does state staleness: {err}"
     );
 }

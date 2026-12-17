@@ -109,7 +109,7 @@ to extensions for use-case specifics, most were second copies:
 | Proposed | Verdict | Why |
 |---|---|---|
 | `recovery: [restart]` | **derived** | A restart is the launch file's `respawn` and `respawn_delay`, which the model carries. Writing it again in the contract is a second copy. |
-| `recovery: [switchover]` | **derived** | A hot standby is a redundant function member: losing one member does not lose the function, so nothing is entered. A cold standby that takes over is the standby node's own subscriber `max_age` + `on_violation` reaction, grammar that exists. |
+| `recovery: [switchover]` | **derived** | A hot standby is a redundant function member: losing one member does not lose the function, so nothing is entered. A cold standby that takes over is the standby node's own subscriber `max_outage` + `on_violation` reaction, grammar that exists. |
 | `recovery.attempts` | **dropped** | ROS launch's respawn has no bound to state, so an escalation count would be a fact nothing implements. |
 | `fail_operational: true` | **derived** | A level with no safe state in time is one whose degradation cannot meet the FTTI, which `fault-reaction-time` already reports. With recovery and redundancy credited (§4.2), the same verdict is the fail-operational check. |
 | `k_of.agree` (value voting) | **extension territory** | Agreement is a comparison whose tolerance and metric are domain-specific (a pose, a pressure, a surface angle). A member wrong by its own value is already a value function (`of` + `when`). Comparing members against each other needs a runtime hook extensions do not have; recorded, not proposed. |
@@ -150,7 +150,7 @@ functions:
 - **Hot standby.** A redundant group at or above its `m` after the loss keeps
   the mode; nothing is entered and nothing is charged.
 - **Cold standby.** The standby's subscriber on the primary's output, with
-  `max_age` and `on_violation: { reaction: take_over }`, is an ordinary
+  `max_outage` and `on_violation: { reaction: take_over }`, is an ordinary
   reaction route, charged by the walk.
 - **Fail-operational.** No key: a level that cannot degrade in time fails
   `fault-reaction-time`, and is rescued only by the credits above.
@@ -162,7 +162,7 @@ functions:
 What a final element's consumer does when the topic goes quiet is a fact
 of that consumer:
 
-- **Consumer in the contract:** its `sub.<e>.max_age` and `on_violation`
+- **Consumer in the contract:** its `sub.<e>.max_outage` and `on_violation`
   already say it. Derived; nothing new.
 - **Consumer external** (a base controller, a flight controller, a safety
   PLC): one new fact on the external side,

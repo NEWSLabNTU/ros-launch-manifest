@@ -1,0 +1,10 @@
+# Register K35: `max_outage` applies while the publisher is expected to
+# send. This topic's only publisher is aperiodic, so a silence is no outage.
+nodes:
+  p:
+    pub: { out: { aperiodic: true } }
+    paths:
+      on_request: { trigger: aperiodic, output: [out] }
+  s: { sub: { in: { max_outage: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

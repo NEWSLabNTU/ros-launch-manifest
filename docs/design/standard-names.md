@@ -220,7 +220,7 @@ Kept after the same pass, because they are standard already or no standard
 word fits: `ftti`, `integrity`, `criticality`, hazard, safe state, `settle`,
 mode, `fallback`, `capabilities`, `capabilities.<c>.m` (IEC 61508's MooN;
 writing N would be a second copy of the member count), `supervise`,
-`max_latency`, `max_age`, `arrival_curve`, `jitter`, `deadline`,
+`max_latency`, `max_age` (since v0.3.48 `max_latency` and `max_outage`, 3GPP TS 22.104's latency and survival time), `arrival_curve`, `jitter`, `deadline`,
 `event_chains`, the platform file's `budget` (a CBS budget), `sync.policy`
 (message_filters), `lifecycle`, `deadline_by`. Section 4's note on
 `acknowledged:` is superseded by N3.

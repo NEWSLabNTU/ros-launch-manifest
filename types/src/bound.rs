@@ -1,6 +1,6 @@
 //! One bound type (phase 90 G2).
 //!
-//! A contract writes a bound about fifteen ways: `max_latency`, `max_age`,
+//! A contract writes a bound about fifteen ways: `max_latency`, `max_outage`,
 //! `max_transport`, `ftti`, a mode's `dwell`, a settle's `response`, a
 //! drop count, a rate floor. Read by what they mean, every one of them is
 //! the same statement: a value with a unit (a duration, a rate or a count),
@@ -27,8 +27,9 @@ use serde::{Serialize, Serializer, ser::SerializeMap};
 pub enum BoundKind {
     /// A path's (or scope path's) latency, input to output.
     Latency,
-    /// The age of a sample at receive (`now - header.stamp`).
-    Age,
+    /// The longest silence at a receiver: no on-time sample (`max_outage`,
+    /// `age` before v0.3.48).
+    Outage,
     /// The transport of one hop, publisher to subscriber.
     Transport,
     /// A spread: a path's latency variation, a timer's release lateness.
@@ -50,7 +51,7 @@ pub enum BoundKind {
 impl BoundKind {
     pub const ALL: [BoundKind; 9] = [
         BoundKind::Latency,
-        BoundKind::Age,
+        BoundKind::Outage,
         BoundKind::Transport,
         BoundKind::Jitter,
         BoundKind::Response,
@@ -64,7 +65,7 @@ impl BoundKind {
     pub fn as_str(self) -> &'static str {
         match self {
             BoundKind::Latency => "latency",
-            BoundKind::Age => "age",
+            BoundKind::Outage => "outage",
             BoundKind::Transport => "transport",
             BoundKind::Jitter => "jitter",
             BoundKind::Response => "response",
@@ -129,13 +130,13 @@ impl Serialize for Quantity {
 /// The parameter of the image that must carry a bound's value.
 ///
 /// One representation for the three ways a contract binds a parameter: a
-/// bare name on the bound's own node (`max_age: { param: <name> }`, and a
+/// bare name on the bound's own node (`max_outage: { param: <name> }`, and a
 /// timer's `trigger: { timer: { param | period_param } }`, whose
 /// [`crate::TimerParam`] says whether the parameter holds Hz or seconds),
 /// and `<node>.<parameter>` across the contract (`dwell: { param }`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParamBinding {
-    /// A parameter of the bound's own node (`max_age: { param: <name> }`).
+    /// A parameter of the bound's own node (`max_outage: { param: <name> }`).
     Own(String),
     /// A parameter named across the contract (`dwell: { param:
     /// <node>.<parameter> }`).
@@ -435,12 +436,20 @@ pub const BOUND_KEYS: &[BoundKey] = &[
         "Hz",
         Form::Bare,
     ),
+    bk(
+        "max_latency",
+        Context::Endpoint,
+        BoundKind::Latency,
+        Limit::Max,
+        "duration",
+        Form::Map,
+    ),
     BoundKey {
-        param: "a parameter of the subscriber's node, seconds (`max-age-param`)",
+        param: "a parameter of the subscriber's node, seconds (`max-outage-param`)",
         ..bk(
-            "max_age",
+            "max_outage",
             Context::Endpoint,
-            BoundKind::Age,
+            BoundKind::Outage,
             Limit::Max,
             "duration",
             Form::MapParam,
@@ -547,18 +556,10 @@ pub const BOUND_KEYS: &[BoundKey] = &[
     ),
     bk(
         "max",
-        Context::Drop,
+        Context::Loss,
         BoundKind::Count,
         Limit::Max,
         "count / window",
-        Form::Bare,
-    ),
-    bk(
-        "max_consecutive",
-        Context::Drop,
-        BoundKind::Count,
-        Limit::Max,
-        "count",
         Form::Bare,
     ),
     bk(
@@ -584,7 +585,6 @@ pub const BOUND_KEYS: &[BoundKey] = &[
 /// code with an old key keeps working (play_launch phase 107 N1, N2; the
 /// keys are refused in a contract since v0.3.36).
 pub const OLD_BOUND_SPELLINGS: &[(Context, &str, &str)] = &[
-    (Context::Drop, "max_count", "max"), // terms: allow
     (Context::Miss, "tolerate", "max"),
     (Context::Miss, "consecutive", "max_consecutive"),
     (Context::Hazard, "detection", "fdti"),
@@ -670,10 +670,6 @@ impl crate::types::Manifest {
             if let Some(crate::types::Trigger::Timer { jitter, .. }) = &p.trigger {
                 put(out, at, "trigger.timer.jitter", jitter);
             }
-            if let Some(d) = &p.drop {
-                put(out, at, "drop.max", &d.max_count);
-                put(out, at, "drop.max_consecutive", &d.max_consecutive);
-            }
             if let Some(m) = &p.miss {
                 put(out, at, "miss.max", &m.tolerate);
                 put(out, at, "miss.max_consecutive", &m.consecutive);
@@ -690,7 +686,8 @@ impl crate::types::Manifest {
         fn endpoint<'a>(out: &mut Vec<(String, &'a Bound)>, at: &str, e: &'a EndpointProps) {
             put(out, at, "min_rate", &e.min_rate_hz);
             put(out, at, "max_rate", &e.max_rate_hz);
-            put(out, at, "max_age", &e.max_age);
+            put(out, at, "max_latency", &e.max_latency);
+            put(out, at, "max_outage", &e.max_outage);
             put(out, at, "max_transport", &e.max_transport);
             if let Some(ov) = &e.on_violation {
                 put(out, at, "fault_reaction.within", &ov.within);
@@ -726,15 +723,11 @@ impl crate::types::Manifest {
                 );
             }
         }
-        for (t, d) in &self.topics {
-            let at = format!("topics.{t}");
-            if let Some(dr) = &d.drop {
-                put(&mut out, &at, "drop.max", &dr.max_count);
-                put(&mut out, &at, "drop.max_consecutive", &dr.max_consecutive);
-            }
-        }
         for (p, pd) in &self.paths {
             path(&mut out, &format!("event_chains.{p}"), pd);
+        }
+        for (l, ld) in &self.links {
+            put(&mut out, &format!("links.{l}"), "loss.max", &ld.loss);
         }
         out
     }
@@ -836,12 +829,11 @@ mod tests {
         let m = crate::parse_manifest_str(
             "hazards:\n  h: { monitors: [/a], ftti: { duration: 1s, source: requirement }, fdti: 1s }\n\
              modes:\n  m: { requires: [/a], dwell: { min: 10s, param: n.t }, within: 20s }\n\
-             topics:\n  /a: { type: std_msgs/msg/Empty, \
-             drop: { max: 1, in: 10, max_consecutive: 2 } }\n\
+             topics:\n  /a: { type: std_msgs/msg/Empty }\n\
              services:\n  /s: { type: x/srv/S }\n\
-             links:\n  l: { max_transport: 3ms }\n\
+             links:\n  l: { max_transport: 3ms, loss: { max: 1, in: 10 } }\n\
              nodes:\n  n:\n    pub:\n      o: { min_rate: 10Hz, max_rate: 20Hz }\n\
-             \x20   sub:\n      a: { max_age: { duration: 500ms, param: t }, link: l, \
+             \x20   sub:\n      a: { max_latency: 5ms, max_outage: { duration: 500ms, param: t }, link: l, \
              fault_reaction: { reaction: r, within: 20ms } }\n\
              \x20   srv:\n      s: { max_response: 5ms }\n\
              \x20   paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n\
@@ -894,11 +886,14 @@ mod tests {
             }))
         );
         assert_eq!(
-            get("nodes.n.sub.a.max_age").param,
+            get("nodes.n.sub.a.max_outage").param,
             Some(ParamBinding::Own("t".into()))
         );
         assert_eq!(get("nodes.n.pub.o.min_rate").hz(), Some(10.0));
-        assert_eq!(get("topics./a.drop.max_consecutive").count(), Some(2));
+        assert_eq!(
+            get("links.l.loss.max").count_per(),
+            Some(&DropCount { n: 1, w: 10 })
+        );
         assert_eq!(
             get("nodes.n.paths.r.miss.max").count_per(),
             Some(&DropCount { n: 2, w: 100 })

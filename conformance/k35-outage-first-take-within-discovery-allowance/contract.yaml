@@ -1,0 +1,12 @@
+# Register K35, run time: the target's platform file states
+# `discovery: { allowance: 2s }`, added to the FIRST interval only: the
+# first take at 1502 is within 2s + 150ms of creation.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 150ms } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

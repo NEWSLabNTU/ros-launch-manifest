@@ -1,0 +1,3 @@
+{ "register": "K35",
+  "rules": ["depends-on-cycle", "depends-on-unknown"],
+  "expect": [{"rule": "depends-on-unknown", "path": "topics./video/delta.depends_on"}] }

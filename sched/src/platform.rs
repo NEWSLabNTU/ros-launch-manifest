@@ -275,6 +275,20 @@ pub struct PlatformFile {
     /// release jitter, path response and data age. Target facts, which a
     /// contract does not carry because it is read for every target.
     pub measured: ros_launch_manifest_types::measured::Measured,
+    /// `discovery: { allowance }` (since v0.3.48, nano-ros #6880): how long
+    /// discovery may take on this target, added to the FIRST interval of
+    /// every subscriber's `max_outage` (creation to the first on-time
+    /// take) and to no other. Absent: the first interval is judged from
+    /// creation, strictly.
+    pub discovery: Option<Discovery>,
+}
+
+/// `discovery:` in a platform file (since v0.3.48).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Discovery {
+    /// Added to the first interval of a subscriber's `max_outage`.
+    pub allowance: ros_launch_manifest_types::duration::Duration,
 }
 
 /// `supervision:` as written in a platform file.
@@ -313,6 +327,8 @@ struct RawPlatformFile {
     realization: Option<serde_yaml_ng::Value>,
     #[serde(default)]
     measured: ros_launch_manifest_types::measured::Measured,
+    #[serde(default)]
+    discovery: Option<Discovery>,
 }
 
 fn is_posix(target: &str) -> bool {
@@ -507,6 +523,18 @@ pub fn parse_platform_file_yaml(input: &str) -> Result<PlatformFile, PlatformErr
         }
     };
 
+    if let Some(d) = raw.discovery
+        && d.allowance.as_nanos() < 0
+    {
+        return Err(PlatformError::TargetShape {
+            target: raw.target.clone(),
+            reason: format!(
+                "discovery.allowance: must be a non-negative duration, got {}",
+                d.allowance
+            ),
+        });
+    }
+
     let realization = match raw.realization {
         None | Some(serde_yaml_ng::Value::Null) => None,
         Some(v) => {
@@ -532,6 +560,7 @@ pub fn parse_platform_file_yaml(input: &str) -> Result<PlatformFile, PlatformErr
         supervision,
         realization,
         measured: raw.measured,
+        discovery: raw.discovery,
     })
 }
 
@@ -627,6 +656,24 @@ overrides:
         let over = "target: posix\npriority_assignment: manual\nrealization: { nodes: { h: { reservations: { sub.a: { budget: 2s, period: 1s } } } } }\n";
         let err = parse_platform_file_yaml(over).unwrap_err().to_string();
         assert!(err.contains("exceeds"), "{err}");
+    }
+
+    /// v0.3.48 (nano-ros #6880): the discovery allowance is a fact of the
+    /// target, added to a subscriber's first `max_outage` interval only.
+    #[test]
+    fn discovery_allowance_is_a_platform_fact() {
+        let file = parse_platform_file_yaml(
+            "target: posix\npriority_assignment: manual\ndiscovery: { allowance: 3s }\n",
+        )
+        .unwrap();
+        assert_eq!(file.discovery.unwrap().allowance.as_millis_f64(), 3000.0);
+        let none =
+            parse_platform_file_yaml("target: posix\npriority_assignment: manual\n").unwrap();
+        assert!(none.discovery.is_none());
+        for body in ["{ allowance: -1s }", "{ allowance: 1s, extra: 1 }", "{}"] {
+            let src = format!("target: posix\npriority_assignment: manual\ndiscovery: {body}\n");
+            assert!(parse_platform_file_yaml(&src).is_err(), "{body}");
+        }
     }
 
     /// v0.3.22 (S3): the supervision terms are a platform fact, for any

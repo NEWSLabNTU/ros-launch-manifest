@@ -1,0 +1,5 @@
+# Register K35: delta frames are usable only after the latest key frame;
+# a dependency back to itself makes no sample usable.
+topics:
+  /video/key: { type: sensor_msgs/msg/CompressedImage, depends_on: /video/delta }
+  /video/delta: { type: sensor_msgs/msg/CompressedImage, depends_on: /video/key }

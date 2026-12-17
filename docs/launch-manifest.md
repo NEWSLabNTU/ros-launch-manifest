@@ -47,7 +47,7 @@ maps to a manifest element. Matching colors show the correspondence:
 | `<remap>` | `topics:` | First-class wiring: type + QoS + rate |
 | `if="$(var ...)"` | `if:` / `unless:` | Conditions on any entity |
 | `<include>` | `includes:` | Child scope with its own manifest |
-| *(in source code)* | `paths:`, `event_chains:` | Timing contracts: latency, age, drops |
+| *(in source code)* | `paths:`, `event_chains:` | Timing contracts: latency, outage, loss |
 
 The key difference: in launch files, topics are implicit in source code
 and connected via `<remap>`. In manifests, topics are **first-class** —
@@ -138,7 +138,8 @@ graph. Scopes contain nodes, topics, services, and child scopes.
 
 - **Endpoint.** A named port on a node. Four kinds: `pub` (publishes),
   `sub` (subscribes), `srv` (serves a service), `cli` (calls a service).
-  Endpoints can have properties: rate, state, required, max_age.
+  Endpoints can have properties: rate, state, required, max_latency,
+  max_outage.
   See [Nodes](#nodes),
   [Subscriber Modes](#subscriber-modes-state-and-required).
 
@@ -168,8 +169,8 @@ graph. Scopes contain nodes, topics, services, and child scopes.
   [Timestamps and Data Flow](#timestamps-and-data-flow).
 
   The same topic can appear in multiple manifests across the scope tree.
-  Contract fields — `type:`, `rate:`, `max_transport:`, the topic-level
-  `qos:` block and `drop:` — must agree across all declarations; `pub:`
+  Contract fields — `type:`, `rate:`, the topic-level `qos:` block,
+  `lossless:` and `depends_on:` — must agree across all declarations; `pub:`
   and `sub:` endpoint lists are merged by the checker. Per-endpoint `qos:` overrides live on a node and are
   local to its declaring scope. Each scope only references its own nodes
   in endpoint lists.
@@ -206,13 +207,13 @@ graph. Scopes contain nodes, topics, services, and child scopes.
   loses both sides, it's silently removed.
 
 - **Paths.** Named causal relations (trigger → output) with timing
-  constraints: `max_latency`, `min_latency`, `max_jitter`, `drop:`,
+  constraints: `max_latency`, `min_latency`, `max_jitter`,
   `miss:`, and `safe_state:` when the path is a hazard reaction. Declared on nodes
   (node-level paths, input/output are endpoint names) and scopes
   (scope-level paths, input/output are topic names). No launch file
   equivalent — this is the contract layer that manifests add.
   See [Paths](#paths), [Latency and Data Freshness](#latency-and-data-freshness),
-  [Drop Bounds](#drop-bounds).
+  [Loss Bounds](#loss-bounds).
 
 ## Background
 
@@ -240,9 +241,10 @@ cross-scope rule and runs only in the consumer's merge layer
   conflicts possible.
 - When checking a manifest tree (multiple scopes), the checker merges
   declarations for the same resolved topic name. Five fields must agree
-  where two scopes both declare them — `type:`, `rate:`,
-  `max_transport:`, the topic-level `qos:` block and `drop:` (same `N / W`
-  and same `max_consecutive`) — and each is an error when they do not.
+  where two scopes both declare them — `type:`, `rate:`, the topic-level
+  `qos:` block, `lossless:` and `depends_on:` — and each is an error when
+  they do not. (A topic's `drop:` and `max_transport:` were among them
+  until each was refused.)
   Where only one scope declares a field, the merged topic takes it.
   `pub:` and `sub:` lists are merged. Per-endpoint `qos:` overrides are
   not merged — they apply to the endpoint they decorate.
@@ -423,7 +425,7 @@ and twist measurements. The multi-object tracker can also run
 periodically with delay compensation.
 
 See [contract-theory.md](contract-theory.md#composition) for the formal
-composition rules (latency, rate, age, drop) for each topology.
+composition rules (latency, rate, outage) for each topology.
 
 ### Derived Rates
 
@@ -551,47 +553,70 @@ the warnings of contracts that state subscriber transports today).
 Hops without `max_transport` contribute 0 to the bound sum — the
 undeclared transport is absorbed into the scope's residual headroom.
 
-**`max_age`** — the maximum acceptable age of data when a subscriber
-receives it. Declared on **subscriber endpoints**, not on paths.
+**Transmission quality** (since v0.3.48, nano-ros #6880) is stated on a
+**subscriber endpoint** with two primitive keys, both in time, so neither
+depends on the publisher's rate:
 
-```
-age = now - header.stamp (at the point of rcl_take)
-```
+- **`max_latency`** — the longest delay of a delivered sample over this
+  one hop, from the publish to the take. A sample later than this counts
+  as lost. The link the subscriber names must be designed within it
+  (`link-exceeds-latency`).
+- **`max_outage`** — the longest interval, on the receiver's own monotonic
+  clock, with no **on-time** take (one within `max_latency`). The clock
+  starts when the subscription is **created**, so a missing first sample
+  counts; the target's platform file may state `discovery: { allowance }`,
+  added to that first interval only. It accrues only while the current
+  mode's contract has a path publishing the topic, so a dead or hung
+  publisher still accrues it, and outside such modes nothing does. A
+  topic whose every publisher is `aperiodic`, `once`, or external with no
+  rate is refused (`outage-aperiodic`).
 
-Age is an end-to-end property: it includes all upstream latency,
-transport delays, and processing before the data reached this
-subscriber. The subscriber doesn't need to know the internal chain
-structure — it just declares how fresh its input must be.
+The data age at the consumer is then at most `max_latency + max_outage`.
+Consecutive losses are `max_outage` times the publisher's rate, jitter is
+the spread of latency, and the QoS reliability, depth and history are the
+mapper's choice: none of them is a key. `max_age` is refused since
+v0.3.48; `play_launch migrate` rewrites it (see the Nodes table).
+
+**`availability: { min, over }`** bounds what `max_outage` cannot: many
+short outages adding up. In every window of length `over` (sliding, from
+the subscription's creation) the **down-time** — the time each gap spends
+past `max_outage` — is at most `(1 - min) × over`. It needs a
+`max_outage`, is monitored at run time, and is reported "monitored, not
+proven" at build time (`availability-unproven`), since proving it needs a
+model of the link's losses.
 
 ```yaml
+links:
+  lan: { max_transport: 8ms }
 nodes:
   planner:
     sub:
       objects:
         min_rate: 10Hz
-        max_age: 200ms          # data must be fresher than 200ms
+        link: lan
+        max_latency: 20ms       # one hop; a later sample is lost
+        max_outage: 200ms       # no on-time sample for at most 200ms
+        availability: { min: 0.999, over: 60s }
       map:
         sampled: true
-        required: true           # no age constraint — map data can be old
+        required: true           # no outage bound: map data may be old
 ```
 
-**Runtime monitoring** checks `max_age` on every `rcl_take` via
-the interception layer, which already reads `header.stamp`. If
-`now - stamp > max_age`, a violation is flagged.
+**Runtime monitoring** times each take against `max_latency` (where the
+link's clocks are synchronised; otherwise every take counts as on time
+and `max_latency` is judged statically only), and tracks the current gap
+against `max_outage`. A breach of `max_outage` is always a finding; a fault
+reaction happens only where `fault_reaction` is stated.
 
-**Static checking** does not compare a subscriber's `max_age` against any
-route total: an end-to-end age depends on when the stamp was set, which
-the graph does not know for a route that crosses a timer. `max_age` is
-read statically in exactly two places, both local. `lifespan-age` compares
-it against the topic's QoS `lifespan` — a message discarded by the
-middleware before the subscriber's age bound expires makes that bound
-unmeetable. And the fault-reaction derivation reads it as a **late**
-detector: `max_age` is one of the intervals within which a subscriber
-would notice its assumption violated (see
-[Fault detection and reaction](#fault-detection-and-reaction)).
-Everything else about age is runtime.
+**Static checking** compares `max_latency` with the transport of the link
+the subscriber names (`link-exceeds-latency`), refuses `max_outage` where
+no publisher is expected to send (`outage-aperiodic`), and composes the
+outages along an event chain (`outage-tightness`). `lifespan-age` compares
+a topic's QoS `lifespan` with `max_latency + max_outage`. The
+fault-reaction derivation reads `max_outage` as a detector's interval
+(see [Fault detection and reaction](#fault-detection-and-reaction)).
 
-See [Nodes](#nodes) for the `max_age` field table and
+See [Nodes](#nodes) for the subscriber field table and
 [Paths](#paths) for the `max_latency` field table. See
 [Verification Rules](contract-theory.md#verification-rules) for the
 full composition and checking rules.
@@ -719,7 +744,6 @@ event_chains:
     trigger: { input: [/sensing/pointcloud] }
     output: [/perception/objects]
     max_latency: 85ms                  # E2E bound for the whole pipeline
-    drop: 2 / 25                       # at most 2 of every 25 messages lost
 ```
 
 The event chain uses topic names as entry/exit points. The checker
@@ -743,71 +767,61 @@ the formal contract definitions and
 [Partial Decomposition](contract-theory.md#partial-decomposition) for
 checker behavior with incomplete bounds.
 
-### Drop Bounds
+### Loss Bounds
 
 Messages can be lost in transport between nodes — DDS queue overflow,
-network congestion, or QoS mismatch. The manifest lets you declare how
-much loss is acceptable.
+network congestion, or QoS mismatch. Since v0.3.48 (nano-ros #6880) loss
+is stated **in time**, on the subscribers: a late sample counts as lost
+(`max_latency`), and `max_outage` bounds how long a subscriber may go
+without an on-time sample, which covers loss and lateness together. An
+event chain's end-to-end loss is the `max_outage` (and `availability`) of
+its last subscribers; each hop subscriber on its route that states its own
+`max_outage` must satisfy `hop.max_outage + latency(hop -> end) <=
+end.max_outage` (`outage-tightness`, a warning: a part looser than its
+whole), the latency being the node paths' `max_latency` and the hops'
+transport along the route.
 
-Loss is declared in a **`drop:`** block, on **topics** (transport
-drops) and on **event chains** (E2E drops). It has two keys, and there is
-no third. (A node path's `drop:` is refused since v0.1.60, phase 90 G3:
-nothing read it there. A node that skips messages states the loss on the
-topic it outputs; `play_launch migrate` moves it when the path has one
-output.)
+A topic that must lose **nothing** states `lossless: true`. That is
+checkable only against a stated link loss bound, the (m, k) form on the
+link: `links.<l>.loss: { max, in }`, at most `max` lost in any `in`
+consecutive messages. A `lossless` topic whose subscriber names no link,
+or a link that states no `loss`, is refused (`lossless-unbounded-link`):
+no transport can promise delivery within a deadline over a link whose
+losses are unbounded. The mapper may realise it with retransmission
+inside the subscriber's `max_latency`, or refuse.
 
-**`max: N, in: W`** — at most N of every W messages may be lost. A
-count over a window, not a fraction: the drop *rate* is the checker's
-`n / w`, so `2 / 100` is the 2% an earlier vocabulary spelled
-`max_drop_rate: 0.02`. The window is what makes the claim falsifiable at
-runtime — a bare fraction says nothing about over how many messages it
-must hold.
-
-**`max_consecutive: 3`** — never lose more than 3 in a row. Consecutive
-drops cause visible glitches (e.g., a planner that misses 3 consecutive
-obstacle updates).
-
-A bare scalar is shorthand for `max` and `in` alone: `drop: 2 / 100`.
+A stream split across topics (key frames on one, delta frames on another)
+states the dependency: `depends_on: <topic>` — this topic's samples are
+usable only after the latest sample of that one. An unknown topic is
+`depends-on-unknown`, a cycle `depends-on-cycle`. Putting the stream back
+together is the application's: ROS gives no ordering across topics.
 
 ```yaml
-topics:
-  /sensing/pointcloud:
-    type: sensor_msgs/msg/PointCloud2
-    rate: 10Hz
-    drop:
-      max: 5       # 5% transport loss
-      in: 100
-      max_consecutive: 3       # never 3+ in a row
+links:
+  lan: { max_transport: 8ms, loss: { max: 1, in: 50 } }
 
-event_chains:
-  perception:
-    trigger: { input: [/sensing/pointcloud] }
-    output: [/perception/objects]
-    max_latency: 85ms
-    drop:
-      max: 8       # 8% E2E (all transport hops combined)
-      in: 100
-      max_consecutive: 5
+topics:
+  /video/key:
+    type: sensor_msgs/msg/CompressedImage
+    rate: 1Hz
+    lossless: true
+  /video/delta:
+    type: sensor_msgs/msg/CompressedImage
+    rate: 30Hz
+    depends_on: /video/key
+
+nodes:
+  viewer:
+    sub:
+      key: { link: lan, max_latency: 40ms }
+      delta: { link: lan, max_latency: 40ms, max_outage: 200ms }
 ```
 
-**Rate-drop interaction:** a topic's effective delivery rate accounts
-for drops. With `rate: 10` and `drop: { max: 5, in: 100 }`, the
-subscriber effectively receives at least `10 * (1 - 0.05) = 9.5 Hz`. The
-checker verifies: `rate * (1 - n/w) >= sub.min_rate`.
-
-**Static vs runtime:** the static checker validates local consistency
-(`n <= w`, a non-zero `max_consecutive`, effective delivery meets
-subscriber demand), and that no topic on an event chain's route permits a
-larger drop rate than the event chain itself (`drop-tightness`, a
-warning: a part looser than its whole). Drop **composition** along a route and
-`max_consecutive` enforcement are **runtime-only** — they depend on
-actual transport conditions that can't be proven statically.
-See [Burstiness](contract-theory.md#burstiness) for runtime detection.
-
-**If omitted:** no drop checking. The `drop-sanity` rule only fires
-when a `drop:` block is declared.
-
-See [Topics](#topics) and [Paths](#paths) for the `drop:` field tables.
+`topics.<t>.drop` and an event chain's `drop` are refused since v0.3.48:
+a count of messages depends on the publisher's rate. `play_launch migrate`
+writes `max_outage: (max_consecutive + 1) / rate` on the topic's
+subscribers where both are known, and otherwise deletes the block naming
+the subscribers that need a `max_outage`.
 
 ### Quality of Service
 
@@ -933,8 +947,8 @@ parameters) with different defaults.
 
 `history`, `depth`, `lifespan` and `deadline` are not checked pairwise by
 `qos-match`. `lifespan` is read by the consumer's cross-scope
-`lifespan-age` rule (a lifespan shorter than a subscriber's `max_age`
-makes the age requirement unmeetable); `deadline` is derived onto the
+`lifespan-age` rule (a lifespan shorter than a subscriber's `max_latency`
+discards samples that could still be taken on time); `deadline` is derived onto the
 running node by the resolver rather than compared between endpoints.
 
 Arg conditions are handled by **filtering, not by enumeration**:
@@ -990,9 +1004,11 @@ sensor (stamp=T) → cropbox (stamp=T) → detector (stamp=T) → planner
                                          age = now - T ─────────┘
 ```
 
-This is what makes `max_age` meaningful. At any point in the chain,
-age is `now - header.stamp`, and the stamp traces back to the original
-sensor reading.
+At any point in the chain, a sample's age is `now - header.stamp`, and
+the stamp traces back to the original sensor reading. A subscriber does
+not bound that age directly: it states `max_latency` (its one hop) and
+`max_outage` (its longest silence), and the age at the consumer is at
+most their sum.
 
 **Periodic nodes reset the timestamp chain.** A timer-driven node
 (a `trigger: { timer: ... }` path) generates its own timestamps — the output
@@ -1124,7 +1140,8 @@ nodes:
     sub:
       tracked:
         min_rate: 10Hz
-        max_age: 150ms            # tracked objects must be fresher than 150ms
+        max_latency: 10ms         # one hop, publish to take
+        max_outage: 150ms         # no on-time tracked objects for at most 150ms
       vector_map: { sampled: true, required: true }
     pub:
       predicted: { min_rate: 10Hz }
@@ -1159,7 +1176,6 @@ event_chains:
     trigger: { input: [/perception/obstacle_segmentation/pointcloud] }
     output: [prediction/objects]       # relative → /perception/object_recognition/prediction/objects
     max_latency: 50ms
-    drop: 5 / 100
 ```
 
 Key points:
@@ -1444,7 +1460,10 @@ by `use:`).
 |--------------------|-----------------------------------------------|------------|
 | `min_rate`      | Minimum expected receive rate                 | Not checked |
 | `max_rate`      | Maximum expected receive rate                 | Not checked |
-| `max_age`       | Max data age at receive (`now - header.stamp`) | Not checked |
+| `max_latency`   | Longest delay of a delivered sample over this hop, publish to take; a later one counts as lost (since v0.3.48) | Not checked |
+| `max_outage`    | Longest interval with no on-time take, from the subscription's creation (since v0.3.48) | Not checked |
+| `availability`  | `{ min, over }`: least available share of each window, where down-time is the time past `max_outage` (since v0.3.48) | Not checked |
+| `max_age`       | **Refused** since v0.3.48. `play_launch migrate` writes `max_latency: L` and `max_outage: max_age - L` (L the link's transport), or `max_outage: max_age` with a warning that the latency is unbudgeted when no link is named | — |
 | `sampled`          | Polled (read-latest), not causal              | `false` — causal |
 | `required`         | Must receive at least once before operational | `false` — optional |
 | `qos`              | Per-endpoint QoS override (see [QoS](#quality-of-service)) | Inherits topic-level `qos:` |
@@ -1572,8 +1591,8 @@ keys are **ROS topic names** — relative or absolute. See
 and guidance on when to use each.
 
 The same topic can appear in multiple manifests across the scope tree.
-Contract fields (`type:`, `rate:`, `max_transport:`, topic-level
-`qos:`, `drop:`) must agree; endpoint lists (`pub:`, `sub:`) are merged by
+Contract fields (`type:`, `rate:`, topic-level `qos:`, `lossless:`,
+`depends_on:`) must agree; endpoint lists (`pub:`, `sub:`) are merged by
 the checker. Per-endpoint
 `qos:` overrides on a node's `pub:`/`sub:` entries are local to the
 declaring scope and not subject to cross-scope agreement.
@@ -1586,10 +1605,6 @@ topics:
     pub: [controller/cmd]
     sub: [validator/input]
     rate: 30Hz
-    drop:
-      max: 1          # 1% transport loss
-      in: 100
-      max_consecutive: 3
     qos:
       reliability: reliable
       durability: transient_local
@@ -1607,7 +1622,9 @@ topics:
 | `pub`              | no       | Publisher endpoint refs (`node/endpoint`) | Empty list |
 | `sub`              | no       | Subscriber endpoint refs | Empty list |
 | `rate`          | no       | Negotiated channel rate. A **consequence** — derivable from the timers that drive it (see [Derived Rates](#derived-rates)) | Rate hierarchy not checked against a declared rate; `derived-rate-hierarchy` still checks the derived one |
-| `drop`             | no       | Permitted transport loss: `{ max: N, in: W, max_consecutive: K }`, or the bare `N / W` shorthand | Drop not checked |
+| `lossless`         | no       | `true`: no sample may be lost; needs a `loss` bound on each subscriber's link (since v0.3.48) | Loss stated per subscriber, as `max_outage` |
+| `depends_on`       | no       | A topic whose latest sample this topic's samples need (since v0.3.48) | Independent |
+| `drop`             | —        | **Refused** since v0.3.48: state `max_outage` on the subscribers, or `lossless: true`. `play_launch migrate` writes `max_outage: (max_consecutive + 1) / rate` where both are known | — |
 | `max_transport`    | no       | Deprecated (v0.1.60, phase 90 G3): state it on each `sub:` endpoint. Still read for one release as the default of every subscriber of this topic that states none; `play_launch migrate` copies it onto them | 0 — absorbed into scope residual |
 | `qos`              | no       | QoS profile | QoS not validated |
 | `external`         | no       | Mark one side as provided outside the tree: `pub` \| `sub` \| `both` | Both sides expected internally |
@@ -1617,18 +1634,17 @@ topics:
 self-contained for standalone checking. The cross-scope `consistency`
 rule validates that all declarations of the same resolved topic agree.
 
-**Rate hierarchy with drops:**
+**Rate hierarchy:**
 
 ```
-pub.min_rate  >=  rate  >=  rate * (1 - n/w)  >=  sub.min_rate
-     30                30          30 * (1 - 0.01) = 29.7      29
-                                   drop: { max: 1, in: 100 }
+pub.min_rate  >=  rate  >=  sub.min_rate
+     30                30         29
 ```
 
-The publisher must produce at least as fast as the channel rate. The
-effective delivery rate (after transport drops) must meet every
-subscriber's minimum demand. Think of it as: supply ≥ channel ≥
-effective delivery ≥ demand.
+The publisher must produce at least as fast as the channel rate, and the
+channel must meet every subscriber's minimum demand: supply ≥ channel ≥
+demand. Loss is not a rate here: it is stated in time, as each
+subscriber's `max_outage`.
 
 `max_rate` bounds the same hierarchy from above, and since phase 70
 `rate-hierarchy` checks it: `pub.max_rate >= rate` and
@@ -1638,7 +1654,7 @@ subscriber, and a topic faster than a subscriber can drain backs up
 regardless of scheduling.
 
 When a topic is declared across multiple scopes, the checker merges
-all declarations before running rate and drop checks. The publisher's
+all declarations before running rate checks. The publisher's
 `rate` in one scope is checked against the subscriber's `min_rate`
 in another.
 
@@ -1746,7 +1762,7 @@ nodes:
         output: [objects]
         max_latency: 30ms
 
-# Scope-level path (latency + E2E drops)
+# Scope-level path (end-to-end latency)
 # input/output are topic names (relative or absolute)
 # The checker traces dataflow between these topics, considering
 # only nodes within this scope's subtree (from includes: tree)
@@ -1755,10 +1771,6 @@ event_chains:
     trigger: { input: [/perception/obstacle_segmentation/pointcloud] }
     output: [/perception/object_recognition/prediction/objects]
     max_latency: 85ms
-    drop:
-      max: 8
-      in: 100
-      max_consecutive: 5
 ```
 
 Node paths (`nodes.<n>.paths.<name>`) and event chains
@@ -1777,7 +1789,7 @@ topic names on a scope. The fields below are the common ones:
 | `max_jitter`   | Permitted variation in this path's latency | Not checked |
 | `sync`         | Fan-in policy: `exact`, `approximate` or `timeout_any` with its window | Inputs unsynchronised; each fires the callback |
 | `tolerance`    | Removed in v0.3.16: the same quantity as `sync.max_interval`, which is where it is written; `play_launch migrate` folds it into an existing `sync:` | See `sync` |
-| `drop`         | Event chain only: the E2E loss bound, `{ max: N, in: W, max_consecutive: K }`; refused on a node path since v0.1.60 (state it on the output topic) | Drop not checked |
+| `drop`         | **Refused** (an event chain's since v0.3.48, a node path's since v0.1.60): a chain's loss is the `max_outage` of its last subscribers, composed over its hops by `outage-tightness`; `play_launch migrate` deletes it naming them | — |
 | `miss`         | What a missed deadline costs: `{ max: N, in: W, max_consecutive: K }`; what the executor then does is the platform file's `deadline_policy` (since v0.3.34; `action:` here is refused since v0.3.36) | Not checked |
 | `safe_state`   | What this path emits when it is a hazard reaction, and the plant's settle time | Path is not a reaction |
 
@@ -1788,12 +1800,11 @@ derived, and it is never silently assumed to be periodic
 when you mean periodic — that rate is a real scheduling input, and an
 unclassified path gives the mapper nothing.
 
-Age is declared on **subscriber endpoints** (see
-[Latency and Data Freshness](#latency-and-data-freshness)), not on
-paths. Drops are declared on a topic (transport loss) and on an event chain
-(E2E) — `drop-sanity` checks both, and `drop-tightness` checks that no
-topic on an event chain's route permits more than the path. A node path's
-`drop:` is refused (v0.1.60).
+Latency of one hop and outage are declared on **subscriber endpoints**
+(see [Latency and Data Freshness](#latency-and-data-freshness)), not on
+paths, and so is loss: an event chain's is its last subscribers'
+`max_outage`, and `outage-tightness` checks that no hop subscriber on its
+route may stay silent longer than the end allows, latency included.
 
 The checker traces the dataflow between the input and output topics,
 considering only nodes within this scope's subtree. When a parent scope
@@ -1915,7 +1926,7 @@ nodes:
       scan:
         min_rate: $(let lidar_rate)
         qos: { lease_duration: $(param watchdog_ms) ms }
-        max_age: 3 / $(let lidar_rate)
+        max_outage: 3 / $(let lidar_rate)
 ```
 
 `$(param [<node>] <name>)` reads a node's effective parameter (one
@@ -1926,7 +1937,7 @@ or `$(var)` takes a unit, always: a parameter carries none, and
 `watchdog_ms: 100` read in SI would be a 100 s lease. The one exception
 is a count: a reference without a unit reads a dimensionless number, accepted
 where the rest of the expression gives the value its dimension
-(`max_age: $(param steps) / ($(param rate) Hz)`, v0.3.44). `params.<p>.default`
+(`max_outage: $(param steps) / ($(param rate) Hz)`, v0.3.44). `params.<p>.default`
 is what a `$(param)` reads when no launch source sets the parameter.
 `source:` beside a reference is refused: the reference is the source, and
 the model records it (`sources:`).
@@ -2132,7 +2143,8 @@ was a second copy of the graph, and the `chain-link` rule existed
 solely to catch the two disagreeing; a contract still carrying `chains:`
 is now a parse error naming this replacement. A `semantics:` line can be
 dropped with it — nothing ever branched on `reaction` vs `age`, and a
-subscriber's `max_age:` is what states staleness today.
+subscriber's `max_latency:` and `max_outage:` are what state staleness
+today.
 
 What that looks like — this **does not parse**, and the error names
 `event_chains:`:
@@ -2158,11 +2170,12 @@ key. That is the whole list, and there is no sixteenth:
 | `jitter`, `jitter_ms` on an endpoint | `max_jitter` on a path or event chain (phase 68) |
 | `correlation` | `sync:`, present or absent (phase 70) |
 | `exclude_patterns` | `external:` on the topic, service or action (phase 70) |
-| `max_latency_ms`, `max_age_ms`, `max_transport_ms`, `max_response_ms`, `tolerance_ms`, `timeout_ms`, `max_interval_ms`, `lifespan_ms` | the same key with a typed duration: `<n>ns \| us \| ms \| s` (phase 70) |
+| `max_latency_ms`, `max_age_ms` (and `max_age` since v0.3.48: `max_latency` and `max_outage`), `max_transport_ms`, `max_response_ms`, `tolerance_ms`, `timeout_ms`, `max_interval_ms`, `lifespan_ms` | the same key with a typed duration: `<n>ns \| us \| ms \| s` (phase 70) |
 
 `semantics:` was deleted with `chains:` rather than migrated: nothing ever
 branched on `reaction` versus `age`, so the two produced identical
-results, and a subscriber's `max_age:` is what states staleness today.
+results, and a subscriber's `max_latency:` and `max_outage:` are what
+state staleness today.
 
 The generated [format-reference.md](format-reference.md) marks every one
 of these **removed** and carries its replacement text; the unit in a NAME
@@ -2175,7 +2188,7 @@ happens when it is not, how fast that must be noticed, or how long until
 the system is safe. ISO 26262 calls that number the **fault-tolerant time
 interval** (FTTI), and splits it into detection (FDTI) and reaction (FRTI).
 Detection is something the contract already declares — a liveliness lease,
-a QoS deadline, `max_age`, `min_rate` — so the vocabulary here is small:
+a QoS deadline, `max_outage`, `min_rate` — so the vocabulary here is small:
 one requirement on a hazard, one reaction edge on the subscriber that
 detects, one fact on the reaction path. FDTI and FRTI are derived.
 
@@ -2197,7 +2210,8 @@ nodes:
   brake_controller:
     sub:
       obstacles:
-        max_age: 60ms
+        max_latency: 10ms
+        max_outage: 50ms
         fault_reaction:                     # the WdgM "expired → reaction" edge
           on: [late, omission]
           reaction: emergency_stop        # a path on THIS node
@@ -2221,7 +2235,7 @@ nodes:
   vehicle_cmd_gate:
     sub:
       heartbeat:
-        max_age: 1s
+        max_outage: 1s
         fault_reaction: { on: omission, reaction: on_timer, within: 120ms }
     paths:
       on_timer:
@@ -2241,7 +2255,7 @@ Which mechanism detects the fault (`qos`, the default, `diagnostics` or
 states it: `realization: { nodes: { brake_controller: { fault_reaction: {
 obstacles: { mechanism: qos } } } } }` (`docs/scheduling.md`). A contract
 alone is therefore not complete evidence for a hazard detected by an
-evaluated `max_age` (an application or `diagnostic_updater` timestamp
+evaluated `max_outage` (an application or `diagnostic_updater` timestamp
 check): its FDTI needs the target's platform file, and a check run without
 one reports `realization-unstated` and, for an omission, `hazard-unguarded`,
 rather than assume the detector (design issue 64). A
@@ -2271,9 +2285,9 @@ fastest detector wins:
 
 | `on:` class | Mechanism read |
 |-------------|----------------|
-| `omission` | the effective QoS `lease_duration`; the subscriber's `max_age` only under `fault_reaction.mechanism: diagnostics` or `application` |
-| `late` | the effective QoS `deadline`, and the subscriber's `max_age` |
-| `loss` | `drop.max_consecutive × period` on the guard topic |
+| `omission` | the effective QoS `lease_duration`; the subscriber's `max_outage` only under `fault_reaction.mechanism: diagnostics` or `application` |
+| `late` | the effective QoS `deadline`, and the subscriber's `max_latency` |
+| `loss` | the subscriber's `max_outage` (a run of lost or late samples is a silence; `drop.max_consecutive × period` before v0.3.48) |
 
 `hazards.<h>.on` is a **set** (since v0.1.43): `on: omission` and
 `on: [omission, late]` both parse, and `on: []` is an error. The interval
@@ -2285,11 +2299,10 @@ loss; never `reported`, which only the author can know) and takes the max
 over those some detector covers -- so saying less about a fault never buys
 slack.
 
-> **An age limit detects an omission only where something evaluates it.**
+> **An outage bound detects an omission only where something evaluates it.**
 > Under `mechanism: qos`, the default, only DDS liveliness and deadline
-> events fire; an age checked on arrival never fires while nothing
-> arrives. Under `diagnostics` or `application` the node evaluates the age
-> of its newest sample on its own clock, and that notices silence too.
+> events fire. Under `diagnostics` or `application` the node times the gap
+> since its last on-time take on its own clock, and that notices silence.
 
 Only subscribers that **react** count — a subscriber with no
 `fault_reaction` is a bystander, and a guard none of whose subscribers
@@ -2814,7 +2827,8 @@ The consumer's rules for these keys:
 
 The table below is the rule set registered in this crate's
 `default_rules()` (`check/src/rules/mod.rs`), in registration order —
-**22 rules**, one row each. The cross-scope rules that need the merged
+**24 rules**, one row each (the two loss-count rules left in v0.3.48,
+with the `drop:` keys they read). The cross-scope rules that need the merged
 `ManifestIndex` live in the consumer's merge layer and follow in a
 second table.
 
@@ -2827,7 +2841,6 @@ second table.
 | 5 | `rate-hierarchy`    | Lower bounds `pub.min_rate >= rate >= sub.min_rate`, and (phase 70) upper bounds `pub.max_rate >= rate <= sub.max_rate` | Error |
 | 6 | `chain-latency`      | Conservative flat sum: scope bound < Σ node latencies + each topic hop's declared transport (its largest edge, by the one precedence; v0.3.4) (the consumer runs the topology-aware version) | Warning |
 | 7 | `causal-dag`        | Cycles in the dataflow graph (`sampled:` breaks cycles)          | Error         |
-| 8 | `drop-sanity`       | Effective delivery rate < sub.min_rate; drop values out of range (`n > w`, `max_consecutive: 0`) — on topics and event chains | Error |
 | 9 | `service-wiring`    | Service client with no matching server across tree             | Warning       |
 | 10 | `service-type`     | Service with no type; server/client not on node                | Error/Warning |
 | 11 | `dangling-entity`  | Topic with 0 publishers or 0 subscribers (warning); service/action with 0 servers (error) — **unless** the missing side is declared `external:`, which for a service is the normal case, a client and its server often being two images | Error/Warning |
@@ -2838,7 +2851,13 @@ second table.
 | 17 | `sync-feasibility` (44.1/44.2) | `sync:` `max_interval`/`timeout` too narrow for the slowest declared input's inter-arrival period | Warning |
 | 18 | `queue-drain-rate` (44.1/44.2) | Sum of `buffer: queue` producer `rate` exceeds the consuming `timer` path's rate — backlog accumulates every period (warning); the timer's rate is a reference not evaluated here, so the comparison was not made (info) | Warning/Info |
 | 19 | `jitter-range` (70 W2) | `min_latency` above `max_latency`; both bounds declared and `max_latency - min_latency > max_jitter` (errors); `max_jitter` with no `min_latency`, so the bound is unverifiable (info — an absent floor is unknown, not zero) | Error/Info |
-| 20 | `drop-tightness` (90 G3) | A topic on an event chain's route (in the same manifest) permits a larger drop rate (`max` in `in`) than the event chain's end-to-end bound: a part looser than its whole. The consumer checks the route across scopes | Warning |
+| 20 | `outage-tightness` (v0.3.48) | A hop subscriber on an event chain's route (in the same manifest) whose `max_outage` plus the latency from it to the chain's last subscriber (node paths' `max_latency` and hop transport) exceeds that subscriber's `max_outage`: a part looser than its whole. The consumer checks the route across scopes with `judge_outage_hop` | Warning |
+| 22 | `link-exceeds-latency` (v0.3.48) | A subscriber names a link whose `max_transport` exceeds its `max_latency` | Error |
+| 23 | `outage-aperiodic` (v0.3.48) | A `max_outage` on a topic whose every publisher is `aperiodic`, `once`, or external with no rate: no one is expected to send | Error |
+| 24 | `lossless-unbounded-link` (v0.3.48) | A `lossless` topic's subscriber names no link, or a link that states no `loss` | Error |
+| 25 | `depends-on-unknown` (v0.3.48) | A `depends_on` naming no topic of the manifest | Error |
+| 26 | `depends-on-cycle` (v0.3.48) | A `depends_on` chain that returns to its own topic | Error |
+| 27 | `availability-unproven` (v0.3.48) | An `availability`: monitored at run time, not proven without a link loss model | Info |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer
@@ -2849,14 +2868,14 @@ across manifest files. The ones that bear on this document:
 | Rule | What it catches | Severity |
 |------|-----------------|----------|
 | `manifest-parse` | A contract file that could not be read at all. Counted and reported separately from the per-manifest tallies, because the file it names is absent from the index and would otherwise count as clean | Error |
-| `consistency` | Same resolved topic/service has conflicting `type:`, `rate:`, `max_transport:`, topic-level `qos:` or `drop:` across scopes; or an `external_topics:` `type:` contradicting the internal `topics:` one | Error |
+| `consistency` | Same resolved topic/service has conflicting `type:`, `rate:`, topic-level `qos:`, `lossless:` or `depends_on:` across scopes; or an `external_topics:` `type:` contradicting the internal `topics:` one | Error |
 | `latency-bound-overflow` | Descendant path bound exceeds a matched ancestor path bound (part > whole) | Error |
 | `chain-latency` | An event chain's DERIVED route total (critical path, `max` over fork-join branches) exceeds its declared `max_latency`; supersedes the per-manifest flat sum where a route was traced | Warning |
 | `chain-sampling-feasibility` | An event chain's sampling cost (clock boundaries alone) already meets or exceeds its bound — structurally infeasible, no scheduling assignment can fix it. Emitted before `chain-latency` | Warning |
 | `jitter-feasibility` | An event chain's declared `max_jitter` is below the sampling jitter its route already carries — one whole period per clock boundary crossed | Warning |
 | `sync-budget` | A `sync:` window wider than the path's own `max_latency` — the synchroniser may wait that long before the callback starts | Warning |
 | `causal-dag-global` | Cycles in the merged graph, including edges derived from launch-file remaps | Error |
-| `lifespan-age` | A topic's `lifespan` is shorter than a subscriber's `max_age` — the age requirement cannot be met | Warning |
+| `lifespan-age` | A topic's `lifespan` is shorter than a subscriber's `max_latency` — samples are discarded that could still be taken on time | Warning |
 | `response-blocking`, `concurrency-decl`, `path-exclusion` | A service `max_response` promised beside a callback that would block it, and `concurrency:` declarations that contradict each other across the merged tree | Warning |
 | `derivable-rate`, `rate-mismatch` | A declared `topics.<t>.rate` agrees with (info) or contradicts (warning) the rate derived from the timers that drive it | Info/Warning |
 | `derivable-min-rate`, `min-rate-mismatch`, `derived-rate-hierarchy` | The same comparison for a publisher's `min_rate`, and a subscriber asking for more than the derived rate delivers | Info/Warning |
@@ -2881,16 +2900,19 @@ conservative flat sum, in the consumer a topology-aware critical path
 that **supersedes** it — where a route is computed, the local warning for
 that event chain is retracted from the tally.
 
-**Drop checking** is split between static and runtime:
-- **Static (`drop-sanity`)**: validates values are in range and that
-  effective delivery rate meets subscriber demand
-  (`rate × (1 - n/w) >= sub.min_rate`). No composition along a
-  route — drop rates depend on runtime conditions.
-- **Runtime monitoring**: checks the observed delivery ratio against
-  `drop.max`. Burstiness detection (autocorrelation, dispersion
-  index) and `max_consecutive` checking are designed extensions — see
-  [Burstiness](contract-theory.md#burstiness) for the metrics and
-  implementation status.
+**Loss checking** (since v0.3.48) is split between static and runtime:
+- **Static**: `link-exceeds-latency`, `outage-aperiodic`,
+  `lossless-unbounded-link` and the composition of outages along an
+  event chain (`outage-tightness`). `availability` is reported as
+  monitored, not proven.
+- **Runtime monitoring**: each take is on time or lost by `max_latency`;
+  the gap since the last on-time take (from the subscription's creation,
+  plus the target's discovery allowance for the first) is judged against
+  `max_outage` while the mode has a path publishing the topic; the
+  down-time past it is summed per sliding window for `availability`; and
+  any sample settled as lost on a `lossless` topic is a violation. The
+  definitions are contract-semantics.md 4.3; the conformance suite's
+  `k35-*` trace cases hold them.
 
 **Satisfiability checking**: when args have `type: bool` or `choices:`,
 the checker uses Z3 to verify no valid arg combination produces a
@@ -2898,9 +2920,8 @@ structurally broken manifest. A passing manifest is **variant-complete**.
 
 **Consistency**: when checking a manifest tree, the checker merges all
 declarations for the same resolved topic or service name. `type:` must
-match across all scopes, as must `rate:`, `max_transport:`, the
-topic-level `qos:` block and `drop:` wherever two scopes both declare
-them. Endpoint lists (`pub:`/`sub:`, `server:`/`client:`) are merged.
+match across all scopes, as must `rate:`, the topic-level `qos:` block,
+`lossless:` and `depends_on:` wherever two scopes both declare them. Endpoint lists (`pub:`/`sub:`, `server:`/`client:`) are merged.
 Endpoint-level `qos:` overrides live on a node and are local to the
 declaring scope — they do not need to agree across scopes.
 
@@ -2923,9 +2944,10 @@ error[rate-hierarchy]: publisher 'controller/cmd' min_rate (10 Hz) < topic
   rate (30 Hz)
   --> control.contract.yaml:20:5         topics.command/control_cmd
 
-error[drop-sanity]: effective delivery rate (9.50 Hz = 10 Hz * 0.9500
-  delivery) < subscriber 'tracker/input' min_rate (10 Hz)
-  --> perception.contract.yaml:15:5      topics./perception/pointcloud
+error[link-exceeds-latency]: subscriber 'tracker/input' requires a sample
+  within 10ms of its publish (`max_latency`), but the link 'lan' it names is
+  designed for 20ms (`links.lan.max_transport`): ...
+  --> perception.contract.yaml:15:5      nodes.tracker.sub.input.max_latency
 
 error[qos-match]: incompatible QoS on topic '/sensor/pointcloud' field
   'reliability': pub 'lidar_driver/output' offers 'best_effort', sub

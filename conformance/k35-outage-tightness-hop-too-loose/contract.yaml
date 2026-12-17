@@ -1,0 +1,20 @@
+# Register K35 (`drop-tightness` before v0.3.48): a hop's silence reaches the
+# chain's end after the route's latency, the filter's 10ms plus the link's
+# 5ms. The hop's 101ms + 15ms is past the end's 115ms.
+nodes:
+  filter:
+    sub: { raw: { max_outage: 101ms } }
+    pub: { filtered: {} }
+    paths: { main: { trigger: { input: [raw] }, output: [filtered], max_latency: 10ms } }
+  tracker:
+    sub: { filtered: { link: l, max_outage: 115ms } }
+links:
+  l: { max_transport: 5ms }
+topics:
+  /sensor/raw: { type: sensor_msgs/msg/PointCloud2, sub: [filter/raw] }
+  filtered: { type: std_msgs/msg/String, pub: [filter/filtered], sub: [tracker/filtered] }
+event_chains:
+  e2e:
+    trigger: { input: [/sensor/raw] }
+    output: [filtered]
+    max_latency: 100ms

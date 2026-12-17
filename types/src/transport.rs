@@ -95,6 +95,7 @@ pub(crate) fn apply_links(
         for (ep, props) in &mut node.subscribers {
             if let Some(name) = &props.link {
                 props.max_transport = Some(find(format!("nodes.{n}.sub.{ep}.link"), name)?);
+                props.link_loss = visible.get(name).and_then(|l| l.loss.clone());
             }
         }
         for (ep, props) in &mut node.cli {

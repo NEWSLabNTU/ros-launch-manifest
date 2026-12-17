@@ -1,0 +1,5 @@
+# Register K35: `max_age` is refused since v0.3.48; it mixed the hop's
+# latency with the silence between samples. `migrate` writes `max_latency`
+# and `max_outage`.
+nodes:
+  s: { sub: { in: { max_age: 50ms } } }

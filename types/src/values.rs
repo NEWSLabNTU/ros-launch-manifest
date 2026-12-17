@@ -641,7 +641,7 @@ pub struct LetDecl {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ValueRef {
     /// The dotted YAML path of the scalar (`nodes.n.paths.p.trigger.timer.
-    /// rate_hz`, `nodes.n.sub.a.max_age.duration`).
+    /// rate_hz`, `nodes.n.sub.a.max_outage.duration`).
     pub path: String,
     /// The value as written.
     pub written: String,
@@ -660,8 +660,8 @@ pub struct ValueRef {
 
 impl ValueRef {
     /// The key the value is written for: the path's last segment, or its
-    /// parent's for the value of a braces form (`max_age` for
-    /// `max_age.duration`).
+    /// parent's for the value of a braces form (`max_outage` for
+    /// `max_outage.duration`).
     pub fn key(&self) -> &str {
         let mut it = self.path.rsplit('.');
         let last = it.next().unwrap_or("");
@@ -1469,13 +1469,13 @@ mod tests {
     fn evaluates_with_units_and_provenance() {
         let m = manifest(
             "let:\n  rate: $(var lidar_hz) Hz\n  odd: 8.33 m/s\n\
-             nodes:\n  h:\n    pub:\n      o: {}\n    sub:\n      i: { max_age: 3 / $(let rate) }\n\
+             nodes:\n  h:\n    pub:\n      o: {}\n    sub:\n      i: { max_outage: 3 / $(let rate) }\n\
              \x20   paths:\n      t:\n        trigger: { timer: { rate: $(param update_rate) Hz } }\n\
              \x20       output: [o]\n",
         );
         let r = m.resolve_values(&Tree);
         assert!(r.errors.is_empty(), "{:?}", r.errors);
-        let age = &r.values["nodes.h.sub.i.max_age"];
+        let age = &r.values["nodes.h.sub.i.max_outage"];
         assert!((age.si - 0.03).abs() < 1e-12);
         assert!(
             age.reads
@@ -1495,17 +1495,18 @@ mod tests {
 
     #[test]
     fn a_wrong_dimension_suggests_the_inverse() {
-        let m = manifest("nodes:\n  h:\n    sub:\n      i: { max_age: $(param update_rate) Hz }\n");
+        let m =
+            manifest("nodes:\n  h:\n    sub:\n      i: { max_outage: $(param update_rate) Hz }\n");
         let r = m.resolve_values(&Tree);
         assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
         assert_eq!(r.errors[0].code, "param-dimension");
         assert_eq!(
             r.errors[0].message,
-            "`max_age` is a Time, and `$(param update_rate) Hz` is a Frequency (10 Hz, \
+            "`max_outage` is a Time, and `$(param update_rate) Hz` is a Frequency (10 Hz, \
              h.param.yaml). Did you mean `1 / $(param update_rate) Hz`?"
         );
         // Not an inverse: no suggestion.
-        let m = manifest("nodes:\n  h:\n    sub:\n      i: { max_age: $(param x) m/s }\n");
+        let m = manifest("nodes:\n  h:\n    sub:\n      i: { max_outage: $(param x) m/s }\n");
         let r = m.resolve_values(&NoLaunchTree);
         assert_eq!(r.errors[0].code, "param-dimension");
         assert!(
@@ -1515,7 +1516,7 @@ mod tests {
         );
         // Adding two dimensions.
         let m = manifest(
-            "let:\n  a: 1 s\nnodes:\n  h:\n    sub:\n      i: { max_age: $(let a) + 2 Hz }\n",
+            "let:\n  a: 1 s\nnodes:\n  h:\n    sub:\n      i: { max_outage: $(let a) + 2 Hz }\n",
         );
         let r = m.resolve_values(&NoLaunchTree);
         assert_eq!(r.errors[0].code, "param-dimension");
@@ -1530,7 +1531,7 @@ mod tests {
     fn lookup_errors_and_unknowns_pass_through() {
         let m = manifest(
             "hazards:\n  z: { monitors: [/a], ftti: $(param timeout) s }\n\
-             nodes:\n  h:\n    sub:\n      i: { max_age: $(param nope) s }\n",
+             nodes:\n  h:\n    sub:\n      i: { max_outage: $(param nope) s }\n",
         );
         let r = m.resolve_values(&Tree);
         let codes: Vec<&str> = r.errors.iter().map(|e| e.code).collect();
@@ -1543,7 +1544,7 @@ mod tests {
     #[test]
     fn range_is_checked() {
         let m = manifest(
-            "let:\n  a: 1 s\nnodes:\n  h:\n    sub:\n      i: { max_age: $(let a) - 2 s }\n",
+            "let:\n  a: 1 s\nnodes:\n  h:\n    sub:\n      i: { max_outage: $(let a) - 2 s }\n",
         );
         let r = m.resolve_values(&NoLaunchTree);
         assert_eq!(r.errors[0].code, "value-range");

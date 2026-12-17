@@ -15,15 +15,15 @@ fn err(src: &str) -> String {
 #[test]
 fn a_literal_parses_as_before() {
     let m = parse_manifest_str(
-        "nodes:\n  n:\n    sub:\n      a: { max_age: 500ms, min_rate: 10Hz }\n      \
-         b: { max_age: { duration: 500ms, source: requirement } }\n",
+        "nodes:\n  n:\n    sub:\n      a: { max_outage: 500ms, min_rate: 10Hz }\n      \
+         b: { max_outage: { duration: 500ms, source: requirement } }\n",
     )
     .unwrap();
     assert!(m.value_refs.is_empty());
     assert!(m.lets.is_empty());
-    assert_eq!(m.nodes["n"].subscribers["a"].max_age.ms(), Some(500.0));
+    assert_eq!(m.nodes["n"].subscribers["a"].max_outage.ms(), Some(500.0));
     assert_eq!(m.nodes["n"].subscribers["a"].min_rate_hz.hz(), Some(10.0));
-    assert_eq!(m.nodes["n"].subscribers["b"].max_age.ms(), Some(500.0));
+    assert_eq!(m.nodes["n"].subscribers["b"].max_outage.ms(), Some(500.0));
 }
 
 /// Without a launch tree a reference is unknown: the key is absent, the
@@ -32,14 +32,14 @@ fn a_literal_parses_as_before() {
 fn a_reference_alone_is_unknown() {
     let m = parse_manifest_str(
         "nodes:\n  n:\n    pub:\n      o: { min_rate: $(param rate) Hz }\n    \
-         sub:\n      i: { max_age: { duration: $(param t) s, param: t } }\n    \
+         sub:\n      i: { max_outage: { duration: $(param t) s, param: t } }\n    \
          paths:\n      p:\n        trigger: { timer: { rate: $(param rate) Hz } }\n        \
          output: [o]\n",
     )
     .unwrap();
     let n = &m.nodes["n"];
     assert!(n.publishers["o"].min_rate_hz.is_none());
-    assert!(n.subscribers["i"].max_age.is_none());
+    assert!(n.subscribers["i"].max_outage.is_none());
     // An unknown rate is an unknown trigger, never a guessed timer.
     assert!(n.paths["p"].trigger.is_none());
     let paths: Vec<&str> = m.value_refs.iter().map(|r| r.path.as_str()).collect();
@@ -47,12 +47,12 @@ fn a_reference_alone_is_unknown() {
         paths,
         [
             "nodes.n.pub.o.min_rate",
-            "nodes.n.sub.i.max_age.duration",
+            "nodes.n.sub.i.max_outage.duration",
             "nodes.n.paths.p.trigger.timer.rate",
         ]
     );
     assert!(m.value_refs.iter().all(|r| r.node.as_deref() == Some("n")));
-    assert_eq!(m.value_refs[1].key(), "max_age");
+    assert_eq!(m.value_refs[1].key(), "max_outage");
 }
 
 /// A `let:` of literals evaluates without a launch tree, and a value that
@@ -85,26 +85,26 @@ fn every_parse_time_refusal() {
     for (src, needle) in [
         // A reference without a unit.
         (
-            "nodes:\n  n:\n    sub:\n      i: { max_age: $(param t) }\n",
+            "nodes:\n  n:\n    sub:\n      i: { max_outage: $(param t) }\n",
             "`$(param t)` needs a unit",
         ),
         // A unit that is not one.
         (
-            "nodes:\n  n:\n    sub:\n      i: { max_age: $(param t) sec }\n",
+            "nodes:\n  n:\n    sub:\n      i: { max_outage: $(param t) sec }\n",
             "`sec` is not a unit",
         ),
         // A malformed reference.
         (
-            "nodes:\n  n:\n    sub:\n      i: { max_age: $(param) s }\n",
+            "nodes:\n  n:\n    sub:\n      i: { max_outage: $(param) s }\n",
             "malformed",
         ),
         (
-            "nodes:\n  n:\n    sub:\n      i: { max_age: $(env T) s }\n",
+            "nodes:\n  n:\n    sub:\n      i: { max_outage: $(env T) s }\n",
             "`$(env …)` is not read",
         ),
         // A `$(let)` naming nothing.
         (
-            "nodes:\n  n:\n    sub:\n      i: { max_age: $(let nope) }\n",
+            "nodes:\n  n:\n    sub:\n      i: { max_outage: $(let nope) }\n",
             "names no earlier entry",
         ),
         // A forward reference, and a cycle.
@@ -120,7 +120,7 @@ fn every_parse_time_refusal() {
         ),
         // `source:` beside a reference, in each braces form.
         (
-            "nodes:\n  n:\n    sub:\n      i: { max_age: { duration: $(param t) s, source: requirement } }\n",
+            "nodes:\n  n:\n    sub:\n      i: { max_outage: { duration: $(param t) s, source: requirement } }\n",
             "source-on-reference",
         ),
         (
@@ -156,10 +156,10 @@ fn a_parameter_default_parses() {
 #[test]
 fn a_count_takes_a_bare_reference() {
     let m = parse_manifest_str(
-        "topics:\n  /a: { type: std_msgs/msg/Empty, drop: { max_consecutive: $(param n k) } }\n",
+        "links:\n  l: { max_transport: 1ms, loss: { max: $(param n k), in: 10 } }\n",
     )
     .unwrap();
-    assert_eq!(m.value_refs[0].path, "topics./a.drop.max_consecutive");
+    assert_eq!(m.value_refs[0].path, "links.l.loss.max");
 }
 
 struct Tree;
@@ -203,7 +203,7 @@ fn the_launch_tree_fills_the_values() {
                output: [scan]\n  \
                det:\n    sub:\n      scan:\n        min_rate: $(let lidar_rate)\n        \
                qos: { liveliness: manual_by_topic, lease_duration: $(param watchdog_ms) ms }\n        \
-               max_age: 3 / $(let lidar_rate)\n";
+               max_outage: 3 / $(let lidar_rate)\n";
     let (pr, res) = resolve_manifest_str(src, &Tree).unwrap();
     assert!(res.errors.is_empty(), "{:?}", res.errors);
     let m = pr.manifest;
@@ -213,7 +213,7 @@ fn the_launch_tree_fills_the_values() {
     ));
     let det = &m.nodes["det"].subscribers["scan"];
     assert_eq!(det.min_rate_hz.hz(), Some(100.0));
-    assert_eq!(det.max_age.ms(), Some(30.0));
+    assert_eq!(det.max_outage.ms(), Some(30.0));
     assert_eq!(
         det.qos
             .as_ref()
@@ -240,9 +240,10 @@ fn the_launch_tree_fills_the_values() {
 /// predict_frequency`): accepted, and evaluated in seconds.
 #[test]
 fn a_dimensionless_reference_forms_a_duration() {
-    let src = "nodes:\n  n:\n    sub:\n      i: { max_age: $(param steps) / ($(param freq) Hz) }\n";
+    let src =
+        "nodes:\n  n:\n    sub:\n      i: { max_outage: $(param steps) / ($(param freq) Hz) }\n";
     let m = parse_manifest_str(src).unwrap();
-    assert_eq!(m.value_refs[0].path, "nodes.n.sub.i.max_age");
+    assert_eq!(m.value_refs[0].path, "nodes.n.sub.i.max_outage");
     struct T;
     impl Lookup for T {
         fn param(&self, _: &RefAt, _: &ParamNode, name: &str) -> Read {
@@ -267,7 +268,7 @@ fn a_dimensionless_reference_forms_a_duration() {
     let (pr, res) = resolve_manifest_str(src, &T).unwrap();
     assert!(res.errors.is_empty(), "{:?}", res.errors);
     assert_eq!(
-        pr.manifest.nodes["n"].subscribers["i"].max_age.ms(),
+        pr.manifest.nodes["n"].subscribers["i"].max_outage.ms(),
         Some(1000.0)
     );
 }
@@ -278,7 +279,7 @@ fn a_dimensionless_reference_forms_a_duration() {
 fn a_let_entry_reads_a_count_where_it_gets_a_dimension() {
     let m = parse_manifest_str(
         "let:\n  horizon: $(param n steps) / ($(param n freq) Hz)\n\
-         nodes:\n  n:\n    sub:\n      i: { max_age: $(let horizon) }\n",
+         nodes:\n  n:\n    sub:\n      i: { max_outage: $(let horizon) }\n",
     )
     .unwrap();
     assert_eq!(m.lets.len(), 1);

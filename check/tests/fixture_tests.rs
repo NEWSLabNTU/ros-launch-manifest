@@ -242,21 +242,6 @@ fn fixture_violations_scope_budget() {
 }
 
 #[test]
-fn fixture_violations_drop_sanity() {
-    let m = parse_manifest(&fixture_path("manifest_violations")).unwrap();
-    let result = run_checks(&m);
-    // drop-sanity checks values are in valid range
-    let drop_diags: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.rule_id == "drop-sanity")
-        .collect();
-    // The fixture has valid drop values so no drop-sanity errors expected from the base fixture
-    // (the old drop-rate and drop-consecutive rules did chain analysis which is now runtime-only)
-    let _ = drop_diags;
-}
-
-#[test]
 fn fixture_violations_wiring() {
     let m = parse_manifest(&fixture_path("manifest_violations")).unwrap();
     let result = run_checks(&m);
@@ -852,11 +837,11 @@ fn fixture_standalone_no_per_manifest_errors() {
 }
 
 #[test]
-fn fixture_standalone_subscriber_max_age_ms() {
+fn fixture_standalone_subscriber_max_outage() {
     let m = parse_manifest(&fixture_path("manifest_standalone")).unwrap();
     let consumer = &m.nodes["consumer"];
     let odometry = &consumer.subscribers["odometry"];
-    assert_eq!(odometry.max_age.ms(), Some(100.0));
+    assert_eq!(odometry.max_outage.ms(), Some(100.0));
     assert_eq!(odometry.min_rate_hz.hz(), Some(50.0));
 }
 
@@ -1005,23 +990,23 @@ fn fixture_endpoint_transport_has_no_errors_and_the_flat_sum_is_pessimistic() {
     );
 }
 
-// ── manifest_drop_tightness: a hop looser than its scope path (phase 90 G3) ──
+// ── manifest_outage_tightness: a hop looser than its chain's end (v0.3.48) ──
 
 #[test]
-fn fixture_drop_tightness_names_the_one_looser_hop() {
-    let m = parse_manifest(&fixture_path("manifest_drop_tightness")).unwrap();
+fn fixture_outage_tightness_names_the_one_looser_hop() {
+    let m = parse_manifest(&fixture_path("manifest_outage_tightness")).unwrap();
     let result = run_checks(&m);
     let hits: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| d.rule_id == "drop-tightness")
+        .filter(|d| d.rule_id == "outage-tightness")
         .collect();
     assert_eq!(hits.len(), 1, "{hits:?}");
     let d = hits[0];
     assert_eq!(d.severity, Severity::Warning);
-    assert_eq!(d.path, "event_chains.e2e.drop");
+    assert_eq!(d.path, "event_chains.e2e");
     assert!(
-        d.message.contains("topic 'tracks'") && d.message.contains("8 / 100"),
+        d.message.contains("hop 'tracker/filtered'") && d.message.contains("210ms"),
         "{}",
         d.message
     );
@@ -1029,22 +1014,6 @@ fn fixture_drop_tightness_names_the_one_looser_hop() {
         !result.has_errors(),
         "{:?}",
         result.errors().collect::<Vec<_>>()
-    );
-}
-
-/// The migrated pipeline: the tracker's drop now sits on its output topic
-/// (2 / 100), inside the scope path's 4 / 100, so nothing is reported.
-#[test]
-fn fixture_pipeline_drop_fits_its_scope_path() {
-    let m = parse_manifest(&fixture_path("manifest_pipeline")).unwrap();
-    let result = run_checks(&m);
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.rule_id == "drop-tightness"),
-        "{:?}",
-        result.diagnostics
     );
 }
 
@@ -1068,7 +1037,7 @@ fn all_fixtures_round_trip() {
         "manifest_qos_match",
         "manifest_parallel_pipeline",
         "manifest_endpoint_transport",
-        "manifest_drop_tightness",
+        "manifest_outage_tightness",
     ];
     for name in fixtures {
         let path = fixture_path(name);

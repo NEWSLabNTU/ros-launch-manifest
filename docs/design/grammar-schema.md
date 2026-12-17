@@ -58,8 +58,8 @@ types:
   # A reusable value shape. `forms` lists the accepted spellings of one value.
   bound:
     forms:
-      - scalar: { quantity: time, subst: true }      # max_age: 50 ms
-      - map: Budget                                  # max_age: { duration: 50 ms, source: ... }
+      - scalar: { quantity: time, subst: true }      # max_latency: 50 ms
+      - map: Budget                                  # max_latency: { duration: 50 ms, source: ... }
   loss_bound:
     forms:
       - string: { pattern: "N / W", parse: loss_ratio }   # drop: 2 / 10
@@ -71,16 +71,16 @@ contexts:
     layer: core
     extensible: false
     keys:
-      max_age:
+      max_latency:
         type: bound
         kind: requirement
-        since: 0.1.0
-        doc: "Subscriber: maximum data age at receive (now - header.stamp)."
-      max_age_ms:
+        since: 0.3.48
+        doc: "Subscriber: the longest delay of a delivered sample over one hop."
+      max_transport_ms:
         removed:
           since: 0.1.60
-          doc: "Renamed `max_age:` with a unit. `play_launch migrate <contract> --write` rewrites it."
-          rewrite: { to: max_age, value: "{v} ms" }   # optional: drives migrate when mechanical
+          doc: "Renamed `max_transport:` with a unit. `play_launch migrate <contract> --write` rewrites it."
+          rewrite: { to: max_transport, value: "{v} ms" }   # optional: drives migrate when mechanical
       fault_reaction:
         type: { map: OnViolation }
         kind: requirement

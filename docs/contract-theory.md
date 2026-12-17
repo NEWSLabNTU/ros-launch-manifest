@@ -37,7 +37,7 @@ Symbols used throughout this document:
 | $L_{\text{node}}(X)$ | Worst-case processing time of node $X$ (from `max_latency`) |
 | $L_{\text{transport}}(X \to Y)$ | Worst-case transport time between nodes $X$ and $Y$ (the receiving subscriber's `max_transport`, else the topic's; 0 when neither is declared) |
 | $L_{\max}$, $L_{\min}$ | Worst / best case end-to-end latency of a path or scope |
-| $A_{\max}$ | Maximum data age at a subscriber (ms) — runtime checked via `max_age` |
+| $O_{\max}$ | Longest outage at a subscriber (ms): no on-time take for longer than this (`max_outage`, since v0.3.48); the data age is at most `max_latency` + $O_{\max}$ |
 | $f$ | Frequency (Hz) |
 | $P$ | Timer period (ms) |
 | $J$ | Timer jitter — max deviation from the ideal period (ms) |
@@ -220,9 +220,9 @@ cross-machine hops (sensor ECUs, network bridges), declare
 `max_transport` to make the budget explicit.
 
 **Age accumulates** along the chain — each node and transport hop adds
-to the total time since the original sensor reading. Age is checked at
-runtime on subscriber endpoints (`max_age`), not statically composed.
-See [Data Age](#data-age).
+to the total time since the original sensor reading. A subscriber bounds
+its own hop (`max_latency`) and its longest silence (`max_outage`); its
+data age is at most their sum. See [Data Age](#data-age).
 
 ### Parallel (Fork-Join)
 
@@ -322,55 +322,43 @@ consecutive drops don't propagate because the timer fires regardless
 of whether new data arrived. Each segment (before and after the
 periodic node) is checked independently.
 
-### Drop Budgets
+### Loss: Outage Composition
 
-Drops are declared in a `drop:` block — `max: N, in: W`, from which
-the drop rate $d = n/w$ is computed, and `max_consecutive: K`. It sits
-on **topics** (transport drops) and **event chains** (E2E drops). A node
-path's `drop:` is refused (v0.1.60, phase 90 G3): it played no role in
-composition and nothing read it. If a node internally drops messages,
-state the loss on the topic it outputs, or model the effect as a lower
-`pub.min_rate` on its output.
+Since v0.3.48 (nano-ros #6880) loss is stated **in time**, on subscribers,
+so it does not depend on the publisher's rate: a sample later than the
+subscriber's `max_latency` counts as lost, and `max_outage` bounds the
+longest interval with no on-time take. A topic's and an event chain's
+`drop:` count are refused. The definitions are
+[design/contract-semantics.md](design/contract-semantics.md) section 4.3.
 
-**Static checking** (`drop-sanity`) validates local consistency only:
+An event chain's end-to-end loss is the `max_outage` of its last
+subscriber $E$. A hop subscriber $H$ on the route that may stay silent
+$O(H)$ makes the end silent up to $O(H)$ plus the latency from $H$'s take
+to $E$'s, so each such hop must satisfy
 
-- Values in range: $0 \leq d \leq 1$, `n \leq w` in `"N / W"` counts,
-  `max_consecutive` a positive integer
-- Rate-drop compatibility: a topic's effective delivery rate must meet
-  subscriber demand:
+$$O(H) + L(H \to E) \leq O(E)$$
 
-$$f_{\text{topic}} \cdot (1 - d_{\text{topic}}) \geq f_{\min}(\text{sub})$$
+with $L(H \to E)$ the node paths' `max_latency` and the hops' transport
+along the route (the terms `chain-latency` sums). A hop that does not is a
+part looser than its whole: `outage-tightness`, a warning. This crate
+checks the topics of the chain's own manifest; a consumer that merges the
+launch tree checks the route on the global graph with `judge_outage_hop`.
 
-Cross-scope, two scopes declaring the same topic must agree on its drop
-budget — the `consistency` rule, which runs in the consumer's merge layer
-(`resolve/src/ros/manifest_loader.rs`), not in this crate's registry. The
-scope-vs-topic tightness check (a scope's `drop.max` must not be
-tighter than a topic's on its route — part > whole) is `drop-tightness`
-(phase 90 G3, a warning): this crate checks the topics of the scope
-path's own manifest, and a consumer that merges the launch tree checks
-the route on the global graph, across scopes. Only `max` / `in` is
-compared: consecutive runs reset at periodic nodes, so `max_consecutive`
-does not compose this way.
-
-**What `drop` means** is defined once, in
-[design/contract-semantics.md](design/contract-semantics.md) section 4.3: in
-every window of `in` consecutive messages at most `max` are lost, and no run
-of more than `max_consecutive` is lost. It is a deterministic weakly-hard
-bound, not a probability. Runtime monitoring judges exactly that, per
-subscriber and per window (play_launch's `drop-rate-runtime` and
-`drop-consecutive-runtime`). The ratio $d = n/w$ used above is the bound's
-long-run consequence, which is all the static rate check needs. See
-[Burstiness](#burstiness) for the detection metrics and Appendix A for the
-estimators.
+A topic that must lose nothing states `lossless: true`, checkable only
+against the (m, k) loss bound of the link each subscriber crosses
+(`links.<l>.loss: { max, in }`); without one it is
+`lossless-unbounded-link`. `availability: { min, over }` bounds the share of
+each window the subscriber spends past `max_outage`; it is monitored at run
+time and reported as not proven at build time.
 
 ### Composition Summary
 
-| Topology | Latency | Rate | Age | Drop |
+| Topology | Latency | Rate | Age | Outage |
 |----------|---------|------|-----|------|
-| **Series** | sum of nodes + transport | preserved | sum along chain | runtime monitoring |
-| **Parallel, with `sync:`** | max(branches) + fusion | $\min$ of branches | max(branches) + fusion | runtime monitoring |
+| **Series** | sum of nodes + transport | preserved | sum along chain | hop outage + latency to the end |
+| **Parallel, with `sync:`** | max(branches) + fusion | $\min$ of branches | max(branches) + fusion | any branch's outage + latency to the end |
 | **Parallel, without `sync:`** | max(branches) + fusion | **sum** of branches | triggering branch + fusion | runtime monitoring |
-| **Periodic** | $P$ + $J$ + node | $1000/P$ (independent) | resets stamp chain | runtime monitoring |
+| **Periodic** | $P$ + $J$ + node | $1000/P$ (independent) | resets stamp chain | hop outage + one period + latency |
 
 ## Verification Rules
 
@@ -508,32 +496,22 @@ scope S: max_latency: 100ms
 
 If E later gets a budget of 25ms: 50 + 30 + 25 = 105 > 100. Warning.
 
-### Drop Example
-
-Drop budgets are checked statically for local consistency (sanity) and
-at runtime for actual behavior. Composition is defined over **topics**
-(transport) and **event chains** (E2E); a node path's `drop:` is refused
-(v0.1.60).
+### Outage Example
 
 ```
-scope S path: drop: { max: 10, in: 100 }   → d = 0.10
-  topic T1:   drop: { max: 3, in: 100 }   → d = 0.03  (A → B transport)
-  topic T2:   drop: { max: 3, in: 100 }   → d = 0.03  (B → C transport)
-  topic T3:   (no drop budget)                            (C → D transport)
+event chain S: /raw -> A -> T1 -> B -> T2 -> C
+  A.raw:      max_outage: 150ms
+  B (T1):     max_outage: 190ms, link with max_transport 5ms
+  C (T2):     max_outage: 200ms   (the chain's end)
+  A: max_latency 10ms, B: max_latency 20ms
 ```
 
-**Tightness check** (`drop-tightness`): T1 drop (3%) <= S drop (10%).
-T2 (3%) <= 10%. OK: no topic on the route permits more loss than the
-event chain.
+**Tightness check** (`outage-tightness`): A's 150 + (10 + 5 + 20) = 185
+≤ 200: fits. B's 190 + 20 = 210 > 200: a part looser than its whole,
+reported for B.
 
-**Rate-drop check**: if T1 has `rate: 10` and subscriber B has
-`min_rate: 9`: effective delivery = $10 \times (1 - 0.03) = 9.7$ Hz ≥ 9. Passes.
-
-**Runtime monitoring** judges each topic's own bound per subscriber: at
-most `max` lost in every window of `in`, and no run over
-`max_consecutive`. An event chain's end-to-end `drop` is not monitored at
-run time yet. See [Burstiness](#burstiness), and Appendix A for the
-(non-normative) estimators.
+**Runtime monitoring** judges each subscriber's own `max_outage` on its
+takes, from the subscription's creation. See contract-semantics.md 4.3.
 
 ### Partial Decomposition
 
@@ -561,31 +539,35 @@ This works because causal paths preserve `header.stamp` through the
 chain — each node copies the input stamp to the output (see
 [Timestamps and Data Flow](launch-manifest.md#timestamps-and-data-flow)).
 
-**`max_age`** is declared on **subscriber endpoints**, not on paths.
-It constrains data freshness at the point of consumption:
+A subscriber does not bound this age directly (`max_age` is refused since
+v0.3.48). It states two requirements, both on the receiver's own clock:
 
 ```yaml
+links:
+  lan: { max_transport: 8ms }
 nodes:
   planner:
     sub:
       objects:
-        max_age: 200ms          # data must be fresher than 200ms
+        link: lan
+        max_latency: 20ms       # one hop: a later sample counts as lost
+        max_outage: 180ms       # no on-time sample for at most 180ms
 ```
 
-**Runtime checking:** the interception layer reads `header.stamp` on
-every `rcl_take` and compares to current time. If
-`now - stamp > max_age`, a violation is flagged.
+The age at the consumer is then at most `max_latency + max_outage` (here
+200ms), with no clock synchronisation needed for `max_outage`.
 
-**Static checking** does not trace the full causal chain (which would
-require every upstream node to have a latency budget). A local
-feasibility check — subscriber `max_age` vs the `max_latency` of
-the event chain feeding it — is possible in principle but not currently
-implemented. Two other rules do read the declaration: `lifespan-age`
-(cross-scope) rejects a `max_age` longer than the topic's `qos.lifespan`,
-since DDS has already discarded a sample that old and no runtime behaviour
-can satisfy both; and `max_age` is one of the mechanisms
-[FDTI](#fdti--detection) counts when a subscriber declares an
-`fault_reaction` for a `late` fault.
+**Runtime checking:** each take is on time when it lands within
+`max_latency` of its publish (judged where the link's clocks are
+synchronised; elsewhere every take counts as on time), and the gap since
+the last on-time take is held to `max_outage`.
+
+**Static checking:** `link-exceeds-latency` compares `max_latency` with the
+link's designed transport; `outage-tightness` composes outages along an
+event chain; `lifespan-age` (cross-scope) compares the topic's
+`qos.lifespan` with `max_latency`; and `max_outage` is one of the
+mechanisms [FDTI](#fdti--detection) counts when a subscriber declares a
+`fault_reaction`.
 
 **For multi-input nodes:** the age at a subscriber depends on whether
 the inputs are synchronised. With `sync:`, age reflects the oldest input
@@ -851,16 +833,15 @@ interval for that class is the **min** over them
 
 | Fault class | Mechanism read |
 |-------------|----------------|
-| `omission` | the effective `qos.lease_duration` (subscriber over topic); and `sub.max_age`, but **only** under `fault_reaction.mechanism: diagnostics \| application` |
-| `late` | the effective `qos.deadline`, `sub.max_age` |
-| `loss` | `drop.max_consecutive` × the topic's period |
+| `omission` | the effective `qos.lease_duration` (subscriber over topic); and `sub.max_outage`, but **only** under `fault_reaction.mechanism: diagnostics \| application` |
+| `late` | the effective `qos.deadline`, `sub.max_latency` |
+| `loss` | `sub.max_outage` (a run of lost or late samples is a silence; `drop.max_consecutive` × the topic's period before v0.3.48) |
 | `reported` | the guard **is** a detector's output: its period + the publishing path's `max_latency` |
 
-`max_age` is gated on the mechanism because under `qos`, the default, only
-middleware events fire, and an age limit evaluated on arrival never fires
-while nothing arrives; `diagnostics` and `application` mean the node reads
-the age of its newest sample on its own clock, which does notice silence
-(`max_age_evaluated`, same file).
+`max_outage` is gated on the mechanism because under `qos`, the default,
+only middleware events fire; `diagnostics` and `application` mean the node
+times the gap since its last on-time take on its own clock, which does
+notice silence.
 
 **Across classes the direction reverses: it is the MAX.** A hazard's
 interval must cover whichever fault occurs, so a hazard claiming several
@@ -966,6 +947,10 @@ diffs against the default run, reporting only what that mode introduces,
 tagged `mode:<rule>`.
 
 ## Burstiness
+
+**Historical (before v0.3.48).** Loss is stated in time since v0.3.48
+(`max_outage`, `availability`); this section and Appendix A describe the
+retired `drop:` count and are kept as estimators only.
 
 The drop composition rules assume each drop is independent (Bernoulli
 model). In practice, DDS transport drops are often **bursty** — network
@@ -1147,7 +1132,7 @@ unstamped, not exercised), because omitting them would read as "costs
 nothing".
 
 **What is not captured, deliberately.** Neither tool emits `rate`,
-`min_rate`, `max_latency`, `max_age`, `max_jitter`, `event_chains:` or
+`min_rate`, `max_latency`, `max_outage`, `max_jitter`, `event_chains:` or
 `criticality`. A run observes that a topic published at 9.97 Hz; it cannot
 observe whether 10 Hz was *required*. Every measured number is therefore
 emitted as a **comment** for a human to promote, and until someone does, the

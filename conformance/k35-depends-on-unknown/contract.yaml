@@ -1,0 +1,3 @@
+# Register K35: a dependency names a topic of the contract.
+topics:
+  /video/delta: { type: sensor_msgs/msg/CompressedImage, depends_on: /video/keyframes }

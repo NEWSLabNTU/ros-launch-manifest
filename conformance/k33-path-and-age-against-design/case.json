@@ -4,4 +4,4 @@
     "ages": { "ctrl/odom": { "max": "25ms" } } } },
   "expect": [
     { "rule": "path-measured-exceeds", "path": "nodes.ctrl.paths.loop.max_latency" },
-    { "rule": "age-measured-exceeds", "path": "nodes.ctrl.sub.odom.max_age" } ] }
+    { "rule": "age-measured-exceeds", "path": "nodes.ctrl.sub.odom.max_latency" } ] }

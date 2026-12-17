@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn k34_a_timer_path_is_a_polled_reaction() {
         let m = crate::parse_manifest_str(
-            "nodes:\n  gate:\n    sub:\n      hb:\n        max_age: 1s\n        \
+            "nodes:\n  gate:\n    sub:\n      hb:\n        max_outage: 1s\n        \
              fault_reaction: { on: omission, reaction: tick, within: 200ms }\n      \
              cmd: {}\n    pub:\n      out: {}\n    paths:\n      tick:\n        \
              trigger: { timer: { rate: 10Hz, jitter: 2ms } }\n        output: [out]\n        \

@@ -32,7 +32,7 @@ to the communication graph**.
 | Which nodes to run | Named endpoints (pub/sub/srv/cli) |
 | How to remap names | First-class topic wiring with type + QoS |
 | Which files to include | Child scopes with their own manifests |
-| *(nothing)* | Timing contracts: latency, age, drops |
+| *(nothing)* | Timing contracts: latency, outage, loss |
 | *(nothing)* | Hazards, reactions and operational modes |
 
 One manifest per launch file. The tree of manifests mirrors the tree
@@ -71,7 +71,8 @@ nodes:
 
 # Topics: First-Class Wiring
 
-Topics wire endpoints together with type, QoS, rate, and drop tolerance.
+Topics wire endpoints together with type, QoS and rate; loss is stated
+in time on the subscribers (`max_latency`, `max_outage`).
 
 ```yaml
 topics:
@@ -80,10 +81,7 @@ topics:
     pub: [controller/cmd]
     sub: [validator/input]
     rate: 30Hz
-    drop:
-      max: 1                      # 1% transport loss allowed:
-      in: 100                     # at most 1 in any 100
-      max_consecutive: 3          # never 3+ drops in a row
+    lossless: false               # `true` needs a link `loss` bound
     qos:
       reliability: reliable
       durability: transient_local
@@ -94,27 +92,26 @@ code, and convention. The manifest makes it **explicit and checkable**.
 
 ---
 
-# Rate Hierarchy with Drops
+# Rate Hierarchy and Outage
 
-The publisher produces, transport may drop, subscriber demands:
+The publisher produces, the subscriber demands:
 
 ```
-pub.min_rate  >=  rate  >=  rate × (1 - n/w)  >=  sub.min_rate
-     30                30          30 × 0.99 = 29.7           29
-                                   drop: { max: 1, in: 100 }
+pub.min_rate  >=  rate  >=  sub.min_rate
+     30                30         29
 ```
 
-**supply ≥ channel ≥ effective delivery ≥ demand**
+**supply ≥ channel ≥ demand**
 
-Drop rates compose multiplicatively through a pipeline:
+Loss is stated **in time**, not as a count (v0.3.48): a subscriber's
+`max_outage` bounds its longest silence with no on-time sample. Along an
+event chain a hop's outage reaches the end one route latency later:
 
-$$\mathcal{R}_{\text{chain}} = \prod_i (1 - d_i)$$
-
-Three topics at 2% each: $0.98^3 = 0.941$ → 5.9% E2E drop rate.
+$$	ext{hop.max\_outage} + 	ext{latency(hop} \to \text{end)} \le \text{end.max\_outage}$$
 
 ---
 
-# Timing Contracts: Latency and Age
+# Timing Contracts: Latency and Outage
 
 **`max_latency: 30ms`** — processing time (trigger input → output publish)
 
@@ -127,9 +124,11 @@ sensor → [cropbox: 5ms] → [ground_filter: 15ms] → [detector: 30ms]
 - **Node**: `rcl_take` → `rcl_publish` (processing only)
 - **Scope**: first take → last publish (includes internal transport)
 
-**`max_age: 200ms`** — data freshness from original source
+**`max_latency: 20ms`, `max_outage: 200ms`** on a subscriber — one hop,
+publish to take (a later sample is lost), and the longest silence with
+no on-time take. The data age at the consumer is at most their sum:
 
-$$\text{age} = \text{now} - \text{header.stamp}$$
+$$\text{age} = \text{now} - \text{header.stamp} \le \text{max\_latency} + \text{max\_outage}$$
 
 Causal paths preserve `header.stamp`. Periodic nodes reset the chain.
 
@@ -177,7 +176,8 @@ nodes:
   detector:
     sub:
       scan:
-        max_age: 120ms          # REQUIREMENT: freshness at receive
+        max_latency: 20ms       # REQUIREMENT: one hop, publish to take
+        max_outage: 100ms       # REQUIREMENT: longest silence
     pub:
       boxes: {}
     paths:
@@ -254,7 +254,7 @@ require nothing losable.
 
 # Verification Rules
 
-**19 single-manifest checks** + cross-scope checks in the consumer,
+**24 single-manifest checks** + cross-scope checks in the consumer,
 all at authoring time, before any code runs:
 
 | Rule | What it catches | Severity |
@@ -262,7 +262,8 @@ all at authoring time, before any code runs:
 | `rate-hierarchy` | pub rate < topic rate < sub rate, and the upper bounds too | Error |
 | `latency-bound-overflow`* | Child path budget > ancestor path budget (part > whole) | Error |
 | `chain-latency` | Flat sum > scope budget (cross-scope: derived critical path) | Warning |
-| `drop-sanity` | `drop:` values out of range; effective rate < sub demand | Error |
+| `link-exceeds-latency` | The link is designed slower than the subscriber's `max_latency` | Error |
+| `outage-tightness` | A hop's outage plus its latency to the chain's end exceeds the end's | Warning |
 | `causal-dag` | Feedback cycle (sampled: true breaks it) | Error |
 | `satisfiability` | Arg combo produces dangling entities (Z3) | Error/Warning |
 | `dangling-entity` | Topic with 0 publishers after filtering | Warning/Error |
@@ -320,11 +321,11 @@ a synchronizer (`sync:`) emits one output per matched set, and that is
 paced by its **slowest** input. Taking the min in both cases understates
 a fan-in node's load by exactly the factor that decides whether it fits.
 
-Drop composition — one `drop:` block, three places it may sit:
-- **`max: N, in: W`** on a topic (transport), an event chain (E2E) or
-  a node path (messages the node itself skips)
-- **`max_consecutive: K`** beside it — never K+ in a row
-- A bare `drop: 2 / 100` is shorthand for `max: 2, in: 100` alone
+Loss, stated in time (v0.3.48):
+- **`max_outage`** on a subscriber — the longest silence with no on-time
+  take; an event chain's is its last subscriber's
+- **`availability: { min, over }`** beside it — many short outages add up
+- **`lossless: true`** on a topic, against a link's `loss: { max, in }`
 
 ---
 
@@ -353,12 +354,12 @@ Example: `pose_source: gnss` but no `gnss_node` declared →
 **Grammar**: enumerable — `types/src/field_table.rs` is the single
 source, `docs/format-reference.md` is generated from it, and an unknown
 key is a **parse error**
-**Checker**: 19 single-manifest rules (incl. Z3 satisfiability) +
+**Checker**: 24 single-manifest rules (incl. Z3 satisfiability) +
 cross-scope rules in the consumer (`consistency`, `latency-bound-overflow`,
 critical-path `chain-latency`, `chain-sampling-feasibility`,
 `fault-reaction-time`, the mode and `fallback sequence-*` rules, the
 `derivable-*` comparisons, …)
-**Runtime**: rate/age/latency/drop enforcement via RCL interception
+**Runtime**: rate/latency/outage/availability enforcement via RCL interception
 (`--enforce-rules`, default `warn`), plus the live fault observer —
 `hazard-detected`, `hazard-reaction`, `hazard-recovered`,
 `mode-availability`

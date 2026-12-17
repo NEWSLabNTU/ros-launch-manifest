@@ -163,28 +163,26 @@ fn contracts_layer_numbers() {
         Some("best_effort")
     );
     let sub = &c.sub_endpoints["/perception/detection/detector/pointcloud"];
-    assert_eq!(sub.max_age_ms, Some(100.0));
+    // The golden file keeps the pre-v0.3.48 `max_age_ms: 100.0`: an old
+    // model loads, and the data age is dropped (it was neither the hop's
+    // latency nor an outage).
+    assert_eq!((sub.max_latency_ms, sub.max_outage_ms), (None, None));
     assert!(!sub.state);
     assert!(c.sub_endpoints["/perception/tracker/input"].state);
     assert_eq!(
         c.srv_endpoints["/perception/detection/detector/trigger"].max_response_ms,
         Some(100.0)
     );
-    // node path = processing budget; scope path = E2E with correlation + drops
+    // node path = processing budget; scope path = E2E with correlation
     assert_eq!(
         c.node_paths["/perception/detection/detector/main"].max_latency_ms,
         Some(30.0)
     );
     let e2e = &c.event_chains["/perception/e2e"];
     assert_eq!(e2e.max_latency_ms, Some(85.0));
-    // The golden file keeps the pre-v0.3.37 `max_drop_rate: 0.08`: an old
-    // model loads, the ratio is ignored (it was never the bound), and the
-    // window is absent, so a monitor reads it as unmonitored.
-    let drop = e2e.drop.as_ref().unwrap();
-    assert_eq!(
-        (drop.max, drop.window, drop.max_consecutive),
-        (None, None, Some(5))
-    );
+    // The golden file keeps a pre-v0.3.37 `drop: { max_drop_rate: 0.08 }`
+    // on the chain: an old model loads, and the field is dropped (loss is
+    // stated in time on the chain's last subscriber since v0.3.48).
     // topic channel contract
     // The golden file still carries the topic's `max_transport_ms: 5.0`, a
     // field v0.3.15 removed: an old model loads, and the field is dropped.

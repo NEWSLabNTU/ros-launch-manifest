@@ -1,5 +1,5 @@
 # Autoware-like perception pipeline: lidar → cropbox → ground → fusion → tracker.
-# Clean manifest — all budgets, rates, and drops are feasible.
+# Clean manifest — all budgets and rates are feasible.
 #
 # Topic naming: topic keys are ROS topic names.
 # - Relative (`cropped_points`): resolved against scope ns at check time.
@@ -109,11 +109,9 @@ topics:
     pub: [tracker/tracked_objects]
     sub: []
     rate: 10Hz
-    drop: 2 / 100
 
 event_chains:
   perception:
     trigger: { input: [/sensing/lidar/pointcloud] }
     output: [tracked_objects]
     max_latency: 60ms
-    drop: 4 / 100

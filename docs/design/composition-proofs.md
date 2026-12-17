@@ -117,6 +117,9 @@ determines; any such contributor makes the derivation `Unknown`, never 0
 
 ## Theorem 5: drop along a route
 
+**Superseded (v0.3.48, register K35).** `drop` is refused; loss is stated in
+time and composes by theorem 8. Kept for the record.
+
 Definition (4.3): a stream satisfies `drop { max: N, in: W }` iff in every W
 consecutive messages at most N are lost.
 
@@ -139,14 +142,15 @@ upstream is not a loss downstream and the window does not transfer; the
 chain's `drop` is then the downstream topic's own. (ii) `max_consecutive`:
 runs at different hops can interleave, so no bound on the route's longest run
 follows from the hops' K alone beyond the window bound above (a run of length
-r in one window implies r ≤ Σ Nᵢ). `drop-tightness` therefore compares only
-`max`/`in` (contract-theory.md), and a route's `max_consecutive` is judged at
-run time only.
+r in one window implies r ≤ Σ Nᵢ). The rule built on it therefore compared
+only `max`/`in`, and a route's `max_consecutive` was judged at run time only.
 
 ## Theorem 6: data age
 
-Definition (4.3): `max_age` at subscriber (N, E) bounds t − stamp(m) for every
-take recv(N, E, m, t).
+Definition: the age of a take recv(N, E, m, t) is t − stamp(m). Since
+v0.3.48 no key bounds it directly (`max_age` is refused); at one subscriber
+it is at most `max_latency + max_outage` (4.3), and along a route it is
+bounded as follows.
 
 *Statement.* Along a route whose stamps are carried (a node republishes the
 stamp it took), age at the last subscriber is at most the source's age at
@@ -161,6 +165,31 @@ the message that carries the stamp. At a sampled hop the cache may hold a
 value published up to one inter-publish gap before the read, which the
 `min_rate` definition bounds by 1/f + tol. Summing gives the bound. ∎
 
+## Theorem 8: outage along an event chain (v0.3.48)
+
+Definitions (4.3): a take is on time when it lands within its subscriber's
+`max_latency`; `max_outage` at subscriber S bounds every interval with no
+on-time take at S.
+
+*Statement.* Let H be a subscriber on an event chain's route and E the
+chain's last subscriber, reached from H through event-triggered paths, and
+let L(H → E) be the latency from a take at H to the take at E it causes:
+the paths' `max_latency` and the hops' transport (theorem 1; P + J + L for a
+timer path, theorem 2). If H takes nothing on time for O(H), E may take
+nothing on time for up to O(H) + L(H → E). So E's bound holds over that
+hop only if O(H) + L(H → E) ≤ O(E).
+
+*Proof.* Every on-time take at E after a point t is caused by a take at H no
+earlier than t − L(H → E) (the route is the only one through H, and each
+hop forwards). A silence at H over [a, a + O(H)) therefore admits a silence
+at E over [a + ℓ_min, a + O(H) + L(H → E)), whose length reaches
+O(H) + L(H → E) − ℓ_min; with ℓ_min = 0, the worst case, it is
+O(H) + L(H → E). ∎
+
+`outage-tightness` is this inequality per hop (`check::rules::outage_tightness`,
+`judge_hop`). It is a necessary condition for E's bound, not a sufficient
+one: losses on the last hop alone also open outages at E.
+
 ## Theorem 7: fault tolerance time
 
 `hazards.ftti` is defined (4.3) as fdti + frti ≤ ftti, with fdti the fastest
@@ -174,6 +203,6 @@ theorems 1 and 2: the checker's `fault-reaction-time` is that inequality.
   non-normative (register K1, K3).
 - A rule marked *conservative* stays; a future tighter rule must prove itself
   here first.
-- `drop-tightness`'s scope check is sound only under theorem 5's 1:1
-  forwarding; on a route through a resampling node it compares numbers that
-  do not compose, and should skip that route (register K5's clause set).
+- The loss-count scope check was sound only under theorem 5's 1:1
+  forwarding (register K5); since v0.3.48 its successor is theorem 8's
+  `outage-tightness`.

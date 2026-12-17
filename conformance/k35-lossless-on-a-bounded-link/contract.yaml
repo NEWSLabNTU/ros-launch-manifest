@@ -1,0 +1,10 @@
+# Register K35: the link states its loss bound, at most 1 in any 20
+# messages; the mapper may realise the topic with retransmission inside the
+# subscriber's `max_latency`. Clean.
+links:
+  ser: { max_transport: 5ms, loss: { max: 1, in: 20 } }
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: { link: ser, max_latency: 20ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], lossless: true }

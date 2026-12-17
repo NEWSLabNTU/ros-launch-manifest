@@ -1,0 +1,12 @@
+# Register K35, run time: "expected to send" is the contract's mode, not the
+# publisher's liveness. The publisher dies after 300 while its mode stays
+# active, so the silence from 302 to 1000 is an outage.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 150ms } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

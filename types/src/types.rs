@@ -1190,9 +1190,10 @@ pub struct MonitorGroup {
 pub enum FaultKind {
     /// No message at all — liveliness lease expired.
     Omission,
-    /// A message arrived, too late — QoS deadline or `max_age` violated.
+    /// A message arrived, too late — QoS deadline or `max_latency` violated.
     Late,
-    /// Consecutive losses past `drop.max_consecutive`.
+    /// Samples lost: no on-time sample for longer than `max_outage`, or any
+    /// loss on a `lossless` topic.
     Loss,
     /// An application detector published on the guarded topic; the fault is
     /// whatever it checks (covariance, plausibility, a value out of range).
@@ -1481,13 +1482,25 @@ pub struct EndpointProps {
     pub min_rate_hz: Option<crate::bound::Bound>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_rate_hz: Option<crate::bound::Bound>,
-    /// Sub endpoint: max data age at receive (now - header.stamp), runtime-checked.
-    /// Its `param` (phase 10 B1, `max_age: { duration: 500ms, param: <name> }`)
-    /// is the parameter of this node, in seconds, whose resolved launch value
-    /// must equal it (`max-age-param` in the consumer): a
+    /// Sub endpoint (since v0.3.48): the longest delay of a delivered
+    /// sample over this one hop, publish to take. A REQUIREMENT: a sample
+    /// later than this counts as lost. The transport of the link the
+    /// subscriber names must fit in it (`link-exceeds-latency`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_latency: Option<crate::bound::Bound>,
+    /// Sub endpoint (since v0.3.48, replacing `max_age`): the longest
+    /// interval, on the receiver's own monotonic clock, with no on-time
+    /// sample, from the subscription's creation. A REQUIREMENT, monitored
+    /// at run time. Its `param` (`max_outage: { duration: 500ms, param:
+    /// <name> }`) is the parameter of this node, in seconds, whose resolved
+    /// launch value must equal it (`max-outage-param` in the consumer): a
     /// [`crate::ParamBinding::Own`].
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_age: Option<crate::bound::Bound>,
+    pub max_outage: Option<crate::bound::Bound>,
+    /// Sub endpoint (since v0.3.48): the share of each window `over` during
+    /// which [`Self::max_outage`] holds. Requires `max_outage`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Availability>,
     /// Sub endpoint: read-latest, not causal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<bool>,
@@ -1504,6 +1517,11 @@ pub struct EndpointProps {
     /// `transport::apply_links`. Never written on the endpoint (v0.3.27).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_transport: Option<crate::bound::Bound>,
+    /// The `loss` bound of the link this subscriber names (since v0.3.48),
+    /// filled by `transport::apply_links` like [`Self::max_transport`].
+    /// Never written on the endpoint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_loss: Option<crate::bound::Bound>,
     /// Sub endpoint: the link this subscriber's hop crosses (phase 97).
     /// Its `max_transport` is put in [`Self::max_transport`] once the
     /// manifest is parsed; writing both is refused.
@@ -1689,6 +1707,26 @@ pub struct ArrivalCurveDecl {
     pub burst: u32,
 }
 
+/// `sub.<ep>.availability` (since v0.3.48): in every window of length
+/// `over`, the time the subscription spends past its `max_outage` is at
+/// most `(1 - min) * over`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Availability {
+    /// The least share of each window that is available, in (0, 1].
+    pub min: f64,
+    /// The window, on the receiver's monotonic clock.
+    pub over: crate::duration::Duration,
+}
+
+impl Availability {
+    /// The down-time a window may hold, `(1 - min) * over`.
+    pub fn budget(&self) -> crate::duration::Duration {
+        crate::duration::Duration::from_nanos(
+            ((1.0 - self.min) * self.over.as_nanos() as f64).round() as i64,
+        )
+    }
+}
+
 /// Buffering discipline for a `sampled: true` subscriber endpoint
 /// (Vocabulary v2, Phase 44.1 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1744,6 +1782,10 @@ pub struct LinkDecl {
     /// be measured and monitored: a stamp's age (synced), or only the gap
     /// between arrivals (unsynced, the default).
     pub clock: LinkClock,
+    /// A FACT (since v0.3.48): at most `max` losses in any `in` consecutive
+    /// messages across the link, the weakly-hard (m, k) form. What a
+    /// `lossless` topic is checked against (`lossless-unbounded-link`).
+    pub loss: Option<crate::bound::Bound>,
 }
 
 /// `links.<name>.clock` (phase 97).
@@ -1784,8 +1826,15 @@ pub struct TopicDecl {
     pub qos: Option<QosDecl>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rate_hz: Option<f64>,
+    /// A REQUIREMENT (since v0.3.48): no sample of this topic is lost.
+    /// Checkable only against the `loss` bound of each subscriber's link
+    /// (`lossless-unbounded-link`), and monitored at run time.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub drop: Option<DropSpec>,
+    pub lossless: Option<bool>,
+    /// A FACT (since v0.3.48): this topic's samples are usable only after
+    /// the latest sample of the named topic (delta frames on key frames).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<String>,
     /// Per-topic external override. When set, the matching side
     /// (`pub`/`sub`/`both`) is treated as expected-external — the
     /// `dangling-entity` rule skips it. Equivalent to a
@@ -2025,8 +2074,6 @@ pub struct PathDecl {
     pub output: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_latency: Option<crate::bound::Bound>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub drop: Option<DropSpec>,
     /// Explicit closed-taxonomy cause of this path's output (Vocabulary
     /// v2, Phase 44.1 §1). When absent, [`PathDecl::effective_trigger`]
     /// applies the legacy derivation from `input:`.
@@ -2207,17 +2254,8 @@ pub enum SyncPolicy {
     TimeoutAny,
 }
 
-/// Drop tolerance specification. Both are count bounds (phase 90 G2).
-#[derive(Debug, Clone, Serialize)]
-pub struct DropSpec {
-    /// "N / W" format: max N drops per W messages
-    /// ([`crate::Quantity::CountPer`]).
-    pub max_count: Option<crate::bound::Bound>,
-    /// Max consecutive drops ([`crate::Quantity::Count`]).
-    pub max_consecutive: Option<crate::bound::Bound>,
-}
-
-/// Drop count: N drops per W messages.
+/// A weakly-hard count: N events per W consecutive (a `miss:` block, a
+/// link's `loss:`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DropCount {
     pub n: u32,
@@ -2226,11 +2264,8 @@ pub struct DropCount {
 
 /// Deadline-miss tolerance and handling (phase 67).
 ///
-/// Deliberately **not** [`DropSpec`], though it borrows its spelling. A dropped
-/// message and a late message are different failures with different
-/// consequences, and a controller tolerates them differently; sharing the
-/// author-facing shape helps, sharing the type would force one event's fields
-/// onto the other.
+/// A job's deadline miss, a scheduling property, not a transmission one:
+/// a sample's loss is stated in time on its subscriber (`max_outage`).
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct MissSpec {
     /// "N / W" format: at most N missed deadlines per W releases — the

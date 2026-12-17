@@ -1,0 +1,12 @@
+# Register K35, run time: the clock starts when the subscription is CREATED,
+# not at its first take, so a missing first sample counts: the first on-time
+# take at 302 is 302ms after creation, past 150ms (no discovery allowance).
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 150ms } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

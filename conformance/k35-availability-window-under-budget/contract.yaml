@@ -1,0 +1,12 @@
+# Register K35, run time: `availability: { min: 0.9, over: 1s }` leaves
+# 100ms of down-time per window. Two samples lost in a row make a 150ms gap,
+# 60ms of it past `max_outage: 90ms`: within the budget.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 90ms, availability: { min: 0.9, over: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

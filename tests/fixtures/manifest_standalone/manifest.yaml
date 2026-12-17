@@ -15,7 +15,7 @@ nodes:
     sub:
       odometry:
         min_rate: 50Hz
-        max_age: 100ms
+        max_outage: 100ms
 
 topics:
   # Absolute — subscribes to a topic from a different subsystem.

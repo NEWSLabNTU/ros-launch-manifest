@@ -1,0 +1,9 @@
+# Register K35: the link's designed transport fits the subscriber's
+# `max_latency`: clean.
+links:
+  ser: { max_transport: 10ms }
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: { link: ser, max_latency: 10ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

@@ -1,0 +1,11 @@
+# Register K35, run time: samples 3 and 4 are lost, so no on-time take
+# comes from 102 to 402: 300ms past the 150ms bound.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 150ms } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }
