@@ -6,6 +6,112 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.48 - (unreleased)
+
+Transmission quality stated in time (nano-ros #6880, the maintainer's
+decisions of 2026-12-16 and 2026-12-17; register K35). Principle: every
+key the contract defines is enforced at build time or monitored at run
+time. GRAMMAR_VERSION moves to 0.3.48 at the tag. The API changes, so the
+workspace version moves at the tag too:
+- `EndpointProps`: `max_age` is gone; `max_latency`, `max_outage`,
+  `availability` (`types::Availability`) and `link_loss` come;
+- `TopicDecl`: `drop` is gone; `lossless`, `depends_on` come;
+- `PathDecl`: `drop` is gone; `DropSpec` is gone (`DropCount` stays, the
+  (m, k) count `miss` and a link's `loss` use);
+- `LinkDecl` gains `loss`; `field_table::Context::Drop` is
+  `Context::Loss`, and `Context::Availability` is new;
+- `BoundKind::Age` is `BoundKind::Outage`;
+- `check`: `judge_drop_route`, `drop_tightness` and `losses_in` are gone;
+  `judge_outage_hop` comes;
+- `model`: `SubContract::max_age_ms` and `TopicContract::drop`,
+  `PathContract::drop` and `DropContract` are gone (an old model's fields
+  are dropped on read, as `max_drop_rate` was); `SubContract` gains
+  `max_latency_ms`, `max_outage_ms`, `availability`
+  (`AvailabilityContract { min, over_ms }`), `TopicContract` gains
+  `lossless`, `depends_on`, `LinkContract` gains `loss`
+  (`LossContract { max, window }`), `Meta` gains `discovery_allowance_ms`;
+  `sources` keys name `max_outage_ms`;
+- `sched::platform::PlatformFile` gains `discovery`;
+- `check::conformance::TraceCheck::Drop` is gone; `Outage`,
+  `Availability` and `Lossless` come, over `SubTrace`.
+
+What each consumer does at its bump:
+- play_launch: build the model's new fields; run the new rules
+  (`judge_outage_hop` on the merged route in place of the loss-count
+  route); replace `drop-rate-runtime`, `drop-consecutive-runtime` and the
+  age monitor by the outage, availability and lossless monitors of
+  contract-semantics.md 4.3, fed to the `k35-*` trace cases through
+  `trace_cases()`; read `discovery.allowance` from the platform file;
+  rename `max-age-param` to `max-outage-param`; run `migrate` over its
+  contracts;
+- nano-ros: rename its run-time `max_age` enforcement (the executor
+  monitor in nros-node, the safety E2E timeout in nros-rmw, the C/C++
+  subscription option) to `max_outage` in one change, with no alias; read
+  the model's new fields; run `migrate` over its contracts.
+
+- **`max_latency` and `max_outage` on a subscriber.** `max_latency` is
+  one hop, publish to take: a sample later than it counts as lost.
+  `max_outage` is the longest interval, on the receiver's monotonic
+  clock, with no on-time take. Run time (4.3): a take is **on time** when
+  publish to take is within `max_latency`; where the link's clocks are not
+  synchronised only arrivals can be timed, every take counts as on time,
+  and `max_latency` is judged statically only. `max_outage`'s clock starts
+  when the subscription is **created**, not at its first take, so a
+  missing first sample counts; the target's platform file may state
+  `discovery: { allowance: <duration> }`, added to the FIRST interval only,
+  and with none the first interval is judged strictly from creation (a
+  publisher that never appears is still charged). Outage accrues only
+  while the publisher is expected to send, which is the **contract's
+  mode**, not liveness: while the current mode has a path publishing the
+  topic. A dead or hung publisher still accrues outage. `max_outage` is a
+  silence bound by definition and a breach is always a finding; a fault
+  reaction still happens only where `fault_reaction` is stated (K16).
+  The map form takes `param` as `max_age` did (`max-outage-param`).
+- **`availability: { min, over }`.** In every sliding window of `over`
+  from the subscription's creation, the **down-time** (the time each gap
+  spends past `max_outage`) is at most `(1 - min) × over`; a breach can be
+  reported once a window's budget is spent. It needs `max_outage` (a parse
+  error otherwise) and is reported `availability-unproven` (info):
+  monitored, not proven.
+- **`lossless: true` on a topic, `loss: { max, in }` on a link.** A
+  lossless topic is checked against the (m, k) loss bound of each
+  subscriber's link, and refused without one (`lossless-unbounded-link`).
+  At run time any sample settled as lost (never taken, or taken past
+  `max_latency`) is a violation.
+- **`depends_on: <topic>`.** A topic's samples are usable only after the
+  latest sample of the named one (delta frames on key frames).
+  `depends-on-unknown`, `depends-on-cycle`.
+- **New rules.** `link-exceeds-latency` (error: the named link's
+  `max_transport` above `max_latency`); `outage-aperiodic` (error:
+  `max_outage` on a topic whose every publisher is `aperiodic`, `once`, or
+  external with no rate); `outage-tightness` (warning, `drop-tightness`'s
+  successor: on an event chain, each hop subscriber's `max_outage` plus
+  its latency to the chain's last subscriber, the node paths'
+  `max_latency` and the hops' transport, must fit the end's
+  `max_outage`). `drop-sanity` is gone with the key it checked.
+- **Retired: `sub.<e>.max_age`, `topics.<t>.drop`, an event chain's
+  `drop`.** Each is **removed**, its error naming the replacement, and
+  `migrate` rewrites it: `max-age-outage` writes `max_latency: L` and
+  `max_outage: max_age - L` (L the named link's `max_transport`; with L at
+  or above the age, `max_outage: max_age` and a warning), and with no link
+  `max_outage: max_age` and a warning that the latency is now
+  unbudgeted, `param` and `source` carried; `topic-drop-max-outage` writes
+  `max_outage: (max_consecutive + 1) / rate` on the topic's subscribers in
+  the same file when both are known, and otherwise deletes the block
+  naming the subscribers that need one; `chain-drop-removed` deletes an
+  event chain's, naming its last subscribers. A target's measured age
+  (`age-measured-exceeds`) is now judged against `max_latency`.
+- **Conformance.** The `k1-*`, `k2-*`, `k5-*` and `k18-*` cases are
+  retired with `drop`, and the `k33-*` cases judge the age against
+  `max_latency`. New `k35-*` cases: static (link over latency, outage
+  tightness, lossless without a link bound, availability without
+  `max_outage`, outage on an aperiodic topic, `depends_on` unknown and
+  cyclic, `max_age` refused) and run time (outage held, breached between
+  takes and before the first take, a first take inside the discovery
+  allowance, a dead publisher in an active mode, silence outside the mode,
+  a late take opening an outage, availability under and over budget, a
+  lossless topic losing one sample).
+
 ## v0.3.47 - 2026-12-17
 
 Found porting Autoware's `autoware_control_command_gate` unmodified to
