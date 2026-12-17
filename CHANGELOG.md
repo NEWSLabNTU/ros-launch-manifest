@@ -14,8 +14,14 @@ version moves with the tag. Workspace version unchanged: no public API
 changes.
 
 What each consumer does at its bump:
-- play_launch: its parser's own `flatten_params` drops the same keys and gets
-  the same fix in its own commit;
+- play_launch: its parser's own `flatten_params` serves only a composable
+  node's LoadNode request, where launch_ros's `normalize_parameter_dict`
+  raises `TypeError` on an integer, float, boolean or null key, so stock
+  `ros2 launch` fails on such a file. The parser therefore refuses the file
+  there, naming the node and the dotted key and saying to quote it, instead
+  of flattening (play_launch ba157499). A plain node's `--params-file` is
+  read by rcl and takes such a key as its text, as above. (This line said
+  "gets the same fix" when the tag was cut; corrected after the tag.)
 - nano-ros: nothing beyond the bump.
 
 - **A parameter file's integer and boolean mapping keys are name segments.**
