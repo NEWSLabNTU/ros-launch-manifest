@@ -6,7 +6,10 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.49 (unreleased)
+## v0.3.49 - 2026-12-18
+
+No grammar or API change: GRAMMAR_VERSION moves to 0.3.49 at the tag and
+the workspace version stays 0.27.0.
 
 - `migrate`'s `max-age-outage` rewrite now handles a `max_age` read from
   the launch tree (`max_age: $(param x) s`). A read cannot be split by the
