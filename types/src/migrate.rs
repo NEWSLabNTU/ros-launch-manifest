@@ -404,7 +404,7 @@ pub const REWRITES: &[Rewrite] = &[
         since: "0.3.48",
         from: "nodes.<n>.sub.<e>.max_age: <a> (bare, or `{ duration, param, source }`)",
         to: "max_latency: <L> and max_outage: <a - L>, L the `max_transport` of the link the subscriber names; with no link, max_outage: <a> alone",
-        when: "the value (or the map's `duration`) is a literal duration. `param` and `source` stay on `max_outage`. A warning when no link is named (the hop's latency is now unbudgeted) or when L >= the age (the outage keeps the whole age); a `max_latency` already written is kept",
+        when: "the value (or the map's `duration`) is a literal duration, or a `$(param ...)` read: a read cannot be split, so the key is renamed and `max_outage` keeps it whole (with a link, `max_latency: L` is still written and a warning says the outage is looser by L). `param` and `source` stay on `max_outage`. A warning when no link is named (the hop's latency is now unbudgeted) or when L >= the age (the outage keeps the whole age); a `max_latency` already written is kept",
         find: max_age_outage,
     },
     Rewrite {
@@ -3520,6 +3520,19 @@ fn written_duration(v: &Yaml) -> Option<crate::duration::Duration> {
     }
 }
 
+/// A duration value read from the launch tree, `$(param <name>) <unit>`
+/// (bare, or as a map's `duration`): its text, else `None`.
+fn param_read(v: &Yaml) -> Option<String> {
+    match v {
+        Yaml::Hash(_) => param_read(&v["duration"]),
+        other => {
+            let s = key_str(other)?;
+            let t = s.trim();
+            (t.starts_with("$(param ") && t.contains(')')).then(|| t.to_string())
+        }
+    }
+}
+
 /// nano-ros #6880 (v0.3.48): a subscriber's `max_age` mixed the hop's
 /// latency with the silence between samples. With a link of transport L it
 /// becomes `max_latency: L` and `max_outage: max_age - L`; with none,
@@ -3552,15 +3565,19 @@ fn max_age_outage(doc: &Doc) -> Vec<Edit> {
                     );
                     continue;
                 }
-                let Some(age) = written_duration(&props["max_age"]) else {
+                // A literal duration splits by the link's transport; a value
+                // read from the launch tree (`$(param x) s`) cannot be
+                // subtracted from, so `max_outage` keeps it whole.
+                let age = written_duration(&props["max_age"]);
+                if age.is_none() && param_read(&props["max_age"]).is_none() {
                     doc.skip(
                         ID,
                         &dotted,
-                        "the value is not a literal duration (a value read from the launch \
-                         tree): write `max_latency` and `max_outage` by hand",
+                        "the value is neither a literal duration nor a `$(param ...)` \
+                         read: write `max_latency` and `max_outage` by hand",
                     );
                     continue;
-                };
+                }
                 // The value token to replace: the bare value, or the map's
                 // `duration`.
                 let vpath = if props["max_age"].as_hash().is_some() {
@@ -3585,6 +3602,71 @@ fn max_age_outage(doc: &Doc) -> Vec<Edit> {
                 let link = props["link"].as_str();
                 let transport =
                     link.and_then(|l| written_duration(&y["links"][l]["max_transport"]));
+                let Some(age) = age else {
+                    // `$(param x) s`: the key is renamed and the value kept.
+                    let read = param_read(&props["max_age"]).unwrap_or_default();
+                    let latency = match (link, transport) {
+                        (Some(l), Some(t)) => {
+                            doc.skip(
+                                ID,
+                                &dotted,
+                                &format!(
+                                    "the age is read from the launch tree ({read}): \
+                                     `max_outage` keeps it whole, looser than the age by the \
+                                     link `{l}`'s transport {t}, and `max_latency: {t}` is \
+                                     written; tighten `max_outage` by hand if it matters"
+                                ),
+                            );
+                            Some(t)
+                        }
+                        (Some(l), None) => {
+                            doc.skip(
+                                ID,
+                                &dotted,
+                                &format!(
+                                    "the link `{l}` is not declared in this file with a \
+                                     literal `max_transport`: `max_outage: {read}` is written \
+                                     and the hop's latency is now unbudgeted -- add \
+                                     `max_latency` by hand"
+                                ),
+                            );
+                            None
+                        }
+                        (None, _) => {
+                            doc.skip(
+                                ID,
+                                &dotted,
+                                &format!(
+                                    "the subscriber names no link: `max_outage: {read}` is \
+                                     written and the hop's latency is now unbudgeted -- add \
+                                     `max_latency` (and a link) by hand"
+                                ),
+                            );
+                            None
+                        }
+                    };
+                    let mut mine = Vec::new();
+                    if let (Some(l), true) = (latency, props["max_latency"].is_badvalue()) {
+                        match doc.add_entry(&epath, &format!("max_latency: {l}")) {
+                            Some((at, text)) => mine.push(doc.edit(ID, &dotted, at..at, text)),
+                            None => {
+                                doc.skip(
+                                    ID,
+                                    &dotted,
+                                    "the subscriber takes no entry: rewrite by hand",
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    let refs: Vec<&str> = kpath.iter().map(String::as_str).collect();
+                    let Some(rename) = doc.rename_key(ID, &refs, "max_outage") else {
+                        continue;
+                    };
+                    mine.push(rename);
+                    out.extend(mine);
+                    continue;
+                };
                 let (latency, outage) = match (link, transport) {
                     (Some(_), Some(l)) if l.as_nanos() < age.as_nanos() => (
                         Some(l),
@@ -5876,6 +5958,38 @@ nodes:
             m.skipped
                 .iter()
                 .any(|s| s.contains("nodes.n.sub.c.max_age") && s.contains("not below the age")),
+            "{:?}",
+            m.skipped
+        );
+        assert!(!run(&m.output).changed());
+    }
+
+    /// A `max_age` read from the launch tree (`$(param x) s`) cannot be
+    /// split, so the key is renamed and `max_outage` keeps the read whole;
+    /// with a link, `max_latency` is still the link's transport and a warning
+    /// says the outage is looser by it. The result parses, and a second run
+    /// changes nothing.
+    #[test]
+    fn a_param_read_max_age_becomes_max_outage() {
+        let src = "links:\n  ser: { max_transport: 5ms }\nnodes:\n  n:\n    sub:\n      a: { max_age: $(param age) s }\n      b:\n        link: ser\n        max_age: $(param b_age) ms\n";
+        let m = run(src);
+        assert_eq!(
+            m.output,
+            "links:\n  ser: { max_transport: 5ms }\nnodes:\n  n:\n    sub:\n      a: { max_outage: $(param age) s }\n      b:\n        link: ser\n        max_outage: $(param b_age) ms\n        max_latency: 5ms\n"
+        );
+        crate::parse_manifest_str(&m.output).unwrap();
+        assert!(
+            m.skipped
+                .iter()
+                .any(|s| s.contains("nodes.n.sub.b.max_age") && s.contains("looser than the age")),
+            "{:?}",
+            m.skipped
+        );
+        assert!(
+            m.skipped
+                .iter()
+                .any(|s| s.contains("nodes.n.sub.a.max_age")
+                    && s.contains("latency is now unbudgeted")),
             "{:?}",
             m.skipped
         );

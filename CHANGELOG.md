@@ -6,6 +6,17 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## Unreleased
+
+- `migrate`'s `max-age-outage` rewrite now handles a `max_age` read from
+  the launch tree (`max_age: $(param x) s`). A read cannot be split by the
+  link's transport, so the key is renamed and `max_outage` keeps the read
+  whole: `max_outage: $(param x) s`. When the subscriber names a link with
+  a literal `max_transport` L, `max_latency: L` is still written, and a
+  warning says the outage is looser than the old age by L. Before, such a
+  row was left for a hand edit, and the migrated file was still refused.
+  The maintainer's decision of 2026-12-18.
+
 ## v0.3.48 - 2026-12-17
 
 Transmission quality stated in time (nano-ros #6880, the maintainer's
