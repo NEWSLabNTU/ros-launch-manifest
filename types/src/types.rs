@@ -1609,6 +1609,16 @@ pub struct EndpointProps {
     /// there is the pre-v0.3.19 spelling the consumer reports).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub on_rejected_enters: bool,
+    /// How many times the node's code creates this endpoint, the same
+    /// (kind, type, topic) each time (since v0.3.48). A FACT: two helpers
+    /// in one node may each subscribe the same topic, and they are one
+    /// contract entry. Absent means 1. At least 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// When the code creates it (since v0.3.48): `init`, before the node's
+    /// first spin, or `deferred`, after it. Absent means `init`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<Created>,
 }
 
 /// A client's `timeout:` (since v0.2.5). A value read from the launch tree
@@ -1680,6 +1690,16 @@ impl OnTimeout {
             .and_then(|r| r.backoff)
             .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
     }
+}
+
+/// When the code creates an endpoint (`created:`, since v0.3.48).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Created {
+    /// Before the node's first spin.
+    Init,
+    /// After the node's first spin.
+    Deferred,
 }
 
 /// How a client waits for its response (`cli.<e>.call`, and
@@ -1766,6 +1786,16 @@ pub struct SrvEndpointProps {
     /// on cannot act after the client's fallback (`call-late-effect`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_after: Option<crate::duration::Duration>,
+    /// How many times the node's code creates this endpoint, the same
+    /// (kind, type, topic) each time (since v0.3.48). A FACT: two helpers
+    /// in one node may each subscribe the same topic, and they are one
+    /// contract entry. Absent means 1. At least 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// When the code creates it (since v0.3.48): `init`, before the node's
+    /// first spin, or `deferred`, after it. Absent means `init`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<Created>,
 }
 
 /// `links.<name>` (play_launch phase 97, `docs/design/links.md`): one

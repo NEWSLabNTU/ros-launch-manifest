@@ -716,6 +716,18 @@ pub const FIELDS: &[Field] = &[
         "Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N6): write `sampled: true`, the communication semantics of cause-effect chain analysis (the input is read when the path runs, not a trigger). `play_launch migrate <contract> --write` rewrites it.",
     ),
     live(
+        "count",
+        Context::Endpoint,
+        Kind::Fact,
+        "How many times the node's code creates this endpoint, the same (kind, type, name) each time (since v0.3.48): two helpers in one node may each create it, and they are one entry. A FACT, checked by a consumer against the code's own census at build time (an over-count and an under-count are both refused) and observable at run time where the consumer hooks endpoint creation. An integer of at least 1; absent means 1.",
+    ),
+    live(
+        "created",
+        Context::Endpoint,
+        Kind::Fact,
+        "When the code creates this endpoint (since v0.3.48): `init`, before the node's first spin, so exactly `count` exist when it starts; or `deferred`, after it, at most `count`. A FACT, checked like `count`. Absent means `init`.",
+    ),
+    live(
         "sampled",
         Context::Endpoint,
         Kind::Fact,
@@ -864,6 +876,18 @@ pub const FIELDS: &[Field] = &[
         "budget_period",
         Context::SrvEndpoint,
         "Refused since v0.3.36 (deprecated in v0.3.31 with `budget`, play_launch phase 107 A1): `period` in the input's platform-file `reservations` entry. `play_launch migrate` prints the platform-file entry to write.",
+    ),
+    live(
+        "count",
+        Context::SrvEndpoint,
+        Kind::Fact,
+        "How many times the node's code creates this endpoint, the same (kind, type, name) each time (since v0.3.48): two helpers in one node may each create it, and they are one entry. A FACT, checked by a consumer against the code's own census at build time (an over-count and an under-count are both refused) and observable at run time where the consumer hooks endpoint creation. An integer of at least 1; absent means 1.",
+    ),
+    live(
+        "created",
+        Context::SrvEndpoint,
+        Kind::Fact,
+        "When the code creates this endpoint (since v0.3.48): `init`, before the node's first spin, so exactly `count` exist when it starts; or `deferred`, after it, at most `count`. A FACT, checked like `count`. Absent means `init`.",
     ),
     live(
         "idempotent",
@@ -2438,6 +2462,10 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Topic, "lossless", "0.3.48"),
     (Context::Topic, "depends_on", "0.3.48"),
     (Context::Link, "loss", "0.3.48"),
+    (Context::Endpoint, "count", "0.3.48"),
+    (Context::Endpoint, "created", "0.3.48"),
+    (Context::SrvEndpoint, "count", "0.3.48"),
+    (Context::SrvEndpoint, "created", "0.3.48"),
     (Context::Loss, "max", "0.3.48"),
     (Context::Loss, "in", "0.3.48"),
     (Context::Miss, "max", "0.3.32"),

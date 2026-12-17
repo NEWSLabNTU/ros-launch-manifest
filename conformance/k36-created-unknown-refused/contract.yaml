@@ -1,0 +1,3 @@
+# Register K36: an endpoint is created at init or deferred, nothing else.
+nodes:
+  s: { sub: { in: { created: later } } }

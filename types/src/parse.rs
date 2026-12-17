@@ -3356,6 +3356,7 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
     reject_unknown_keys(yaml, ctx, Context::Endpoint)?;
     let (min_interarrival, budget, budget_period) = parse_input_release(yaml, ctx)?;
     let on_rejected = parse_call_reaction(yaml, "on_rejected", ctx)?;
+    let (count, created) = parse_creation(yaml, ctx)?;
     let props = EndpointProps {
         min_rate_hz: yaml_rate_bound(yaml, "min_rate", ctx, Context::Endpoint)?,
         max_rate_hz: yaml_rate_bound(yaml, "max_rate", ctx, Context::Endpoint)?,
@@ -3381,6 +3382,8 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         on_timeout: parse_on_timeout(yaml, ctx)?,
         on_rejected: on_rejected.as_ref().map(|t| t.0.clone()),
         on_rejected_enters: on_rejected.is_some_and(|t| t.1),
+        count,
+        created,
     };
     if let (Some(gap), Some(need)) = (
         props.min_interarrival,
@@ -3701,6 +3704,37 @@ fn parse_on_timeout(doc: &Yaml, ctx: &str) -> Result<Option<OnTimeout>, ParseErr
 
 /// `call: blocking | async` on a client (since v0.1.69). A closed set: an
 /// unknown value is an error, never "not stated".
+/// `count:` and `created:` on an endpoint (since v0.3.48): how many times
+/// the node's code creates it, and when. A count of 0 would declare an
+/// endpoint the code never creates, so it is refused.
+fn parse_creation(doc: &Yaml, ctx: &str) -> Result<(Option<u32>, Option<Created>), ParseError> {
+    let count = yaml_u32(doc, "count", ctx)?;
+    if count == Some(0) {
+        return Err(field_err(
+            ctx,
+            "count",
+            "`count: 0` declares an endpoint the code never creates -- remove the entry, or \
+             state how many times the code creates it (at least 1)",
+        ));
+    }
+    let created = match yaml_string(doc, "created", ctx)?.as_deref() {
+        None => None,
+        Some("init") => Some(Created::Init),
+        Some("deferred") => Some(Created::Deferred),
+        Some(other) => {
+            return Err(field_err(
+                ctx,
+                "created",
+                &format!(
+                    "`{other}` is not a creation time -- accepted: init (before the node's \
+                     first spin), deferred (after it)"
+                ),
+            ));
+        }
+    };
+    Ok((count, created))
+}
+
 fn parse_call_mode(doc: &Yaml, ctx: &str) -> Result<Option<CallMode>, ParseError> {
     let Some(raw) = yaml_string(doc, "call", ctx)? else {
         return Ok(None);
@@ -3799,6 +3833,11 @@ fn parse_srv_endpoints(
                 reject_unknown_keys(v, &sctx, Context::SrvEndpoint)?;
                 srv_arrival_curve(v, &sctx)?;
                 let (min_interarrival, budget, budget_period) = parse_input_release(v, &sctx)?;
+                let (count, created) = if v.is_null() || v.is_badvalue() {
+                    (None, None)
+                } else {
+                    parse_creation(v, &sctx)?
+                };
                 let props = SrvEndpointProps {
                     max_response: if v.is_null() || v.is_badvalue() {
                         None
@@ -3834,6 +3873,8 @@ fn parse_srv_endpoints(
                         }
                         d
                     },
+                    count,
+                    created,
                 };
                 eps.insert(name, props);
             }
@@ -5649,6 +5690,52 @@ hazards:
     /// its response, `call: blocking | async`, on a `cli:` endpoint and on an
     /// action (for every client it lists). Absent stays "not stated"; any
     /// other value, and the key on a publisher or a subscriber, is refused.
+    /// nano-ros #7030 (register K36): an endpoint the code creates more than
+    /// once is ONE entry with `count`, on every endpoint kind, and `created`
+    /// says when. Absent stays absent (1, init), so a contract stating
+    /// neither reads as before.
+    #[test]
+    fn an_endpoint_states_how_many_times_and_when_the_code_creates_it() {
+        let m = super::parse_manifest_str(
+            "nodes:\n  n:\n    sub:\n      kin: { sampled: true, count: 2 }\n\
+             \x20     late: { count: 3, created: deferred }\n\
+             \x20     one: {}\n\
+             \x20   pub:\n      out: { count: 1, created: init }\n\
+             \x20   srv:\n      s: { count: 2 }\n\
+             \x20   cli:\n      c: { created: deferred }\n",
+        )
+        .unwrap();
+        let n = &m.nodes["n"];
+        assert_eq!(n.subscribers["kin"].count, Some(2));
+        assert_eq!(n.subscribers["kin"].created, None);
+        assert_eq!(n.subscribers["late"].created, Some(Created::Deferred));
+        assert_eq!(n.subscribers["one"].count, None);
+        assert_eq!(n.publishers["out"].created, Some(Created::Init));
+        assert_eq!(n.srv["s"].count, Some(2));
+        assert_eq!(n.cli["c"].created, Some(Created::Deferred));
+        for (bad, needle) in [
+            (
+                "nodes:\n  n:\n    sub:\n      a: { count: 0 }\n",
+                "never creates",
+            ),
+            (
+                "nodes:\n  n:\n    srv:\n      a: { count: 0 }\n",
+                "never creates",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { count: -1 }\n",
+                "non-negative",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { created: later }\n",
+                "is not a creation time",
+            ),
+        ] {
+            let err = super::parse_manifest_str(bad).unwrap_err().to_string();
+            assert!(err.contains(needle), "{bad}: {err}");
+        }
+    }
+
     #[test]
     fn a_clients_call_is_blocking_or_async() {
         let m = super::parse_manifest_str(

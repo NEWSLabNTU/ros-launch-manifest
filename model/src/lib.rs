@@ -2116,6 +2116,25 @@ pub struct PubContract {
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
+    /// How many times the node's code creates this endpoint, the same
+    /// (kind, type, name) each time (contract `count:`, since v0.3.48).
+    /// Absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// When the code creates it (contract `created:`, since v0.3.48).
+    /// Absent means [`CreatedContract::Init`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<CreatedContract>,
+}
+
+/// When the code creates an endpoint (contract `created:`, since v0.3.48).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreatedContract {
+    /// Before the node's first spin: exactly `count` exist when it starts.
+    Init,
+    /// After the node's first spin: at most `count`.
+    Deferred,
 }
 
 /// Subscriber assumption.
@@ -2212,6 +2231,15 @@ pub struct SubContract {
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
+    /// How many times the node's code creates this endpoint, the same
+    /// (kind, type, name) each time (contract `count:`, since v0.3.48).
+    /// Absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// When the code creates it (contract `created:`, since v0.3.48).
+    /// Absent means [`CreatedContract::Init`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<CreatedContract>,
 }
 
 /// `sub.<e>.availability` (since v0.3.48): in every sliding window of
@@ -2280,6 +2308,15 @@ pub struct SrvContract {
     /// its field as any written one; absent for a written number.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
+    /// How many times the node's code creates this endpoint, the same
+    /// (kind, type, name) each time (contract `count:`, since v0.3.48).
+    /// Absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// When the code creates it (contract `created:`, since v0.3.48).
+    /// Absent means [`CreatedContract::Init`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<CreatedContract>,
 }
 
 /// A client's facts (since v0.1.69): a service client (`cli.<e>`) or an
@@ -2316,6 +2353,15 @@ pub struct CliContract {
     /// contracts (play_launch phase 94).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, ValueSource>,
+    /// How many times the node's code creates this endpoint, the same
+    /// (kind, type, name) each time (contract `count:`, since v0.3.48).
+    /// Absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// When the code creates it (contract `created:`, since v0.3.48).
+    /// Absent means [`CreatedContract::Init`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<CreatedContract>,
 }
 
 /// A client's timeout fallback (since v0.2.5).
@@ -3053,8 +3099,15 @@ mod tests {
             on_rejected: Some("emergency_stop".into()),
             max_transport_ms: Some(1.5),
             sources: BTreeMap::new(),
+            // nano-ros #7030: a creation count and time round-trip too.
+            count: Some(2),
+            created: Some(CreatedContract::Deferred),
         };
         let y = serde_yaml_ng::to_string(&cli).unwrap();
+        assert!(
+            y.contains("count: 2") && y.contains("created: deferred"),
+            "{y}"
+        );
         assert!(
             y.contains("timeout_ms: 10.0") && y.contains("attempts: 3"),
             "{y}"

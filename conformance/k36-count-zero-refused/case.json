@@ -1,0 +1,2 @@
+{ "register": "K36",
+  "parse_error_contains": "`count: 0` declares an endpoint the code never creates" }

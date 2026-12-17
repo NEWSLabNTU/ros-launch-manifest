@@ -1,0 +1,4 @@
+# Register K36: `count` is how many times the code creates this endpoint;
+# 0 would declare one it never creates.
+nodes:
+  s: { sub: { in: { count: 0 } } }

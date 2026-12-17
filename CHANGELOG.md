@@ -112,6 +112,23 @@ What each consumer does at its bump:
   a late take opening an outage, availability under and over budget, a
   lossless topic losing one sample).
 
+**A creation count on an endpoint** (nano-ros #7030, register K36). An
+endpoint entry may state how many times the node's code creates it and
+when: `count: <n>` (at least 1; absent means 1; `count: 0` is refused) and
+`created: init | deferred` (absent means `init`), on `pub`/`sub`/`cli` and
+`srv` endpoints. Upstream Autoware's `control_command_gate` subscribes one
+topic from two helpers; that is one entry with `count: 2`, not two entries
+(a duplicate (kind, type, name)). `init` means exactly `count` exist at the
+first spin; `deferred` means at most `count`, created later. A consumer
+that counts the code's creations refuses an over-count and, for `init`, an
+under-count. API: `EndpointProps` and `SrvEndpointProps` gain `count` and
+`created` (`types::Created`); `model::{PubContract, SubContract,
+SrvContract, CliContract}` gain `count: Option<u32>` and `created:
+Option<CreatedContract>`, skipped when absent, so an entry stating neither
+serialises as before. Consumers: play_launch's resolver copies both into
+the model; nano-ros's `contract_join` reads them in place of its interim
+(init, 1). Cases `k36-*`.
+
 ## v0.3.47 - 2026-12-17
 
 Found porting Autoware's `autoware_control_command_gate` unmodified to
