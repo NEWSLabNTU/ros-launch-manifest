@@ -6,6 +6,34 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.52 - 2026-12-19
+
+GRAMMAR_VERSION 0.3.52 (the meaning of an event chain with equal ends). The
+workspace version stays 0.28.0. `derive::SkippedChain` gains a field,
+`cycles`, so a consumer that builds one adds `cycles: Vec::new()`;
+`ChainSkip` gains `LoopEnds`.
+
+- **Feedback loops** (docs/design/feedback-loops.md, reviewed with nano-ros
+  as RFC-0155's owner). An event chain whose one input topic is its one
+  output is a feedback loop. `max_latency` bounds the time from a
+  publication of the topic to the first later one that depends on it or on
+  a newer one (the immediate-forward reading, which holds under a `latest`
+  read's overwrite). `derive` routes it with `loop_path`: the paths that
+  publish the topic are split into a start (the stimulus, charged 0) and an
+  end, so the route traverses the loop once; sampled reads are hops of that
+  route, the fewest kept. The chain's elements name the publishing path once,
+  as the last. No new key: `max_jitter`, `max_outage`, `miss` apply as to
+  any chain.
+- **An algebraic loop is named.** A chain whose route meets a release cycle
+  (triggering hops with no sampled read) is still `ChainSkip::Cycle`, and
+  `SkippedChain::cycles` now names each cycle's `node/path` members, so a
+  consumer reports it instead of dropping the chain in silence. The
+  per-manifest `causal-dag` rule names each cycle's nodes and topics and
+  calls it an algebraic loop.
+- **`loop-ends`** (error): input and output topics that overlap without
+  being one and the same topic have no meaning; `derive` skips such a chain
+  as `ChainSkip::LoopEnds`.
+
 ## v0.3.51 - 2026-12-18
 
 No grammar or API change: GRAMMAR_VERSION moves to 0.3.51 at the tag and
