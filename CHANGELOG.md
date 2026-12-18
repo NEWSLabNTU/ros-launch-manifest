@@ -6,7 +6,10 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.51 (unreleased)
+## v0.3.51 - 2026-12-18
+
+No grammar or API change: GRAMMAR_VERSION moves to 0.3.51 at the tag and
+the workspace version stays 0.28.0.
 
 - **A storing callback is a triggered hop** (RFC-0155 D3 as amended
   2026-12-18). A path triggered by a sampled subscription (an rclcpp
