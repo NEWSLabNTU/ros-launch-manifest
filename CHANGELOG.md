@@ -6,7 +6,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.50 (unreleased)
+## v0.3.50 - 2026-12-18
+
+GRAMMAR_VERSION 0.3.50 (`reads:`). The workspace version moves to 0.28.0:
+`ChainElement::Boundary` gained a field, so a consumer that builds one
+adds `role: None` (or the stimulus role).
 
 - **A path names the sampled inputs it reads** (design issue 65, decided
   with nano-ros RFC-0155 D15 item 2): `paths.<p>.reads: [<sub>]`, a fact.
