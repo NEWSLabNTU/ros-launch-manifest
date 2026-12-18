@@ -6,6 +6,33 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.50 (unreleased)
+
+- **A path names the sampled inputs it reads** (design issue 65, decided
+  with nano-ros RFC-0155 D15 item 2): `paths.<p>.reads: [<sub>]`, a fact.
+  A route from a sampled input lands on the paths that read it
+  (`NodeDecl::paths_reading`, and `NodeView::paths_reading` over the
+  model), and the read costs the wait for the reader's next release,
+  `consequence::read_wait_ms`: a timer reader's period plus jitter, an
+  input-triggered reader's trigger gap (its `max_outage`, else its derived
+  period plus jitter). A sampled subscription no path names is read by the
+  node's timer paths, as before. The model carries `PathContract::reads`.
+  New rules: `reads-unknown` and `reads-queue-shared` (errors),
+  `sampled-triggering` and `sampled-unread` (warnings). Fixes
+  autoware-contract #31 (a timer charged for an input it never reads) and
+  #120 (a read by an input-triggered path charged nothing) once the
+  contracts state `reads:`.
+- **A chain's stimulus costs nothing** (ros-launch-manifest#18, the port of
+  play_launch's fix for autoware-contract #86): the path that publishes a
+  chain's input stays a chain element, with `role: stimulus`
+  (`ChainElement::Boundary::role`, `ElementRole`), so `chain_aware_rank` is
+  unchanged, but `chain_feasibility` skips it and does not report its
+  absent WCET. `derive`'s critical path charges it nothing and takes
+  nothing upstream of it. The derived-chain snapshot loses its
+  `ChainFeasibleWithoutWcet` and keeps its ranking byte for byte.
+  `ChainElement::Boundary` gains a field: a consumer that builds one
+  writes `role: None`.
+
 ## v0.3.49 - 2026-12-18
 
 No grammar or API change: GRAMMAR_VERSION moves to 0.3.49 at the tag and

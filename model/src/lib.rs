@@ -2465,6 +2465,13 @@ pub struct PathContract {
     /// not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_jitter_ms: Option<f64>,
+    /// The sampled subscriptions this path reads without being triggered by
+    /// them (contract `reads:`, since v0.3.50, design issue 65), as endpoint
+    /// refs (`"<node FQN>/<endpoint>"`, like [`Self::input`]). Node paths
+    /// only. Empty: the path reads no cache; a sampled subscription no path
+    /// names is read by its node's timer paths.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
     /// What a missed deadline means for this path (phase 67): how many are
     /// tolerated, and what to do about one.
     ///

@@ -137,6 +137,12 @@ pub(crate) struct Subgraph<'a> {
     /// The PATHS a route may end at: on a sink node, a path that publishes
     /// an output topic (or the fallback vertex, as above).
     pub sink_paths: BTreeSet<PathVertex>,
+    /// The paths that publish an input topic inside the subtree: the
+    /// chain's stimulus (ros-launch-manifest#18, play_launch's
+    /// autoware-contract #86). The chain starts at their publication, so
+    /// they are charged nothing and take nothing upstream of them; they
+    /// stay on the route, which ranks them.
+    pub stimulus_paths: BTreeSet<PathVertex>,
 }
 
 impl Subgraph<'_> {
@@ -208,6 +214,7 @@ pub(crate) fn subgraph_for_scope_path<'a>(
     };
     let mut source_paths: BTreeSet<PathVertex> = BTreeSet::new();
     let mut sink_paths: BTreeSet<PathVertex> = BTreeSet::new();
+    let mut stimulus_paths: BTreeSet<PathVertex> = BTreeSet::new();
     for topic in input_topics {
         let Some(t) = graph.view.topics.get(topic) else {
             continue;
@@ -216,14 +223,16 @@ pub(crate) fn subgraph_for_scope_path<'a>(
             let Some(n) = split_endpoint_ref(ep).and_then(|(fqn, _)| node_in(fqn)) else {
                 continue;
             };
-            source_paths.extend(or_fallback(n, n.paths_producing(ep)));
+            let ends = or_fallback(n, n.paths_producing(ep));
+            stimulus_paths.extend(ends.iter().cloned());
+            source_paths.extend(ends);
         }
         for ep in &t.subscribers {
             let Some(n) = split_endpoint_ref(ep).and_then(|(fqn, _)| node_in(fqn)) else {
                 continue;
             };
             let reading = if graph.view.state_subs.contains(ep) {
-                n.timer_paths()
+                n.paths_reading(ep)
             } else {
                 n.paths_consuming(ep)
             };
@@ -249,6 +258,7 @@ pub(crate) fn subgraph_for_scope_path<'a>(
         sinks,
         source_paths,
         sink_paths,
+        stimulus_paths,
     }
 }
 
@@ -386,6 +396,13 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
     let mut prev: Vec<Option<usize>> = vec![None; vertices.len()];
     for &v in &order {
         let (fqn, path) = &vertices[v];
+        // ros-launch-manifest#18: a path that publishes the chain's input is
+        // its stimulus. The chain starts at that publication, so nothing it
+        // or anything upstream of it did is the chain's.
+        if sg.stimulus_paths.contains(&vertices[v]) {
+            latency[v] = Some(0.0);
+            continue;
+        }
         let source = is_source(&vertices[v]);
         let cost = sg
             .graph
@@ -414,7 +431,10 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
                 prev[v] = Some(pred);
             }
             (Some((arrival, pred)), true) => {
-                if arrival + cost > cost {
+                // `>=`: an arrival that adds nothing (from the stimulus, at
+                // no transport) still joins the route, so the stimulus
+                // stays on it and is ranked.
+                if arrival + cost >= cost {
                     latency[v] = Some(arrival + cost);
                     prev[v] = Some(pred);
                 } else {
@@ -448,11 +468,13 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
     while let Some(v) = cur {
         let (fqn, path) = &vertices[v];
         traversed.push((fqn.clone(), path.clone()));
-        sampling_cost_ms += sg
-            .graph
-            .view
-            .node(fqn)
-            .map_or(0.0, |n| n.sampling_cost_ms(path.as_deref()));
+        if !sg.stimulus_paths.contains(&vertices[v]) {
+            sampling_cost_ms += sg
+                .graph
+                .view
+                .node(fqn)
+                .map_or(0.0, |n| n.sampling_cost_ms(path.as_deref()));
+        }
         cur = prev[v];
     }
     traversed.reverse();

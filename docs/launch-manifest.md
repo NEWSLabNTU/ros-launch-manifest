@@ -334,6 +334,36 @@ publishes a pose that NDT subscribes to as `sampled: true`, the checker
 does not flag it as a causal cycle — the data flows but doesn't create
 a dependency loop.
 
+**Which path reads it: `reads:`** (since v0.3.50, design issue 65). A path
+names the sampled subscriptions it reads without being triggered by them:
+
+```yaml
+nodes:
+  ndt_scan_matcher:
+    sub:
+      sensor_points: { min_rate: 10Hz }
+      map: { sampled: true, required: true }
+    pub:
+      ndt_pose: {}
+    paths:
+      align:
+        trigger: { input: [sensor_points] }
+        reads: [map]
+        output: [ndt_pose]
+```
+
+A route from a sampled input lands on the paths that read it, and waits
+for the reader's next release: one period plus jitter for a timer path,
+and for an input-triggered path the triggering input's worst gap (its
+`max_outage`, else its derived period plus the producer's jitter;
+`consequence::read_wait_ms`). A sampled subscription no path names is read
+by the node's timer paths, the reading before v0.3.50. `trigger` and
+`reads` are the two relations a path has to an input: one releases the
+path and carries data, the other carries data only. With `buffer: queue`
+a read drains the whole queue, so the reader's job handles every message
+that arrived during the wait; that is the reader's cost, not the hop's.
+A queue may have only one reader (`reads-queue-shared`).
+
 **Lifecycle (managed) nodes.** A ROS 2 lifecycle node has a state
 machine (Unconfigured → Inactive → Active → Finalized) and only
 publishes / runs callbacks in the Active state. Contracts on such
@@ -2858,6 +2888,10 @@ second table.
 | 25 | `depends-on-unknown` (v0.3.48) | A `depends_on` naming no topic of the manifest | Error |
 | 26 | `depends-on-cycle` (v0.3.48) | A `depends_on` chain that returns to its own topic | Error |
 | 27 | `availability-unproven` (v0.3.48) | An `availability`: monitored at run time, not proven without a link loss model | Info |
+| 28 | `reads-unknown` (v0.3.50) | A path's `reads:` names no `sampled: true` subscriber of its node | Error |
+| 29 | `reads-queue-shared` (v0.3.50) | A `buffer: queue` subscription read by two paths: the first read drains it | Error |
+| 30 | `sampled-triggering` (v0.3.50) | A `sampled: true` subscription that is also a path's trigger input: a route lands on the paths that read the cache, not on the triggered one | Warning |
+| 31 | `sampled-unread` (v0.3.50) | A `sampled: true` subscription that no path `reads:`, on a node with paths but no timer path: a route through it reaches no path | Warning |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer

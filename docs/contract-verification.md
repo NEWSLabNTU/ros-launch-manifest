@@ -115,6 +115,8 @@ in `default_rules()`.
 | 23 | `lossless-unbounded-link` | Error | A `lossless` topic's subscriber on no link, or on a link with no `loss` bound (v0.3.48) |
 | 24 | `depends-on-unknown`, `depends-on-cycle` | Error | A `depends_on` naming no topic, or leading back to its own (v0.3.48) |
 | 25 | `availability-unproven` | Info | An `availability`: monitored at run time, not proven (v0.3.48) |
+| 26 | `reads-unknown`, `reads-queue-shared` | Error | A `reads:` naming no sampled subscriber of the node; a queue read by two paths (v0.3.50) |
+| 27 | `sampled-triggering`, `sampled-unread` | Warning | A sampled subscription that also triggers a path; one no path reads, on a node with no timer path (v0.3.50) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,

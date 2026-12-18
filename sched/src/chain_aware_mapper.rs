@@ -52,7 +52,8 @@ use std::{
 
 use crate::{
     chain::{
-        ChainAwareDetail, ChainElement, MapDiagnostics, MapWarning, MapperPath, ResolvedChain,
+        ChainAwareDetail, ChainElement, ElementRole, MapDiagnostics, MapWarning, MapperPath,
+        ResolvedChain,
     },
     mapper::{
         Criticality, MapError, MapperInput, PlatformFacts, SchedMapper, SchedPlan,
@@ -124,8 +125,15 @@ fn chain_feasibility(chain: &ResolvedChain) -> ChainFeasibility {
             path,
             period_ms,
             exec_ms,
+            role,
         } = e
         {
+            // The stimulus comes before the chain starts (ros-launch-manifest
+            // #18): nothing of it is the chain's, and its WCET is not
+            // evidence the chain is missing.
+            if *role == Some(ElementRole::Stimulus) {
+                continue;
+            }
             if exec_ms.is_none() {
                 boundaries_without_wcet.push(format!("{node}/{path}"));
             }
@@ -832,6 +840,7 @@ mod tests {
             path: path.to_string(),
             period_ms,
             exec_ms: None,
+            role: None,
         }
     }
 
@@ -1274,6 +1283,7 @@ mod tests {
             path: path.to_string(),
             period_ms,
             exec_ms: Some(exec_ms),
+            role: None,
         }
     }
 
@@ -1571,6 +1581,88 @@ mod tests {
         assert!(
             prios.windows(2).all(|w| w[0] >= w[1]),
             "priorities must be monotone non-increasing along rank order: {prios:?}"
+        );
+    }
+
+    /// ros-launch-manifest#18: the stimulus (the path publishing a chain's
+    /// input) stays in the chain and is ranked as before, but costs nothing
+    /// toward the chain's feasibility, and its absent WCET is not reported
+    /// as missing evidence. The same chain with the boundary unmarked is
+    /// infeasible against its 50ms budget (100ms of sampling).
+    #[test]
+    fn a_stimulus_is_ranked_and_charged_nothing() {
+        let chain = |role| ResolvedChain {
+            name: "scan".to_string(),
+            criticality: Criticality::High,
+            max_latency_ms: 50.0,
+            semantics: ChainSemantics::Reaction,
+            elements: vec![
+                ChainElement::Boundary {
+                    node: "/lidar".to_string(),
+                    path: "tick".to_string(),
+                    period_ms: 100.0,
+                    exec_ms: None,
+                    role,
+                },
+                ChainElement::Segment {
+                    nodes_in_topo_order: vec![SegmentNode {
+                        node: "/filter".to_string(),
+                        path: "main".to_string(),
+                    }],
+                },
+            ],
+        };
+        let input = |role| MapperInput {
+            nodes: vec![
+                node(
+                    "/lidar",
+                    Some(Criticality::High),
+                    vec![timer_path("tick", 10.0)],
+                ),
+                node(
+                    "/filter",
+                    Some(Criticality::High),
+                    vec![input_path("main", Some(5.0))],
+                ),
+            ],
+            chains: vec![chain(role)],
+        };
+        let plain = chain_aware_rank(&input(None));
+        assert!(
+            plain
+                .warnings
+                .iter()
+                .any(|w| matches!(w, MapWarning::ChainInfeasible { .. })),
+            "{:?}",
+            plain.warnings
+        );
+        let marked = chain_aware_rank(&input(Some(ElementRole::Stimulus)));
+        assert!(marked.warnings.is_empty(), "{:?}", marked.warnings);
+        let order = |p: &RankedPlan| {
+            p.items
+                .iter()
+                .map(|i| (i.node.clone(), i.path.clone(), i.provenance.clone()))
+                .collect::<Vec<_>>()
+        };
+        // In the chain: the filter drains first, then the stimulus.
+        assert_eq!(
+            order(&marked),
+            [
+                (
+                    "/filter".to_string(),
+                    "main".to_string(),
+                    "derived(chain_aware: scan segment drain 1/1)".to_string()
+                ),
+                (
+                    "/lidar".to_string(),
+                    "tick".to_string(),
+                    "derived(chain_aware: scan boundary RM period=100ms)".to_string()
+                ),
+            ]
+        );
+        assert_eq!(
+            chain_feasibility(&chain(Some(ElementRole::Stimulus))).sampling_cost_ms,
+            0.0
         );
     }
 }

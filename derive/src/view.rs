@@ -42,6 +42,9 @@ pub(crate) struct PathFacts {
     /// A timer trigger's release jitter, ms, where a fact states one.
     pub timer_jitter_ms: Option<f64>,
     pub miss: Option<MapperMiss>,
+    /// Endpoint refs of the sampled subscriptions the path reads (design
+    /// issue 65).
+    pub reads: Vec<String>,
 }
 
 impl PathFacts {
@@ -120,6 +123,28 @@ impl NodeView {
             })
             .map(|(name, _)| name.as_str())
             .collect()
+    }
+
+    /// Names of the paths that read the sampled subscription `ep_ref`
+    /// (design issue 65): the ones whose `reads:` names it, else the node's
+    /// timer paths. The same rule as the contract crate's
+    /// `NodeDecl::paths_reading`, over the model.
+    pub fn paths_reading(&self, ep_ref: &str) -> Vec<&str> {
+        let named: Vec<&str> = self
+            .paths
+            .iter()
+            .filter(|(_, p)| {
+                p.reads
+                    .iter()
+                    .any(|r| endpoint_matches(r, &self.fqn, ep_ref))
+            })
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if named.is_empty() {
+            self.timer_paths()
+        } else {
+            named
+        }
     }
 
     /// Names of the timer paths: the ones that read an input the node
@@ -352,6 +377,7 @@ fn path_facts(name: &str, pc: &PathContract) -> PathFacts {
         max_jitter_ms: pc.max_jitter_ms,
         timer_jitter_ms: pc.timer_jitter_ms,
         miss: pc.miss.clone(),
+        reads: pc.reads.clone(),
     }
 }
 

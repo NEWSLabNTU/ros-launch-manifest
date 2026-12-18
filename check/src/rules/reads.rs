@@ -1,0 +1,263 @@
+//! Rules on which path reads a sampled input (since v0.3.50, design issue
+//! 65): a path names the sampled subscriptions it reads without being
+//! triggered by them in `reads:`, and a route from such an input lands on
+//! those paths ([`NodeDecl::paths_reading`]).
+//!
+//! - `reads-unknown` (error): a `reads:` name that is not a `sampled: true`
+//!   subscriber of the same node.
+//! - `reads-queue-shared` (error): a `buffer: queue` subscription read by
+//!   two paths. A sampled read drains the whole queue, so the first reader
+//!   takes everything and the second sees nothing.
+//! - `sampled-triggering` (warning): a `sampled: true` subscription that is
+//!   also a path's trigger input. A subscription either releases a path
+//!   (triggering) or is read from a cache (sampled), not both. A warning,
+//!   not an error: a callback that only stores the message is often written
+//!   as a path triggered by it, and the route reads the cache either way.
+//! - `sampled-unread` (warning): a `sampled: true` subscription no path
+//!   `reads:`, on a node with no timer path. Nothing reads it, so a route
+//!   through it reaches no path.
+
+use super::ValidationRule;
+use crate::{CheckContext, graph::DataflowGraph};
+use ros_launch_manifest_types::{Buffer, EffectiveTrigger, Manifest};
+
+pub struct ReadsUnknownRule;
+
+impl ValidationRule for ReadsUnknownRule {
+    fn id(&self) -> &str {
+        "reads-unknown"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (nname, node) in &manifest.nodes {
+            for (pname, path) in &node.paths {
+                for r in &path.reads {
+                    let sampled = node
+                        .subscribers
+                        .get(r)
+                        .is_some_and(|s| s.state == Some(true));
+                    if !sampled {
+                        let what = if node.subscribers.contains_key(r) {
+                            "a subscriber of the node that is not `sampled: true`"
+                        } else {
+                            "no subscriber of the node"
+                        };
+                        ctx.error(
+                            self.id(),
+                            &format!("nodes.{nname}.paths.{pname}.reads"),
+                            format!(
+                                "path '{pname}' of node '{nname}' reads '{r}', which is {what}: \
+                                 `reads:` names a sampled subscription of the same node (a path \
+                                 released by an input names it in `trigger: {{ input }}`)"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub struct ReadsQueueSharedRule;
+
+impl ValidationRule for ReadsQueueSharedRule {
+    fn id(&self) -> &str {
+        "reads-queue-shared"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (nname, node) in &manifest.nodes {
+            for (sname, sub) in &node.subscribers {
+                if sub.state != Some(true) || sub.buffer != Some(Buffer::Queue) {
+                    continue;
+                }
+                let readers = node.paths_reading(sname);
+                if readers.len() > 1 {
+                    ctx.error(
+                        self.id(),
+                        &format!("nodes.{nname}.sub.{sname}.buffer"),
+                        format!(
+                            "subscription '{sname}' of node '{nname}' is a queue read by {} paths \
+                             ({}): a read drains the queue, so the first reader takes every \
+                             message and the others see none. Give it one reader, or make it \
+                             `buffer: latest`",
+                            readers.len(),
+                            readers.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}
+
+pub struct SampledTriggeringRule;
+
+impl ValidationRule for SampledTriggeringRule {
+    fn id(&self) -> &str {
+        "sampled-triggering"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (nname, node) in &manifest.nodes {
+            for (pname, path) in &node.paths {
+                let EffectiveTrigger::Input(eps) = path.effective_trigger() else {
+                    continue;
+                };
+                for ep in eps {
+                    if node
+                        .subscribers
+                        .get(&ep)
+                        .is_some_and(|s| s.state == Some(true))
+                    {
+                        ctx.warning(
+                            self.id(),
+                            &format!("nodes.{nname}.sub.{ep}.sampled"),
+                            format!(
+                                "subscription '{ep}' of node '{nname}' is `sampled: true` and \
+                                 also triggers path '{pname}': a subscription releases a path \
+                                 or is read from a cache, not both. A route through it lands on \
+                                 the paths that read the cache, not on '{pname}'. Drop \
+                                 `sampled`, or move it from the trigger to the path's `reads:`"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub struct SampledUnreadRule;
+
+impl ValidationRule for SampledUnreadRule {
+    fn id(&self) -> &str {
+        "sampled-unread"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (nname, node) in &manifest.nodes {
+            // A node that declares no paths has not modelled its callbacks
+            // yet; `explicit-trigger` covers that.
+            if node.paths.is_empty() {
+                continue;
+            }
+            for (sname, sub) in &node.subscribers {
+                if sub.state != Some(true) || !node.paths_reading(sname).is_empty() {
+                    continue;
+                }
+                ctx.warning(
+                    self.id(),
+                    &format!("nodes.{nname}.sub.{sname}"),
+                    format!(
+                        "subscription '{sname}' of node '{nname}' is `sampled: true`, but no path \
+                         names it in `reads:` and the node has no timer path to read it: a route \
+                         through it reaches no path. Name it in the reading path's `reads:`"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ValidationRule;
+    use crate::run_checks;
+    use ros_launch_manifest_types::parse_manifest_str;
+
+    fn run(yaml: &str, rule: &dyn ValidationRule) -> Vec<(String, String)> {
+        let m = parse_manifest_str(yaml).expect("parses");
+        run_checks(&m)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.rule_id == rule.id())
+            .map(|d| (d.rule_id, d.path))
+            .collect()
+    }
+
+    const GATE: &str = "nodes:\n  gate:\n    sub:\n      cmd: {}\n      kin: { sampled: true }\n      \
+                        BUF\n    pub:\n      out: {}\n      status: {}\n    paths:\n      \
+                        fwd: { trigger: { input: [cmd] }, READS output: [out], max_latency: 1ms }\n      \
+                        tick: { trigger: { timer: { rate: 10Hz } }, output: [status] }\n";
+
+    fn gate(reads: &str, buf: &str) -> String {
+        GATE.replace("READS", reads).replace("BUF", buf)
+    }
+
+    #[test]
+    fn a_read_names_a_sampled_subscriber_of_its_node() {
+        assert!(run(&gate("reads: [kin],", "q: {}"), &super::ReadsUnknownRule).is_empty());
+        assert_eq!(
+            run(&gate("reads: [cmd],", "q: {}"), &super::ReadsUnknownRule),
+            [("reads-unknown".into(), "nodes.gate.paths.fwd.reads".into())]
+        );
+        assert_eq!(
+            run(&gate("reads: [nope],", "q: {}"), &super::ReadsUnknownRule).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_queue_has_one_reader() {
+        let two = "nodes:\n  n:\n    sub:\n      q: { sampled: true, buffer: queue }\n    pub:\n      \
+                   o: {}\n    paths:\n      a: { trigger: { timer: { rate: 10Hz } }, reads: [q], \
+                   output: [o] }\n      b: { trigger: { timer: { rate: 5Hz } }, reads: [q], \
+                   output: [o] }\n";
+        assert_eq!(
+            run(two, &super::ReadsQueueSharedRule),
+            [("reads-queue-shared".into(), "nodes.n.sub.q.buffer".into())]
+        );
+        // A latest cache may be read by any number of paths.
+        assert!(
+            run(
+                &two.replace("queue", "latest"),
+                &super::ReadsQueueSharedRule
+            )
+            .is_empty()
+        );
+        // Two timer paths and no `reads:`: both read it, by default.
+        let default = two.replace(", reads: [q]", "");
+        assert_eq!(run(&default, &super::ReadsQueueSharedRule).len(), 1);
+    }
+
+    #[test]
+    fn a_sampled_subscription_does_not_trigger() {
+        let y = "nodes:\n  n:\n    sub:\n      a: { sampled: true }\n    pub:\n      o: {}\n    \
+                 paths:\n      p: { trigger: { input: [a] }, output: [o] }\n";
+        assert_eq!(
+            run(y, &super::SampledTriggeringRule),
+            [("sampled-triggering".into(), "nodes.n.sub.a.sampled".into())]
+        );
+        assert!(
+            run(
+                &y.replace("sampled: true", ""),
+                &super::SampledTriggeringRule
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_sampled_subscription_is_read_by_something() {
+        let y = "nodes:\n  n:\n    sub:\n      t: {}\n      a: { sampled: true }\n    pub:\n      \
+                 o: {}\n    paths:\n      p: { trigger: { input: [t] }, READS output: [o] }\n";
+        assert_eq!(
+            run(&y.replace("READS", ""), &super::SampledUnreadRule),
+            [("sampled-unread".into(), "nodes.n.sub.a".into())]
+        );
+        assert!(
+            run(
+                &y.replace("READS", "reads: [a],"),
+                &super::SampledUnreadRule
+            )
+            .is_empty()
+        );
+        // A node with a timer path reads it there, as before v0.3.50.
+        let timer = format!(
+            "{}      k: {{ trigger: {{ timer: {{ rate: 1Hz }} }}, output: [o] }}\n",
+            y.replace("READS ", "")
+        );
+        assert!(run(&timer, &super::SampledUnreadRule).is_empty());
+    }
+}

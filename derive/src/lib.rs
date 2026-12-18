@@ -56,8 +56,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ros_launch_manifest_model::SystemModel;
 use ros_launch_manifest_sched::{
-    ChainElement, ChainSemantics, Criticality, EffectiveTrigger, MapperInput, MapperNode,
-    MapperPath, ResolvedChain, SegmentNode,
+    ChainElement, ChainSemantics, Criticality, EffectiveTrigger, ElementRole, MapperInput,
+    MapperNode, MapperPath, ResolvedChain, SegmentNode,
 };
 
 use view::{ModelView, NodeView};
@@ -377,11 +377,15 @@ fn chains_from_view(
             }
             match trigger {
                 EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => {
+                    let stimulus = sg
+                        .stimulus_paths
+                        .contains(&(fqn.clone(), Some(path_name.clone())));
                     elements.push(ChainElement::Boundary {
                         node: fqn.clone(),
                         path: path_name.clone(),
                         period_ms: 1000.0 / rate_hz,
                         exec_ms: facts.exec_ms_for(fqn, path_name, node.paths.len()),
+                        role: stimulus.then_some(ElementRole::Stimulus),
                     });
                 }
                 _ => push_segment_node(&mut elements, fqn.clone(), path_name.clone()),

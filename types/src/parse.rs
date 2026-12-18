@@ -4246,6 +4246,14 @@ fn parse_paths(
         if node && !v["drop"].is_badvalue() {
             return Err(field_err(&path_ctx, "drop", NODE_PATH_DROP_REMOVED));
         }
+        if !node && !v["reads"].is_badvalue() {
+            return Err(field_err(
+                &path_ctx,
+                "reads",
+                "`reads:` names the sampled subscriptions a NODE path reads; an event chain \
+                 reads nothing (its route is derived from the nodes' paths)",
+            ));
+        }
         let path = parse_path_decl(v, &path_ctx)?;
         out.insert(name, path);
     }
@@ -4322,6 +4330,7 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
             _ => None,
         },
         timer_rate_unread,
+        reads: yaml_string_list(yaml, "reads", ctx)?,
     };
 
     // Vocabulary v2 §2: sync only meaningful with an input trigger with

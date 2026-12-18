@@ -1396,6 +1396,35 @@ pub struct NodeDecl {
     pub params: Option<BTreeMap<String, ParamDecl>>,
 }
 
+impl NodeDecl {
+    /// The paths that read the sampled subscription `sub`: [`paths_reading`]
+    /// over this node's paths.
+    pub fn paths_reading(&self, sub: &str) -> Vec<&str> {
+        paths_reading(&self.paths, sub)
+    }
+}
+
+/// The paths that read the sampled subscription `sub` (design issue 65):
+/// the ones whose `reads:` names it, else, where no path names it, the
+/// timer paths (the reading before v0.3.50: the node caches the message and
+/// a timer path reads it). One function, so every consumer lands a sampled
+/// read on the same paths, whatever it holds a node's paths in.
+pub fn paths_reading<'a>(paths: &'a BTreeMap<String, PathDecl>, sub: &str) -> Vec<&'a str> {
+    let named: Vec<&str> = paths
+        .iter()
+        .filter(|(_, p)| p.reads.iter().any(|r| r == sub))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    if !named.is_empty() {
+        return named;
+    }
+    paths
+        .iter()
+        .filter(|(_, p)| matches!(p.effective_trigger(), EffectiveTrigger::Timer { .. }))
+        .map(|(n, _)| n.as_str())
+        .collect()
+}
+
 /// One `nodes.<n>.params.<name>` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ParamDecl {
@@ -2157,6 +2186,15 @@ pub struct PathDecl {
     /// the period says so where it would have used it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer_rate_unread: Option<String>,
+    /// The sampled subscriptions this path reads without being triggered by
+    /// them (since v0.3.50, design issue 65): each names a `sampled: true`
+    /// subscriber of the same node. A route from a sampled input lands on
+    /// the paths that read it ([`NodeDecl::paths_reading`]) and waits for
+    /// the reader's next release ([`crate::consequence::read_wait_ms`]).
+    /// Empty: the path reads no cache; a sampled subscription no path
+    /// names is read by the node's timer paths, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
 }
 
 impl PathDecl {

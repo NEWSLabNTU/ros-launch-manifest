@@ -32,6 +32,7 @@ nodes:
     paths:
       main:
         trigger: { input: [input_points] }
+        reads: [initial_pose, map]
         output: [ndt_pose]
         max_latency: 30ms
     # The service type is declared once, on `services.trigger_ndt.type`.
@@ -46,7 +47,6 @@ nodes:
         min_rate: 10Hz
       imu:
         min_rate: 50Hz
-        sampled: true
     pub:
       ekf_pose:
         min_rate: 50Hz

@@ -1818,9 +1818,21 @@ already says, and `independence` and `arbiter` checks see the outside
 party as a node. The checker must not count an external node's `max_latency`
 as derivable, only as assumed, and `measure` can judge it on a target.
 
-## 65. A Sampled Input Read by an Event-Triggered Path — Open
+## 65. A Sampled Input Read by an Event-Triggered Path — Decided
 
-**Status (2026-12-16): open**, needs a decision; nothing implemented.
+**Status (2026-12-18): decided, option A, implemented in v0.3.50**, jointly
+with nano-ros RFC-0155 D15 item 2 (read kinds; the RFC owner's decisions of
+2026-12-18). A path names what it reads in `reads:`; the read kind stays on
+the subscription, `sampled: true` with `buffer: latest | queue` (the
+existing key, which is nano-ros's `InputKind::Sampled { buffer }`; a
+queue's depth is its history depth). The cost is
+`consequence::read_wait_ms`: a timer reader's period plus jitter, an
+input-triggered reader's trigger gap, its `max_outage` where stated (not
+`max_age`, retired in v0.3.48 as the text below still says), else its
+derived period plus jitter, else unknown. A queue read by two paths is
+`reads-queue-shared`, a sampled subscription that triggers a path
+`sampled-triggering` (a warning: a callback that only stores the message
+is often written that way), one nothing reads `sampled-unread`.
 
 ### The question
 

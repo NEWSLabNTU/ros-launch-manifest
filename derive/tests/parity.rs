@@ -24,7 +24,7 @@ use ros_launch_manifest_model::{
     PathContract, PubContract, SystemModel, TopicContract, TopicWiring,
 };
 use ros_launch_manifest_sched::{
-    ChainElement, EffectiveTrigger, MapWarning, MapperInput, RankedPlan, chain_aware_rank,
+    ChainElement, EffectiveTrigger, MapperInput, RankedPlan, chain_aware_rank,
 };
 
 const FIXTURE: &str = include_str!("fixtures/contract_derived_chain.system_model.yaml");
@@ -155,13 +155,13 @@ fn the_fixture_ranks_to_the_golden_snapshot() {
             .provenance
             .contains("points_to_cmd boundary RM")
     );
+    // The boundary is the chain's stimulus (it publishes the chain's
+    // input, ros-launch-manifest#18): its absent WCET is not missing
+    // evidence, so no "counted at zero" verdict names it.
     assert_eq!(
         plan.warnings,
-        vec![MapWarning::ChainFeasibleWithoutWcet {
-            chain: "points_to_cmd".to_string(),
-            boundaries_without_wcet: vec![format!("{SENSOR}/tick")],
-        }],
-        "no facts were supplied, so the verdict says the boundary cost zero"
+        vec![],
+        "the stimulus's cost is not the chain's"
     );
 
     // The per-node facts the ranking was derived from.
@@ -193,7 +193,9 @@ fn the_snapshot_is_a_ranked_plan_of_three_items() {
     assert!(text.starts_with("RankedPlan {\n"), "{text}");
     assert!(text.ends_with("}\n"), "the file ends in one newline");
     assert_eq!(text.matches("RankItem {").count(), 3);
-    assert_eq!(text.matches("ChainFeasibleWithoutWcet").count(), 1);
+    // The chain's only boundary is its stimulus (ros-launch-manifest#18),
+    // whose absent WCET is not missing evidence.
+    assert_eq!(text.matches("ChainFeasibleWithoutWcet").count(), 0);
     assert!(text.is_ascii(), "the snapshot is keyboard ASCII");
 }
 
@@ -452,14 +454,10 @@ fn a_node_budget_is_not_attributed_to_a_boundary_of_a_multi_path_node() {
     let play_launch_counted_ms = 10.0 + 2.0;
     assert_eq!(sampling_ms(&input), 10.0);
     assert_ne!(sampling_ms(&input), play_launch_counted_ms);
-    assert_eq!(
-        plan.warnings,
-        vec![MapWarning::ChainFeasibleWithoutWcet {
-            chain: "points_to_cmd".to_string(),
-            boundaries_without_wcet: vec![format!("{SENSOR}/tick")],
-        }],
-        "and the verdict says the boundary was counted at zero"
-    );
+    // The boundary is the chain's stimulus (ros-launch-manifest#18): its
+    // absent WCET is not missing evidence, so no verdict says it was
+    // counted at zero.
+    assert_eq!(plan.warnings, vec![]);
 
     // The ranking itself is the snapshot's three items plus the new timer
     // as a non-chain item below them: the divergence is in the evidence

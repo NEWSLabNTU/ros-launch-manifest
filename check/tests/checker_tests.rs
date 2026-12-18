@@ -2640,8 +2640,9 @@ fn test_registry_has_no_placeholder_rules() {
     // 19 since v0.3.37: links are judged per target
     // (`judge_links_on_target`), not per manifest. 24 since v0.3.48:
     // `drop-sanity` and `drop-tightness` go, `outage-tightness` and the
-    // six transmission rules come.
-    assert_eq!(ids.len(), 24, "registered rules: {ids:?}");
+    // six transmission rules come. 28 since v0.3.50: the four rules on
+    // which path reads a sampled input (design issue 65).
+    assert_eq!(ids.len(), 28, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();

@@ -14,8 +14,8 @@ use ros_launch_manifest_model::{
     SubContract, SystemModel, TopicContract, TopicWiring,
 };
 use ros_launch_manifest_sched::{
-    ChainElement, ConcurrencyContract, Criticality, EffectiveTrigger, MapperMiss, SegmentNode,
-    chain_aware_rank,
+    ChainElement, ConcurrencyContract, Criticality, EffectiveTrigger, ElementRole, MapperMiss,
+    SegmentNode, chain_aware_rank,
 };
 
 use super::*;
@@ -886,6 +886,7 @@ fn a_timer_chain_starts_with_a_boundary() {
                 path: s("tick"),
                 period_ms: 10.0,
                 exec_ms: None,
+                role: Some(ElementRole::Stimulus),
             },
             segment(&[
                 ("/perception/filter_component", "filter"),
@@ -1330,6 +1331,7 @@ fn a_scope_path_is_confined_to_its_subtree() {
                 path: s("periodic"),
                 period_ms: 100.0,
                 exec_ms: None,
+                role: Some(ElementRole::Stimulus),
             },
             segment(&[
                 ("/perception/cropbox", "main"),
@@ -1365,6 +1367,7 @@ fn a_hop_through_an_undeclared_node_is_not_an_element() {
                 path: s("tick"),
                 period_ms: 50.0,
                 exec_ms: None,
+                role: Some(ElementRole::Stimulus),
             },
             segment(&[("/sink", "main")]),
         ],
@@ -1502,4 +1505,41 @@ fn a_node_below_its_launch_scope_carries_its_own_namespace() {
         vec!["/perception/filter_component", "/perception/sensor_node"]
     );
     assert_eq!(under("/control"), vec!["/control/control_node"]);
+}
+
+/// Design issue 65: a sampled input lands on the paths that `reads:` it.
+/// The gate caches the kinematics and reads them in `fwd`, which the
+/// command releases; its 10 Hz `status` timer publishes only status. A
+/// chain from the kinematics starts at `fwd`, not at the unrelated timer
+/// (autoware-contract #31); without `reads:` it starts at the timer, which
+/// reaches no output of the chain.
+#[test]
+fn a_sampled_input_starts_at_the_path_that_reads_it() {
+    let build = |reads: bool| {
+        let mut model = Model::new(&[("/", None)])
+            .node("/gate", "/", None)
+            .input("/gate", "fwd", &["cmd"], &["out"], Some(2.0))
+            .timer("/gate", "status", 10.0, &["state"], Some(1.0))
+            .state_sub("/gate/kin")
+            .topic("/kin", &[], &["/gate/kin"])
+            .topic("/cmd", &[], &["/gate/cmd"])
+            .topic("/out", &["/gate/out"], &[])
+            .topic("/state", &["/gate/state"], &[])
+            .scope_path("/", "kin_to_out", &["/kin"], &["/out"], Some(100.0))
+            .done();
+        if reads {
+            model
+                .contracts
+                .node_paths
+                .get_mut("/gate/fwd")
+                .expect("the path")
+                .reads = vec![s("/gate/kin")];
+        }
+        model
+    };
+    let chains = resolve_chains(&build(true), &DeriveFacts::default());
+    assert_eq!(chains.len(), 1);
+    assert_eq!(chains[0].elements, vec![segment(&[("/gate", "fwd")])]);
+    let (_, report) = mapper_input_from_model(&build(false), &DeriveFacts::default());
+    assert!(report.chains_resolved.is_empty(), "{report:?}");
 }

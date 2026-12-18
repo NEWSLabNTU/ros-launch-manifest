@@ -48,6 +48,7 @@ mod satisfiability {
         }
     }
 }
+mod reads;
 mod scope_budget;
 mod service_type;
 mod service_wiring;
@@ -103,5 +104,9 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(transmission::DependsOnUnknownRule),
         Box::new(transmission::DependsOnCycleRule),
         Box::new(transmission::AvailabilityUnprovenRule),
+        Box::new(reads::ReadsUnknownRule),
+        Box::new(reads::ReadsQueueSharedRule),
+        Box::new(reads::SampledTriggeringRule),
+        Box::new(reads::SampledUnreadRule),
     ]
 }

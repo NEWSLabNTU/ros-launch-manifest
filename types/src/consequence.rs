@@ -184,6 +184,48 @@ pub fn sampling_cost_ms(rate_hz: f64, jitter_ms: Option<f64>) -> f64 {
     1000.0 / rate_hz + jitter_ms.unwrap_or(0.0)
 }
 
+/// How the path that reads a sampled input is released, for
+/// [`read_wait_ms`] (design issue 65).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReaderRelease {
+    /// A timer path: its rate and the release jitter its trigger states.
+    Timer {
+        rate_hz: f64,
+        jitter_ms: Option<f64>,
+    },
+    /// An input-triggered path: the worst gap between its releases, read
+    /// from the triggering subscription. `max_outage_ms` is that
+    /// subscription's `max_outage` where stated; `period_ms` the triggering
+    /// topic's derived period, and `jitter_ms` the producing timer's release
+    /// jitter, where known.
+    Input {
+        max_outage_ms: Option<f64>,
+        period_ms: Option<f64>,
+        jitter_ms: Option<f64>,
+    },
+}
+
+/// The wait a sampled read adds to a route (design issue 65): the cache is
+/// read at the reader's next release, so a message that just missed one
+/// waits for the next. For a timer reader that is [`sampling_cost_ms`]; for
+/// an input-triggered reader it is the trigger's worst gap: its
+/// subscription's `max_outage` where stated (no gap may be longer, or the
+/// subscription is out of contract), else the triggering topic's period
+/// plus the producer's jitter. `None` when neither is known: an absent wait
+/// is unknown, never zero.
+pub fn read_wait_ms(reader: ReaderRelease) -> Option<f64> {
+    match reader {
+        ReaderRelease::Timer { rate_hz, jitter_ms } => {
+            (rate_hz > 0.0).then(|| sampling_cost_ms(rate_hz, jitter_ms))
+        }
+        ReaderRelease::Input {
+            max_outage_ms,
+            period_ms,
+            jitter_ms,
+        } => max_outage_ms.or_else(|| period_ms.map(|p| p + jitter_ms.unwrap_or(0.0))),
+    }
+}
+
 /// The tolerance a subscriber's `min_rate` is judged with at the take
 /// (contract-semantics.md 4.3, dynamic.md, register K13): the producing
 /// timers' release jitter, the largest over the topic's publishers, plus the
@@ -452,6 +494,31 @@ mod tests {
             Some(5.0)
         );
         assert_eq!(effective_topic_rate(None, None), None);
+    }
+
+    #[test]
+    fn a_read_waits_for_the_readers_next_release() {
+        let timer = ReaderRelease::Timer {
+            rate_hz: 10.0,
+            jitter_ms: Some(6.0),
+        };
+        assert_eq!(read_wait_ms(timer), Some(106.0));
+        let input = |o, p, j| ReaderRelease::Input {
+            max_outage_ms: o,
+            period_ms: p,
+            jitter_ms: j,
+        };
+        // The stated outage bounds the gap, so it wins over a period.
+        assert_eq!(
+            read_wait_ms(input(Some(150.0), Some(100.0), None)),
+            Some(150.0)
+        );
+        assert_eq!(
+            read_wait_ms(input(None, Some(100.0), Some(4.0))),
+            Some(104.0)
+        );
+        // Unknown, never zero.
+        assert_eq!(read_wait_ms(input(None, None, Some(4.0))), None);
     }
 
     #[test]

@@ -250,7 +250,25 @@ pub enum ChainElement {
         period_ms: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exec_ms: Option<f64>,
+        /// What the element is to the chain beyond its place in the order
+        /// (since v0.3.50). `None`: an ordinary boundary the chain crosses.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<ElementRole>,
     },
+}
+
+/// The role of a chain element (since v0.3.50, ros-launch-manifest#18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ElementRole {
+    /// The path that publishes the chain's input: the chain's stimulus. The
+    /// chain starts at its publication, so neither its period nor its
+    /// execution counts toward the chain's latency or feasibility, and an
+    /// absent WCET on it is not missing evidence. It stays in the chain,
+    /// so the ranking and the precedence a realizer takes from the chain's
+    /// head keep it; it still interferes with everything else as any path
+    /// does, and keeps its own deadline.
+    Stimulus,
 }
 
 /// A declared chain (`chains:`), fully resolved against the launch DAG
@@ -503,6 +521,7 @@ mod tests {
             path: "main".into(),
             period_ms: 50.0,
             exec_ms: Some(5.0),
+            role: None,
         };
         assert_eq!(roundtrip(&boundary), boundary);
 
@@ -538,6 +557,7 @@ mod tests {
                     path: "main".into(),
                     period_ms: 20.0,
                     exec_ms: None,
+                    role: None,
                 },
             ],
         };

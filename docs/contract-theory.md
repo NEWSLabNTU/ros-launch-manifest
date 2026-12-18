@@ -604,15 +604,26 @@ composition rule above:
 **The route's two ends are paths, not nodes** (v0.3.45, the port of
 play_launch #0116). A route starts at a path that publishes an input topic,
 one that an input triggers, or, for an input the node samples
-(`sampled: true`: it caches the message and a timer path reads it), one of
-that node's timer paths; it ends at a path that publishes an output topic.
+(`sampled: true`: it caches the message), a path that reads it: one whose
+`reads:` names it, else one of the node's timer paths (v0.3.50, design
+issue 65); it ends at a path that publishes an output topic. **A path that
+publishes an input topic is the chain's stimulus** (v0.3.50,
+ros-launch-manifest#18): the chain starts at its publication, so neither
+its period nor its execution is charged, and nothing upstream of it is the
+chain's. It stays on the route, marked `role: stimulus` on its chain
+element: the ranking keeps it at the chain's head, it interferes with
+everything else as any path does, and its absent WCET is not missing
+evidence (`ChainFeasibleWithoutWcet` does not name it).
 A node that is both a source and a sink also has paths that do neither: a
 command gate's 10 Hz status timer, as both ends, made itself a one-vertex
 "route" of one period plus its budget. Where no declared path accounts for
 an end (a path without a trigger fact, or none declared for the endpoint),
 every path of the node may be it, the node-level reading, which only
-lengthens the route. A sampled input read by an *event-triggered* path
-cannot be written yet (design issue 65), so its read is charged nothing.
+lengthens the route. A sampled read costs the wait for the reader's next
+release (`consequence::read_wait_ms`): for a timer reader the boundary's
+period plus jitter below, for an input-triggered reader the trigger's
+worst gap, its `max_outage` where stated, else its derived period plus the
+producer's jitter, else unknown, never zero.
 
 **Of that, only the period is beyond scheduling's reach**, and the
 route's **sampling cost** is therefore the period term alone:

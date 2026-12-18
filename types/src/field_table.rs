@@ -1149,6 +1149,12 @@ pub const FIELDS: &[Field] = &[
         "Fan-in synchronization policy for an input trigger with two or more endpoints.",
     ),
     live(
+        "reads",
+        Context::Path,
+        Kind::Fact,
+        "Node paths: the sampled (`sampled: true`) subscriptions of the same node this path reads without being triggered by them (since v0.3.50, design issue 65). A route from a sampled input lands on the paths that read it and waits for the reader's next release: one period plus jitter for a timer path, the triggering input's worst gap for an input-triggered one (its `max_outage`, else its derived period plus jitter). A sampled subscription no path names is read by the node's timer paths. A name that is not a sampled subscriber of the node is `reads-unknown`; a `buffer: queue` subscription named by two paths is `reads-queue-shared`. Refused on an event chain.",
+    ),
+    live(
         "max_jitter",
         Context::Path,
         Kind::Requirement,
@@ -2451,6 +2457,7 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::DwellRange, "max", "0.3.18"),
     (Context::Manifest, "deviations", "0.3.32"),
     (Context::Endpoint, "sampled", "0.3.32"),
+    (Context::Path, "reads", "0.3.50"),
     (Context::Endpoint, "fault_reaction", "0.3.32"),
     (Context::SrvEndpoint, "arrival_curve", "0.3.32"),
     (Context::ArrivalCurve, "min_interarrival", "0.3.32"),
