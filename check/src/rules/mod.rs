@@ -7,6 +7,7 @@ mod endpoint_unique;
 mod explicit_trigger;
 mod jitter_range;
 pub mod links;
+mod loop_ends;
 pub mod measured;
 mod once_durability;
 pub mod outage_tightness;
@@ -76,6 +77,7 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(rate_hierarchy::RateHierarchyRule),
         Box::new(scope_budget::ScopeBudgetRule),
         Box::new(causal_dag::CausalDagRule),
+        Box::new(loop_ends::LoopEndsRule),
         Box::new(service_wiring::ServiceWiringRule),
         Box::new(service_type::ServiceTypeRule),
         Box::new(dangling_entity::DanglingEntityRule),

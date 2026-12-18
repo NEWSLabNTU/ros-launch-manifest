@@ -118,9 +118,14 @@ pub enum ChainSkip {
     /// No publisher or subscriber of an input topic, or no publisher of an
     /// output topic, lies inside the scope's subtree.
     NoEndpoints,
-    /// The causal edges among the subtree's paths form a cycle that no
-    /// `state: true` subscription breaks.
+    /// The triggering edges among the subtree's paths form a cycle that no
+    /// sampled read breaks: a release cycle, an algebraic loop.
+    /// [`SkippedChain::cycles`] names its members.
     Cycle,
+    /// The chain's input and output topics overlap without being one and
+    /// the same single topic, the form a feedback loop is stated in
+    /// (docs/design/feedback-loops.md).
+    LoopEnds,
     /// No causal route joins a source to a sink.
     NoRoute,
     /// A route exists but no hop on it is attributed to a declared path
@@ -135,6 +140,10 @@ pub struct SkippedChain {
     /// The `contracts.event_chains` key, `"<scope id>/<path name>"`.
     pub scope_path: String,
     pub reason: ChainSkip,
+    /// For [`ChainSkip::Cycle`], the `node/path` members of each cycle,
+    /// so a consumer can name it instead of dropping the chain silently.
+    /// Empty for every other reason.
+    pub cycles: Vec<Vec<String>>,
 }
 
 /// What the derivation could and could not read off the model, so a
@@ -318,37 +327,58 @@ fn chains_from_view(
     let graph = graph::build_global_graph(view);
     let mut out = Vec::new();
     for sp in &view.event_chains {
-        let mut skip = |reason| {
+        let mut skip = |reason, cycles| {
             report.chains_skipped.push(SkippedChain {
                 scope_path: sp.key.clone(),
                 reason,
+                cycles,
             })
         };
         let Some(max_latency_ms) = sp.max_latency_ms else {
-            skip(ChainSkip::NoBudget);
+            skip(ChainSkip::NoBudget, Vec::new());
             continue;
         };
+        // A feedback loop: one input topic, which is the one output
+        // (docs/design/feedback-loops.md). Ends that overlap otherwise have
+        // no defined meaning.
+        let is_loop = sp.inputs.len() == 1 && sp.inputs == sp.outputs;
+        if !is_loop && sp.inputs.iter().any(|t| sp.outputs.contains(t)) {
+            skip(ChainSkip::LoopEnds, Vec::new());
+            continue;
+        }
         let subtree = graph::subtree_scopes(view, &sp.scope);
         let sg = graph::subgraph_for_scope_path(&graph, subtree, &sp.inputs, &sp.outputs);
-        let route = match graph::critical_path(&sg) {
+        let routed = if is_loop {
+            graph::loop_path(&sg)
+        } else {
+            graph::critical_path(&sg)
+        };
+        let route = match routed {
             Ok(route) => route,
             Err(graph::RouteFailure::NoEndpoints) => {
-                skip(ChainSkip::NoEndpoints);
+                skip(ChainSkip::NoEndpoints, Vec::new());
                 continue;
             }
-            Err(graph::RouteFailure::Cycle) => {
-                skip(ChainSkip::Cycle);
+            Err(graph::RouteFailure::Cycle(cycles)) => {
+                skip(ChainSkip::Cycle, cycles);
                 continue;
             }
             Err(graph::RouteFailure::NoRoute) => {
-                skip(ChainSkip::NoRoute);
+                skip(ChainSkip::NoRoute, Vec::new());
                 continue;
             }
         };
 
         let mut elements: Vec<ChainElement> = Vec::new();
         let mut criticality = Criticality::Low;
-        for (fqn, path_name) in &route.vertices {
+        for (index, (fqn, path_name)) in route.vertices.iter().enumerate() {
+            // A loop's route names its stimulus twice: first, the publication
+            // it starts at, and last, the publication that closes it. The
+            // path is the same, so it is one element, the last, which is
+            // charged; ranking it twice would give one path two places.
+            if is_loop && index == 0 {
+                continue;
+            }
             // A hop no declared path accounts for carries no trigger fact,
             // so it can be neither a boundary nor a segment link. Skipping
             // it keeps the route honest rather than inventing a category.
@@ -377,9 +407,10 @@ fn chains_from_view(
             }
             match trigger {
                 EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => {
-                    let stimulus = sg
-                        .stimulus_paths
-                        .contains(&(fqn.clone(), Some(path_name.clone())));
+                    let stimulus = !is_loop
+                        && sg
+                            .stimulus_paths
+                            .contains(&(fqn.clone(), Some(path_name.clone())));
                     elements.push(ChainElement::Boundary {
                         node: fqn.clone(),
                         path: path_name.clone(),
@@ -392,7 +423,7 @@ fn chains_from_view(
             }
         }
         if elements.is_empty() {
-            skip(ChainSkip::NoPathOnRoute);
+            skip(ChainSkip::NoPathOnRoute, Vec::new());
             continue;
         }
         report.chains_resolved.push(sp.key.clone());

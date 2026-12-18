@@ -359,6 +359,7 @@ fn a_pre_r1_model_yields_no_chain_and_an_empty_rank() {
         vec![SkippedChain {
             scope_path: SCOPE_PATH.to_string(),
             reason: ChainSkip::NoPathOnRoute,
+            cycles: Vec::new(),
         }]
     );
     let plan = chain_aware_rank(&input);

@@ -274,6 +274,9 @@ pub(crate) fn subgraph_for_scope_path<'a>(
 /// is charged the node-wide maximum.
 pub(crate) type PathVertex = (String, Option<String>);
 
+/// A path-graph edge: from, to, and the transport charged on it.
+type WeightedEdge = (usize, usize, f64);
+
 /// The longest source-to-sink route.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CriticalPath {
@@ -285,12 +288,14 @@ pub(crate) struct CriticalPath {
 }
 
 /// Why a scope path yielded no route.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RouteFailure {
     /// No source or no sink inside the subtree.
     NoEndpoints,
-    /// The causal (non-state) edges among the subtree's paths form a cycle.
-    Cycle,
+    /// The triggering edges among the subtree's paths form a cycle: a
+    /// release cycle, an algebraic loop (no delay element on it). Carries
+    /// the `node/path` members of each such cycle, in a stable order.
+    Cycle(Vec<Vec<String>>),
     /// No causal route joins a source to a sink.
     NoRoute,
 }
@@ -300,6 +305,19 @@ pub(crate) enum RouteFailure {
 /// trigger CONSUMES it. Facts are declared per path, so a node with two
 /// causal outputs at different costs has two vertices, not one.
 fn build_path_graph(sg: &Subgraph) -> (Vec<PathVertex>, Vec<(usize, usize, f64)>) {
+    let (vertices, edges, _) = build_path_graph_with(sg, false);
+    (vertices, edges)
+}
+
+/// [`build_path_graph`], and with `reads` also the sampled hops: a hop into a
+/// sampled subscription lands on the paths that read its cache (`reads:`,
+/// else the node's timer paths), the reads a feedback loop's delay element
+/// is made of (docs/design/feedback-loops.md). The third list marks those
+/// edges. Same rule as play_launch's `build_path_graph_with`.
+fn build_path_graph_with(
+    sg: &Subgraph,
+    reads: bool,
+) -> (Vec<PathVertex>, Vec<WeightedEdge>, Vec<bool>) {
     let mut vset: BTreeSet<PathVertex> = BTreeSet::new();
     for node in &sg.graph.view.nodes {
         if !sg.subtree.contains(&node.scope) {
@@ -314,12 +332,29 @@ fn build_path_graph(sg: &Subgraph) -> (Vec<PathVertex>, Vec<(usize, usize, f64)>
         }
     }
 
-    let mut raw: Vec<(PathVertex, PathVertex, f64)> = Vec::new();
+    let mut raw: Vec<(PathVertex, PathVertex, f64, bool)> = Vec::new();
     for edge in &sg.graph.edges {
         let (Some(from), Some(to)) = (sg.node(&edge.from), sg.node(&edge.to)) else {
             continue;
         };
         let producers = attributed(from.paths_producing(&edge.pub_ep));
+        let transport = edge.max_transport_ms.unwrap_or(0.0);
+        if reads && edge.is_state {
+            let triggered = to.paths_consuming(&edge.sub_ep);
+            for c in to
+                .paths_reading(&edge.sub_ep)
+                .into_iter()
+                .filter(|r| !triggered.contains(r))
+            {
+                for p in &producers {
+                    let a = (edge.from.clone(), p.clone());
+                    let b = (edge.to.clone(), Some(c.to_string()));
+                    vset.insert(a.clone());
+                    vset.insert(b.clone());
+                    raw.push((a, b, transport, true));
+                }
+            }
+        }
         // A sampled subscription's TRIGGERED consumers (a callback that
         // stores the message, and publishes too) are ordinary triggering
         // hops, released by the producer's arrivals (RFC-0155 D3 as amended
@@ -336,14 +371,13 @@ fn build_path_graph(sg: &Subgraph) -> (Vec<PathVertex>, Vec<(usize, usize, f64)>
         } else {
             attributed(to.paths_consuming(&edge.sub_ep))
         };
-        let transport = edge.max_transport_ms.unwrap_or(0.0);
         for p in &producers {
             for c in &consumers {
                 let a = (edge.from.clone(), p.clone());
                 let b = (edge.to.clone(), c.clone());
                 vset.insert(a.clone());
                 vset.insert(b.clone());
-                raw.push((a, b, transport));
+                raw.push((a, b, transport, false));
             }
         }
     }
@@ -351,11 +385,335 @@ fn build_path_graph(sg: &Subgraph) -> (Vec<PathVertex>, Vec<(usize, usize, f64)>
     let vertices: Vec<PathVertex> = vset.into_iter().collect();
     let index: BTreeMap<&PathVertex, usize> =
         vertices.iter().enumerate().map(|(i, v)| (v, i)).collect();
-    let edges = raw
+    let (edges, marks) = raw
         .iter()
-        .filter_map(|(a, b, t)| Some((*index.get(a)?, *index.get(b)?, *t)))
+        .filter_map(|(a, b, t, r)| Some(((*index.get(a)?, *index.get(b)?, *t), *r)))
+        .unzip();
+    (vertices, edges, marks)
+}
+
+/// The `node/path` members of every cycle among `edges`: each strongly
+/// connected component with more than one vertex, or one vertex with an
+/// edge to itself. Members sorted, components in order of their first
+/// member, so a model names its cycles the same way on every run.
+pub(crate) fn cycles(vertices: &[PathVertex], edges: &[(usize, usize, f64)]) -> Vec<Vec<String>> {
+    let n = vertices.len();
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut inc: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut self_loop = vec![false; n];
+    for &(a, b, _) in edges {
+        out[a].push(b);
+        inc[b].push(a);
+        if a == b {
+            self_loop[a] = true;
+        }
+    }
+    // Kosaraju: finishing order on the graph, then components on the
+    // reverse graph, both iterative.
+    let mut seen = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    for root in 0..n {
+        if seen[root] {
+            continue;
+        }
+        seen[root] = true;
+        let mut stack = vec![(root, 0usize)];
+        while let Some(&mut (v, ref mut i)) = stack.last_mut() {
+            if let Some(&w) = out[v].get(*i) {
+                *i += 1;
+                if !seen[w] {
+                    seen[w] = true;
+                    stack.push((w, 0));
+                }
+            } else {
+                order.push(v);
+                stack.pop();
+            }
+        }
+    }
+    let mut comp = vec![usize::MAX; n];
+    let mut comps: Vec<Vec<usize>> = Vec::new();
+    for &root in order.iter().rev() {
+        if comp[root] != usize::MAX {
+            continue;
+        }
+        let id = comps.len();
+        let mut members = Vec::new();
+        let mut stack = vec![root];
+        comp[root] = id;
+        while let Some(v) = stack.pop() {
+            members.push(v);
+            for &w in &inc[v] {
+                if comp[w] == usize::MAX {
+                    comp[w] = id;
+                    stack.push(w);
+                }
+            }
+        }
+        comps.push(members);
+    }
+    let mut named: Vec<Vec<String>> = comps
+        .into_iter()
+        .filter(|c| c.len() > 1 || self_loop[c[0]])
+        .map(|c| {
+            let mut names: Vec<String> = c
+                .into_iter()
+                .map(|v| {
+                    let (fqn, path) = &vertices[v];
+                    format!("{fqn}/{}", path.as_deref().unwrap_or("?"))
+                })
+                .collect();
+            names.sort();
+            names
+        })
         .collect();
-    (vertices, edges)
+    named.sort();
+    named
+}
+
+/// The edges on the routes from a start to an end that cross the fewest
+/// sampled reads: every feedback loop of the system offers a longer route
+/// through more reads, and the chain's data takes the most direct one. A
+/// 0-1 breadth-first search from the starts and back from the ends; an edge
+/// is kept when a fewest-read route runs through it. The rule of
+/// play_launch's `fewest_reads`, over vertex indices.
+fn fewest_reads(
+    n: usize,
+    edges: &[(usize, usize, f64)],
+    reads: &[bool],
+    starts: &[usize],
+    ends: &[usize],
+) -> Vec<(usize, usize, f64)> {
+    let bfs = |seeds: &[usize], forward: bool| {
+        let mut adj: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+        for (i, &(a, b, _)) in edges.iter().enumerate() {
+            let w = usize::from(reads[i]);
+            if forward {
+                adj[a].push((b, w));
+            } else {
+                adj[b].push((a, w));
+            }
+        }
+        let mut dist = vec![usize::MAX; n];
+        let mut dq: VecDeque<usize> = VecDeque::new();
+        for &s in seeds {
+            dist[s] = 0;
+            dq.push_back(s);
+        }
+        while let Some(v) = dq.pop_front() {
+            for &(w, c) in &adj[v] {
+                let d = dist[v] + c;
+                if d < dist[w] {
+                    dist[w] = d;
+                    if c == 0 {
+                        dq.push_front(w);
+                    } else {
+                        dq.push_back(w);
+                    }
+                }
+            }
+        }
+        dist
+    };
+    let from = bfs(starts, true);
+    let to = bfs(ends, false);
+    let Some(best) = ends
+        .iter()
+        .map(|&v| from[v])
+        .min()
+        .filter(|d| *d != usize::MAX)
+    else {
+        return Vec::new();
+    };
+    edges
+        .iter()
+        .enumerate()
+        .filter(|&(i, &(a, b, _))| {
+            from[a] != usize::MAX
+                && to[b] != usize::MAX
+                && from[a] + usize::from(reads[i]) + to[b] == best
+        })
+        .map(|(_, e)| *e)
+        .collect()
+}
+
+/// The edges between a start and an end, with any cycle left among them cut
+/// at the edges a depth-first walk from the starts (in index order) meets
+/// as back edges. The rule of play_launch's `between_ends`.
+fn between_ends(
+    n: usize,
+    edges: &[(usize, usize, f64)],
+    starts: &[usize],
+    ends: &[usize],
+) -> Vec<(usize, usize, f64)> {
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut inc: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for &(a, b, _) in edges {
+        out[a].push(b);
+        inc[b].push(a);
+    }
+    let reach = |seeds: &[usize], next: &Vec<Vec<usize>>| {
+        let mut seen = vec![false; n];
+        let mut stack = seeds.to_vec();
+        while let Some(v) = stack.pop() {
+            if std::mem::replace(&mut seen[v], true) {
+                continue;
+            }
+            stack.extend(next[v].iter().copied());
+        }
+        seen
+    };
+    let fwd = reach(starts, &out);
+    let bwd = reach(ends, &inc);
+    let kept: Vec<(usize, usize, f64)> = edges
+        .iter()
+        .copied()
+        .filter(|&(a, b, _)| fwd[a] && bwd[a] && fwd[b] && bwd[b])
+        .collect();
+    let mut adj: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+    for (i, &(a, b, _)) in kept.iter().enumerate() {
+        adj[a].push((b, i));
+    }
+    let mut state = vec![0u8; n];
+    let mut back = vec![false; kept.len()];
+    for root in starts.iter().copied().chain(0..n) {
+        if state[root] != 0 {
+            continue;
+        }
+        let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
+        state[root] = 1;
+        while let Some(&mut (v, ref mut i)) = stack.last_mut() {
+            if let Some(&(w, e)) = adj[v].get(*i) {
+                *i += 1;
+                match state[w] {
+                    0 => {
+                        state[w] = 1;
+                        stack.push((w, 0));
+                    }
+                    1 => back[e] = true,
+                    _ => {}
+                }
+            } else {
+                state[v] = 2;
+                stack.pop();
+            }
+        }
+    }
+    kept.into_iter()
+        .enumerate()
+        .filter(|(i, _)| !back[*i])
+        .map(|(_, e)| e)
+        .collect()
+}
+
+/// The route of a feedback loop: an event chain whose one input is its one
+/// output, X (docs/design/feedback-loops.md). Each path that publishes X is
+/// split into a source copy, the stimulus, charged 0, and a sink copy,
+/// charged its traversal, so the route is a path that traverses the loop
+/// once. The loop's data crosses at least one sampled read, its delay
+/// element; a loop made of triggering hops alone is a release cycle, an
+/// algebraic loop, and is refused before this runs. Among the routes, the
+/// ones with the fewest reads are kept, as for a chain that crosses a read.
+pub(crate) fn loop_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure> {
+    if sg.stimulus_paths.is_empty() {
+        return Err(RouteFailure::NoEndpoints);
+    }
+    let (release_vertices, release_edges) = build_path_graph(sg);
+    let found = cycles(&release_vertices, &release_edges);
+    if !found.is_empty() {
+        return Err(RouteFailure::Cycle(found));
+    }
+    let (mut vertices, edges, marks) = build_path_graph_with(sg, true);
+    let n0 = vertices.len();
+    let ends: Vec<usize> = (0..n0)
+        .filter(|&v| sg.stimulus_paths.contains(&vertices[v]))
+        .collect();
+    if ends.is_empty() {
+        return Err(RouteFailure::NoEndpoints);
+    }
+    // The source copies, one per stimulus path.
+    let mut copy: BTreeMap<usize, usize> = BTreeMap::new();
+    for &e in &ends {
+        copy.insert(e, vertices.len());
+        vertices.push(vertices[e].clone());
+    }
+    let starts: Vec<usize> = copy.values().copied().collect();
+    // An edge out of a stimulus path leaves from its source copy; the sink
+    // copy (the original index) is terminal.
+    let mut split: Vec<(usize, usize, f64)> = Vec::with_capacity(edges.len());
+    let mut split_marks: Vec<bool> = Vec::with_capacity(edges.len());
+    for (i, &(a, b, t)) in edges.iter().enumerate() {
+        let a = copy.get(&a).copied().unwrap_or(a);
+        split.push((a, b, t));
+        split_marks.push(marks[i]);
+    }
+    let n = vertices.len();
+    let kept = fewest_reads(n, &split, &split_marks, &starts, &ends);
+    let kept = between_ends(n, &kept, &starts, &ends);
+    let order = topo_sort(n, &kept).ok_or_else(|| RouteFailure::Cycle(cycles(&vertices, &kept)))?;
+
+    let mut incoming: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    for &(a, b, t) in &kept {
+        incoming[b].push((a, t));
+    }
+    let mut latency: Vec<Option<f64>> = vec![None; n];
+    let mut prev: Vec<Option<usize>> = vec![None; n];
+    for &v in &order {
+        if v >= n0 {
+            latency[v] = Some(0.0);
+            continue;
+        }
+        let (fqn, path) = &vertices[v];
+        let cost = sg
+            .graph
+            .view
+            .node(fqn)
+            .map_or(0.0, |node| node.traversal_latency_ms(path.as_deref()));
+        let mut best: Option<(f64, usize)> = None;
+        for &(pred, transport) in &incoming[v] {
+            let Some(pred_lat) = latency[pred] else {
+                continue;
+            };
+            let candidate = pred_lat + transport;
+            if best.is_none_or(|(b, _)| candidate > b) {
+                best = Some((candidate, pred));
+            }
+        }
+        if let Some((arrival, pred)) = best {
+            latency[v] = Some(arrival + cost);
+            prev[v] = Some(pred);
+        }
+    }
+    let (sink_v, total_ms) = ends
+        .iter()
+        .filter_map(|&v| latency[v].map(|l| (v, l)))
+        .fold(None, |acc: Option<(usize, f64)>, (v, l)| match acc {
+            Some((_, b)) if b >= l => acc,
+            _ => Some((v, l)),
+        })
+        .ok_or(RouteFailure::NoRoute)?;
+
+    let mut traversed: Vec<PathVertex> = Vec::new();
+    let mut sampling_cost_ms = 0.0_f64;
+    let mut cur = Some(sink_v);
+    while let Some(v) = cur {
+        let (fqn, path) = &vertices[v];
+        traversed.push((fqn.clone(), path.clone()));
+        if v < n0 {
+            sampling_cost_ms += sg
+                .graph
+                .view
+                .node(fqn)
+                .map_or(0.0, |node| node.sampling_cost_ms(path.as_deref()));
+        }
+        cur = prev[v];
+    }
+    traversed.reverse();
+    Ok(CriticalPath {
+        total_ms,
+        sampling_cost_ms,
+        vertices: traversed,
+    })
 }
 
 /// A hop no path claims still has to land somewhere: on the node's fallback
@@ -402,7 +760,8 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
     if vertices.is_empty() {
         return Err(RouteFailure::NoRoute);
     }
-    let order = topo_sort(vertices.len(), &edges).ok_or(RouteFailure::Cycle)?;
+    let order = topo_sort(vertices.len(), &edges)
+        .ok_or_else(|| RouteFailure::Cycle(cycles(&vertices, &edges)))?;
 
     let mut incoming: Vec<Vec<(usize, f64)>> = vec![Vec::new(); vertices.len()];
     for &(a, b, t) in &edges {

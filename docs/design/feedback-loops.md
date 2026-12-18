@@ -1,6 +1,6 @@
 # Feedback loops: a requirement on a cycle, and how it is analysed and monitored
 
-**Status (2026-12-19): decided, being implemented.** Proposed by the play_launch session at the user's
+**Status (2026-12-19): decided; the rlm part is implemented in v0.3.52** (`derive`'s `loop_path`, `SkippedChain::cycles`, `causal-dag`'s naming, `loop-ends`). play_launch's parity follows at its bump; the RFC-0155 amendments are nano-ros's. Proposed by the play_launch session at the user's
 direction; the user approved the design in that session and asked for its implementation. nros 142 reviewed it
 as RFC-0155's owner on 2026-12-19 and agreed, with changes folded in below: the immediate-forward meaning in
 rule 1, the three refinements of amendment 1, and additions to amendments 2 and 3. nros 142 writes the three
@@ -69,9 +69,10 @@ event_chains:
     max_latency: 300ms        # loop latency L
     max_jitter: 50ms          # J
     miss: { max: 1, in: 10, max_consecutive: 1 }
-topics:
-  /localization/ekf/pose:
-    max_outage: 100ms         # the longest gap
+nodes:
+  ndt:
+    sub:
+      initial: { sampled: true, max_outage: 100ms }   # the longest gap
 ```
 
 (Topic names are shortened for readability.)
@@ -102,7 +103,8 @@ Rules:
    carries the L, J and miss bounds a control design produces.
 
 All three timing quantities of section 2 therefore map onto primitive keys that already exist:
-`max_latency`, `max_jitter` and `max_outage`.
+`max_latency`, `max_jitter`, and `max_outage` on the loop's subscriber (`max_outage` is a subscriber's key,
+the longest time with no on-time take).
 
 **Compatibility.** A chain with equal ends has no defined meaning today. The implementation must check what
 the current code does with one (probably a zero-length route, or `ChainSkip::Cycle`) and warn once on any
@@ -144,7 +146,7 @@ case 10), so a loop exists only in the modes where its edges carry data.
 | --- | --- | --- |
 | `max_latency` | `chain-compose` over one traversal | full |
 | `max_jitter` | L⁺ − L⁻, which needs the best-case response R⁻ | weak: R⁻ is 0 until a best-case analysis exists, so J is bounded only by L |
-| `max_outage` on X | X's publisher's release model (RFC-0155 D2's `max_gap`) | full |
+| `max_outage` on X's subscriber | X's publisher's release model (RFC-0155 D2's `max_gap`) | full |
 | `miss` | routed statically, judged by the realizer | as for any chain |
 | loss | a `latest` read overwrites by design; a `queue` read on a loop needs RFC-0150 S3.R7's no-overwrite verdict | as for any chain |
 

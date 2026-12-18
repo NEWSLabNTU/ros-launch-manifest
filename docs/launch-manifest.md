@@ -329,10 +329,13 @@ nodes:
 to `false` (optional). An endpoint with no properties is causal and
 optional — the most common case.
 
-**Effect on the graph:** `sampled: true` breaks feedback cycles. If EKF
-publishes a pose that NDT subscribes to as `sampled: true`, the checker
-does not flag it as a causal cycle — the data flows but doesn't create
-a dependency loop.
+**Effect on the graph:** `sampled: true` is a feedback loop's delay
+element. If EKF publishes a pose that NDT subscribes to as `sampled: true`,
+the checker does not flag the cycle: NDT reads the latest pose on its own
+release, so a message does not release the cycle again. A cycle with no
+delay element on it is an **algebraic loop** (`causal-dag`, naming the
+cycle). A loop with a delay element is well formed, and a requirement on
+it is an event chain on one topic ([Feedback loops](#feedback-loops)).
 
 **Which path reads it: `reads:`** (since v0.3.50, design issue 65). A path
 names the sampled subscriptions it reads without being triggered by them:
@@ -2210,6 +2213,51 @@ key. That is the whole list, and there is no sixteenth:
 | `correlation` | `sync:`, present or absent (phase 70) |
 | `exclude_patterns` | `external:` on the topic, service or action (phase 70) |
 | `max_latency_ms`, `max_age_ms` (and `max_age` since v0.3.48: `max_latency` and `max_outage`), `max_transport_ms`, `max_response_ms`, `tolerance_ms`, `timeout_ms`, `max_interval_ms`, `lifespan_ms` | the same key with a typed duration: `<n>ns \| us \| ms \| s` (phase 70) |
+
+#### Feedback loops
+
+A feedback loop (since v0.3.52, [design](design/feedback-loops.md)) is an
+event chain whose one input topic is its one output:
+
+```yaml
+event_chains:
+  localization.loop:
+    trigger: { input: [/localization/ekf/pose] }
+    output: [/localization/ekf/pose]
+    max_latency: 300ms        # the loop's latency
+    max_jitter: 50ms
+```
+
+The longest gap between publications is the `max_outage` of the loop's
+subscriber, here NDT's sampled read of the pose
+(`nodes.ndt_scan_matcher.sub.initial_pose: { sampled: true, max_outage: 100ms }`).
+
+- **Meaning.** `max_latency` bounds the time from a publication of the
+  topic to the first later publication that depends on it **or on any
+  newer publication of the topic** (the immediate-forward reading). A loop's
+  delay element is usually a `latest` read, which overwrites a publication
+  the reader was too slow to take; the bound holds through that, and means
+  the same as the age of the topic's information when it is published
+  again. Through a `queue` read every publication is read, and the plain
+  reading holds too.
+- **Route.** The paths that publish the topic are split into a start, the
+  stimulus, charged nothing, and an end, charged its traversal, so the route
+  runs once around the loop. It crosses at least one sampled read, charged
+  as any read is (the reader's next release). Among the routes, the ones
+  with the fewest reads are kept.
+- **A loop needs a delay element.** A loop of triggering hops alone is an
+  algebraic loop: `causal-dag` names it, and the chain is not routed.
+- **Ends.** Only one topic at both ends states a loop; input and output
+  topics that overlap otherwise are an error (`loop-ends`).
+- **No new key.** `max_jitter`, `miss`, availability and modes apply as to
+  any chain. A bound in iterations (frames) is the duration divided by the
+  period. Stability needs a model of the plant and is outside the contract;
+  the contract carries the latency, jitter and miss bounds a control design
+  produces.
+
+A loop closed through the physical plant (sensor, controller, actuator) is
+acyclic in software, and an ordinary event chain from the sensor to the
+actuator states it.
 
 `semantics:` was deleted with `chains:` rather than migrated: nothing ever
 branched on `reaction` versus `age`, so the two produced identical

@@ -919,6 +919,7 @@ fn a_state_only_topology_has_no_route() {
         vec![SkippedChain {
             scope_path: s("//pose_to_cmd"),
             reason: ChainSkip::NoRoute,
+            cycles: Vec::new(),
         }]
     );
 }
@@ -988,6 +989,11 @@ fn a_state_edge_breaks_a_cycle_and_a_causal_one_does_not() {
         let (input, report) = mapper_input_from_model(&loop_model(fb), &DeriveFacts::default());
         assert!(input.chains.is_empty());
         assert_eq!(report.chains_skipped[0].reason, ChainSkip::Cycle);
+        // The skip names the cycle, so a consumer can report it.
+        assert_eq!(
+            report.chains_skipped[0].cycles,
+            vec![vec![s("/controller/ctl"), s("/planner/plan")]]
+        );
     }
 }
 
@@ -1327,10 +1333,12 @@ fn a_scope_path_is_confined_to_its_subtree() {
             SkippedChain {
                 scope_path: s("//unbudgeted"),
                 reason: ChainSkip::NoBudget,
+                cycles: Vec::new(),
             },
             SkippedChain {
                 scope_path: s("/perception/overreach"),
                 reason: ChainSkip::NoEndpoints,
+                cycles: Vec::new(),
             },
         ]
     );
@@ -1599,5 +1607,92 @@ fn a_storing_path_that_publishes_is_a_triggered_hop() {
             },
             segment(&[("/relay", "store"), ("/sink", "main")]),
         ]
+    );
+}
+
+/// docs/design/feedback-loops.md, the EKF and NDT shape: the EKF's timer
+/// publishes the pose, NDT's scan callback reads it as its initial guess
+/// (a sampled read) and publishes its own pose, which the EKF's timer reads
+/// (a sampled read). A loop chain on the pose is routed once around: from
+/// the publication it starts at, charged nothing, through NDT, to the EKF's
+/// next publication, which is charged.
+fn localization_loop(input: &[&str], output: &[&str]) -> SystemModel {
+    let mut model = Model::new(&[("/", None)])
+        .node("/lidar", "/", None)
+        .node("/ekf", "/", None)
+        .node("/ndt", "/", None)
+        .timer("/lidar", "scan", 10.0, &["points"], Some(1.0))
+        .timer("/ekf", "predict", 50.0, &["pose"], Some(2.0))
+        .input("/ndt", "align", &["points"], &["ndt_pose"], Some(30.0))
+        .state_sub("/ndt/initial")
+        .state_sub("/ekf/ndt_pose")
+        .topic("/points", &["/lidar/points"], &["/ndt/points"])
+        .topic("/pose", &["/ekf/pose"], &["/ndt/initial"])
+        .topic("/ndt_pose", &["/ndt/ndt_pose"], &["/ekf/ndt_pose"])
+        .scope_path("/", "loc_loop", input, output, Some(300.0))
+        .done();
+    model
+        .contracts
+        .node_paths
+        .get_mut("/ndt/align")
+        .expect("the path")
+        .reads = vec![s("/ndt/initial")];
+    model
+}
+
+#[test]
+fn a_feedback_loop_is_routed_once_from_its_input_back_to_it() {
+    let (input, report) = mapper_input_from_model(
+        &localization_loop(&["/pose"], &["/pose"]),
+        &DeriveFacts::default(),
+    );
+    assert_eq!(report.chains_resolved, vec!["//loc_loop"], "{report:?}");
+    assert_eq!(
+        input.chains[0].elements,
+        // The stimulus, the EKF's publication the loop starts at, is the
+        // same path as the one that closes it: one element, the last.
+        vec![
+            segment(&[("/ndt", "align")]),
+            ChainElement::Boundary {
+                node: s("/ekf"),
+                path: s("predict"),
+                period_ms: 20.0,
+                exec_ms: None,
+                role: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn loop_ends_other_than_one_topic_are_refused() {
+    let (input, report) = mapper_input_from_model(
+        &localization_loop(&["/pose", "/points"], &["/pose"]),
+        &DeriveFacts::default(),
+    );
+    assert!(input.chains.is_empty());
+    assert_eq!(report.chains_skipped[0].reason, ChainSkip::LoopEnds);
+}
+
+/// A loop of triggering hops alone has no delay element: an algebraic loop,
+/// a release cycle. It is refused, naming the cycle, never routed by the
+/// vertex split.
+#[test]
+fn an_algebraic_loop_is_refused_naming_its_cycle() {
+    let model = Model::new(&[("/", None)])
+        .node("/a", "/", None)
+        .node("/b", "/", None)
+        .input("/a", "fwd", &["y"], &["x"], Some(1.0))
+        .input("/b", "back", &["x"], &["y"], Some(1.0))
+        .topic("/x", &["/a/x"], &["/b/x"])
+        .topic("/y", &["/b/y"], &["/a/y"])
+        .scope_path("/", "x_loop", &["/x"], &["/x"], Some(10.0))
+        .done();
+    let (input, report) = mapper_input_from_model(&model, &DeriveFacts::default());
+    assert!(input.chains.is_empty());
+    assert_eq!(report.chains_skipped[0].reason, ChainSkip::Cycle);
+    assert_eq!(
+        report.chains_skipped[0].cycles,
+        vec![vec![s("/a/fwd"), s("/b/back")]]
     );
 }

@@ -98,7 +98,7 @@ in `default_rules()`.
 | 4 | `qos-match` | Error / Warning | Structural: `depth: 0` (E), `keep_all` with depth (W), `best_effort` + `transient_local` (W). DDS pub/sub compatibility on `reliability`, `durability`, `liveliness` and `lease_duration` (E) — offered ≥ requested, checked only when both sides specify (no implicit ROS defaults) |
 | 5 | `rate-hierarchy` | Error | `pub.min_rate < topic.rate`; `topic.rate < sub.min_rate`; and since phase 70 the upper bounds `topic.rate > pub.max_rate` and `topic.rate > sub.max_rate` |
 | 6 | `chain-latency` | Warning | Flat conservative sum: scope `max_latency` < Σ node latencies + declared topic `max_transport` (the deprecated topic-level value only; subscriber transports are read by the consumer's route), each node contributing the **max** over its declared paths. Per-manifest fallback — the topology-aware critical path is the consumer's cross-scope diagnostic, which deletes this warning for every event chain it resolves a route for |
-| 7 | `causal-dag` | Error | Cycle in the causal dataflow graph (`sampled: true` on feedback endpoints breaks it) |
+| 7 | `causal-dag` | Error | An algebraic loop: a cycle in the causal dataflow graph with no delay element on it, named with its nodes and topics (`sampled: true` on the feedback input, read through `reads:`, is the delay element) |
 | 9 | `service-wiring` | Warning | Service client with no matching server |
 | 10 | `service-type` | Error / Warning | Service without `type` (E); server/client ref not declared on its node (W) |
 | 11 | `dangling-entity` | Warning / Error | Topic with 0 pubs or 0 subs (W); service/action with 0 servers (E) — unless that side is declared `external:` |
@@ -117,6 +117,7 @@ in `default_rules()`.
 | 25 | `availability-unproven` | Info | An `availability`: monitored at run time, not proven (v0.3.48) |
 | 26 | `reads-unknown`, `reads-queue-shared` | Error | A `reads:` naming no sampled subscriber of the node; a queue read by two paths (v0.3.50) |
 | 27 | `sampled-triggering`, `sampled-unread` | Warning | A sampled subscription that also triggers a path (the triggered path is a triggering hop, its cache's readers sampled hops); one no path reads, on a node with no timer path (v0.3.50) |
+| 28 | `loop-ends` | Error | An event chain whose input and output topics overlap without being one and the same topic, the only form of a feedback loop (v0.3.52) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,
