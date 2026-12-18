@@ -1,9 +1,11 @@
 # Feedback loops: a requirement on a cycle, and how it is analysed and monitored
 
-**Status (2026-12-19): draft, nothing implemented.** Proposed by the play_launch session at the user's
-direction; the user approved the design in that session. Review by nano-ros (nros 142) is needed before any
-code, since section 5 asks for three amendments to RFC-0155. Any rlm tag that implements this needs the user's
-approval before nano-ros takes it.
+**Status (2026-12-19): decided, being implemented.** Proposed by the play_launch session at the user's
+direction; the user approved the design in that session and asked for its implementation. nros 142 reviewed it
+as RFC-0155's owner on 2026-12-19 and agreed, with changes folded in below: the immediate-forward meaning in
+rule 1, the three refinements of amendment 1, and additions to amendments 2 and 3. nros 142 writes the three
+RFC-0155 amendments in a nano-ros docs PR. Any rlm tag that implements this needs the user's approval before
+nano-ros takes it.
 
 Related:
 - nano-ros RFC-0151 (the real-time compiler), RFC-0154 (end-to-end chain guarantees), RFC-0155 (schedulable
@@ -76,10 +78,18 @@ topics:
 
 Rules:
 
-1. **Meaning.** `max_latency` bounds the time from any publication of X to the first later publication of X
-   that depends causally on it, over at least one hop. This is the reaction reading. Günzel et al. (ECRTS 2023)
-   show that the maximum reaction time and the maximum data age of a cause-effect chain are equal under almost
-   any scheduler, so one bound answers both, on the no-loss premise RFC-0155 D9 already lists.
+1. **Meaning.** `max_latency` bounds the time from any publication of X, m, to the first later publication of
+   X that depends causally on m **or on any newer publication of X**, over at least one hop. This is Günzel et
+   al.'s immediate-forward reading: it means the same as the data age of X's information at its
+   republication.
+   - Why not the plain reading ("the first later publication that depends on m"): a loop's delay element is
+     usually a `latest` read. When the reader is slower than the writer, some publications of X are overwritten
+     and never read, no later X depends on them, and the plain property fails on a healthy system. The
+     immediate-forward reading holds under overwrite and needs no no-loss premise, and a run-time monitor can
+     judge it.
+   - Where the loop's delay element is a `queue` read with RFC-0150 S3.R7's no-overwrite verdict, every
+     publication is read and the plain reading holds as well. Günzel et al. (ECRTS 2023) show that the maximum
+     reaction time and the maximum data age are then equal, so one bound answers both.
 2. **One topic.** A loop chain has exactly one input topic, equal to its one output. Equal ends with more than
    one topic are refused.
 3. **No route selector.** An event chain is routed inside its contract's launch scope, which already keeps a
@@ -122,7 +132,8 @@ never runs around it: **a well-formed feedback loop adds no fixed point and no c
   realization L does not depend on which topic of the loop is chosen as X.
 - **Verdict.** Bounded, Unbounded or Unanalysable (RFC-0154 D1), with the same missing-fact report.
 - **Certificate.** The vertex split happens at L2, before composition, so RFC-0154 D8's certificate covers the
-  loop chain as it covers any other.
+  loop chain as it covers any other. L depends on where the precedence cut falls (section 5 item 1), so the
+  certificate records the cut it was computed under.
 
 **Whole system.** A loop chain is one more chain in the conjunction. The item table is per mode (RFC-0155 D10
 case 10), so a loop exists only in the modes where its edges carry data.
@@ -145,24 +156,47 @@ case 10), so a loop exists only in the modes where its edges carry data.
 
 ## 5. Amendments asked of RFC-0155
 
+Agreed by nros 142 on 2026-12-19, with the refinements below; nros 142 writes them into RFC-0155.
+
 1. **D10 case 12, precedence on a data-flow cycle.** The RFC says such a cycle has no precedence order and asks
-   for a stated rank. A loop chain removes that need. Its input X fixes the cut: X's publisher runs first, and
-   the edge that returns into it is the one hop that pays M2. The rank is derived from the contract, in line
-   with the user's direction on #6848 that no author sets a rank by hand. Consequence: L depends on the
-   realization, since the cut decides which hop pays the full period. Where no loop chain is declared, case 12
-   stands as written.
+   for a stated rank. The rank is derived instead, in line with the user's direction on #6848 that no author
+   sets a rank by hand:
+   - (a) **The cut falls on a sampled edge.** A surviving data-flow cycle always has one, since an all-triggering
+     cycle is refused under case 1, and precedence is a question only between co-released items (on a
+     triggering edge the consumer's release already orders it). Walking the ring from X's publisher, the cut is
+     the last sampled edge before the walk returns to X; every other co-released pair on the ring is ordered
+     topologically from X. The edge that returns into X's publisher may itself be a triggering edge, which is
+     why the cut is not simply that edge.
+   - (b) **With no loop chain declared**, the build does not ask for a rank either. It cuts at a sampled edge
+     chosen by the same walk, from the cycle's lowest item key, and reports the edge it cut and the M2 that edge
+     pays.
+   - (c) **Two loop chains on one cycle** with different X may disagree on the cut. The build takes the cut of
+     the chain with the least slack and reports the age that cut adds to the other chain, as
+     `placement_is_unauthored` does. It never refuses for this.
+
+   Consequence: L depends on the realization, since the cut decides which hop pays the full period, and the
+   certificate records the cut (section 4).
 2. **D9, "a feedback loop that crosses images stays refused (RFC-0154 D7)".** That holds for a release cycle.
-   A data-flow loop crossing images is bounded through RFC-0154 D7's cut theorem, as any crossing is. Proposed
-   wording: "a release cycle that crosses images stays refused".
+   New wording: "a release cycle that crosses images stays refused (RFC-0154 D7)". A data-flow loop crossing
+   images is bounded through RFC-0154 D7's cut theorem only if every crossing's publisher has a stated maximum
+   inter-arrival time. Without one the verdict is Unanalysable, naming that key, not refused.
 3. **D10 case 1.** The rule accepts a cycle that is rate-limited or carries a stated iteration bound, and then
-   says no statement other than a rate fixes it. Proposed: keep the rate only. An iteration bound belongs to the
-   chain level, where a loop chain supplies it as 1.
+   says no statement other than a rate fixes it. Ruled: keep the rate only. Two consequences:
+   - case 1's strongly connected component is "of the release relation", not "of the item graph", which has
+     two relations since D3;
+   - D9's "the chain level never unrolls a cycle past its stated iteration bound (D10 case 1)" becomes "a loop
+     chain traverses its cycle once (the route's vertex split)", since case 1 no longer has an iteration
+     bound.
 
 ## 6. Monitoring and enforcement at run time
 
 The trace property, in [dynamic.md](dynamic.md)'s notation:
 
-    □ (pub_X(m) → ◇_[0, max_latency] pub_X(m′)),  m′ derived from m over at least one hop
+    □ (pub_X(m) → ◇_[0, max_latency] pub_X(m′)),  m′ derived over at least one hop from m or from a
+                                                    publication of X newer than m
+
+The monitor judges the immediate-forward reading of rule 1: an overwritten publication is answered by the
+first republication that carries any newer one.
 
 **play_launch (Linux).**
 - **Loop latency.** A node on the loop usually re-stamps its output (the EKF does), so the stamp-based
@@ -177,8 +211,9 @@ The trace property, in [dynamic.md](dynamic.md)'s notation:
 - **Enforcement** is through the schedule: chain-aware ranking treats the loop chain as any chain, the derived
   precedence of section 5 item 1 orders it, and a reservation can isolate a coupled group (RFC-0154 D6).
 
-**nano-ros (RTOS).** A loop chain is one more route monitor row. Hops inside an image carry stamps, so the
-latency monitor is exact there. A violation releases a `reaction` item (RFC-0155 D3); the action on a miss is
+**nano-ros (RTOS).** A loop chain is one more route monitor row. The route monitor reads the sample's stamp, so it
+is exact only where no node on the loop re-stamps; a re-stamping node breaks it as on Linux. nano-ros settles
+this when it builds the monitor row (section 9 step 4). A violation releases a `reaction` item (RFC-0155 D3); the action on a miss is
 the realization's (`miss` in the platform file).
 
 ## 7. What stays out
