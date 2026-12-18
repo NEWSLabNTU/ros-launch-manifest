@@ -6,6 +6,20 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.51 (unreleased)
+
+- **A storing callback is a triggered hop** (RFC-0155 D3 as amended
+  2026-12-18). A path triggered by a sampled subscription (an rclcpp
+  callback that stores the message, and may publish) is an ordinary
+  triggering hop of the nominal route in `derive`'s `build_path_graph`, and
+  a route from such an input may start there as well as at the cache's
+  readers. Only the reads through the cache wait for a release. A
+  consequence: `sampled: true` on a subscription that also triggers a path
+  no longer breaks a route's feedback loop through that path, so a chain
+  over such a loop is now `ChainSkip::Cycle` (the `causal-dag` rules are
+  unchanged); name the cache in the reader's `reads:`
+  instead of in its trigger. `sampled-triggering`'s message says this.
+
 ## v0.3.50 - 2026-12-18
 
 GRAMMAR_VERSION 0.3.50 (`reads:`). The workspace version moves to 0.28.0:

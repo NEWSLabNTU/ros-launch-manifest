@@ -923,21 +923,29 @@ fn a_state_only_topology_has_no_route() {
     );
 }
 
-/// A feedback loop closed by a `state: true` subscription resolves; the
-/// same loop with a causal subscription is a cycle and is reported as one.
+/// A feedback loop closed by a `state: true` subscription that the planner
+/// READS resolves; the same loop with a causal subscription is a cycle and
+/// is reported as one. So is a sampled subscription the path is also
+/// triggered by: a triggered consumer is an ordinary triggering hop
+/// (RFC-0155 D3 as amended 2026-12-18), so `sampled: true` there does not
+/// break the loop.
 #[test]
 fn a_state_edge_breaks_a_cycle_and_a_causal_one_does_not() {
-    let loop_model = |state: bool| {
+    #[derive(Clone, Copy)]
+    enum Feedback {
+        Read,
+        Causal,
+        SampledAndTriggering,
+    }
+    let loop_model = |fb: Feedback| {
+        let inputs: &[&str] = match fb {
+            Feedback::Read => &["odom"],
+            _ => &["odom", "feedback"],
+        };
         let mut m = Model::new(&[("/", None)])
             .node("/planner", "/", None)
             .node("/controller", "/", None)
-            .input(
-                "/planner",
-                "plan",
-                &["odom", "feedback"],
-                &["traj"],
-                Some(20.0),
-            )
+            .input("/planner", "plan", inputs, &["traj"], Some(20.0))
             .input(
                 "/controller",
                 "ctl",
@@ -954,21 +962,33 @@ fn a_state_edge_breaks_a_cycle_and_a_causal_one_does_not() {
             )
             .topic("/cmd", &["/controller/cmd"], &[])
             .scope_path("/", "odom_to_cmd", &["/odom"], &["/cmd"], Some(30.0));
-        if state {
+        if !matches!(fb, Feedback::Causal) {
             m = m.state_sub("/planner/feedback");
         }
-        m.done()
+        let mut model = m.done();
+        if matches!(fb, Feedback::Read) {
+            model
+                .contracts
+                .node_paths
+                .get_mut("/planner/plan")
+                .expect("the path")
+                .reads = vec![s("/planner/feedback")];
+        }
+        model
     };
-    let (input, report) = mapper_input_from_model(&loop_model(true), &DeriveFacts::default());
+    let (input, report) =
+        mapper_input_from_model(&loop_model(Feedback::Read), &DeriveFacts::default());
     assert_eq!(report.chains_resolved, vec!["//odom_to_cmd"]);
     assert_eq!(
         input.chains[0].elements,
         vec![segment(&[("/planner", "plan"), ("/controller", "ctl")])]
     );
 
-    let (input, report) = mapper_input_from_model(&loop_model(false), &DeriveFacts::default());
-    assert!(input.chains.is_empty());
-    assert_eq!(report.chains_skipped[0].reason, ChainSkip::Cycle);
+    for fb in [Feedback::Causal, Feedback::SampledAndTriggering] {
+        let (input, report) = mapper_input_from_model(&loop_model(fb), &DeriveFacts::default());
+        assert!(input.chains.is_empty());
+        assert_eq!(report.chains_skipped[0].reason, ChainSkip::Cycle);
+    }
 }
 
 /// `manifest_parallel_pipeline`: at a join only the slowest branch counts,
@@ -1542,4 +1562,42 @@ fn a_sampled_input_starts_at_the_path_that_reads_it() {
     assert_eq!(chains[0].elements, vec![segment(&[("/gate", "fwd")])]);
     let (_, report) = mapper_input_from_model(&build(false), &DeriveFacts::default());
     assert!(report.chains_resolved.is_empty(), "{report:?}");
+}
+
+/// RFC-0155 D3 as amended 2026-12-18: a path triggered by a sampled
+/// subscription (an rclcpp callback that stores the message and publishes
+/// too) is an ordinary triggering hop of the nominal route. `relay` caches
+/// /a and republishes it on /b in the same callback; the chain /a -> /c runs
+/// relay -> sink. Before, the sampled edge carried nothing and the chain had
+/// no route.
+#[test]
+fn a_storing_path_that_publishes_is_a_triggered_hop() {
+    let model = Model::new(&[("/", None)])
+        .node("/src", "/", None)
+        .node("/relay", "/", None)
+        .node("/sink", "/", None)
+        .timer("/src", "tick", 10.0, &["a"], Some(1.0))
+        .input("/relay", "store", &["a"], &["b"], Some(2.0))
+        .input("/sink", "main", &["b"], &["c"], Some(3.0))
+        .state_sub("/relay/a")
+        .topic("/a", &["/src/a"], &["/relay/a"])
+        .topic("/b", &["/relay/b"], &["/sink/b"])
+        .topic("/c", &["/sink/c"], &[])
+        .scope_path("/", "a_to_c", &["/a"], &["/c"], Some(50.0))
+        .done();
+    let chains = resolve_chains(&model, &DeriveFacts::default());
+    assert_eq!(chains.len(), 1, "the chain has a route");
+    assert_eq!(
+        chains[0].elements,
+        vec![
+            ChainElement::Boundary {
+                node: s("/src"),
+                path: s("tick"),
+                period_ms: 100.0,
+                exec_ms: None,
+                role: Some(ElementRole::Stimulus),
+            },
+            segment(&[("/relay", "store"), ("/sink", "main")]),
+        ]
+    );
 }

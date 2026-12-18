@@ -364,6 +364,15 @@ a read drains the whole queue, so the reader's job handles every message
 that arrived during the wait; that is the reader's cost, not the hop's.
 A queue may have only one reader (`reads-queue-shared`).
 
+A sampled subscription may also trigger a path, as an rclcpp callback that
+stores the message does (`sampled-triggering`, a warning). That is two
+facts (since v0.3.51, RFC-0155 D3): the triggered path is an ordinary
+triggering hop, released by the producer's arrivals and on the nominal
+route if it publishes, and the paths that read the cache are sampled hops.
+On a route, `sampled: true` breaks a feedback loop only through the reads,
+not through the triggered path; the `causal-dag` rules still treat every
+sampled edge as breaking a cycle.
+
 **Lifecycle (managed) nodes.** A ROS 2 lifecycle node has a state
 machine (Unconfigured → Inactive → Active → Finalized) and only
 publishes / runs callbacks in the Active state. Contracts on such
@@ -2890,7 +2899,7 @@ second table.
 | 27 | `availability-unproven` (v0.3.48) | An `availability`: monitored at run time, not proven without a link loss model | Info |
 | 28 | `reads-unknown` (v0.3.50) | A path's `reads:` names no `sampled: true` subscriber of its node | Error |
 | 29 | `reads-queue-shared` (v0.3.50) | A `buffer: queue` subscription read by two paths: the first read drains it | Error |
-| 30 | `sampled-triggering` (v0.3.50) | A `sampled: true` subscription that is also a path's trigger input: a route lands on the paths that read the cache, not on the triggered one | Warning |
+| 30 | `sampled-triggering` (v0.3.50) | A `sampled: true` subscription that is also a path's trigger input: the triggered path is an ordinary triggering hop (v0.3.51), the cache's readers are sampled hops, and `sampled` does not break a loop through the triggered path | Warning |
 | 31 | `sampled-unread` (v0.3.50) | A `sampled: true` subscription that no path `reads:`, on a node with paths but no timer path: a route through it reaches no path | Warning |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 

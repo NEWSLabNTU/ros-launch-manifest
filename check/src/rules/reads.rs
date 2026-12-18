@@ -9,10 +9,14 @@
 //!   two paths. A sampled read drains the whole queue, so the first reader
 //!   takes everything and the second sees nothing.
 //! - `sampled-triggering` (warning): a `sampled: true` subscription that is
-//!   also a path's trigger input. A subscription either releases a path
-//!   (triggering) or is read from a cache (sampled), not both. A warning,
-//!   not an error: a callback that only stores the message is often written
-//!   as a path triggered by it, and the route reads the cache either way.
+//!   also a path's trigger input. That is real code (an rclcpp callback that
+//!   stores the message runs once per message), and it is two facts: the
+//!   triggered path is an ordinary triggering hop, released by the
+//!   producer's arrivals, and the paths that read the cache are sampled hops
+//!   that wait for their next release (RFC-0155 D3 as amended 2026-12-18).
+//!   A warning so the author sees that `sampled: true` there does not break
+//!   a route's feedback loop through the triggered path (the `causal-dag`
+//!   rules still treat every sampled edge as breaking a cycle).
 //! - `sampled-unread` (warning): a `sampled: true` subscription no path
 //!   `reads:`, on a node with no timer path. Nothing reads it, so a route
 //!   through it reaches no path.
@@ -115,10 +119,12 @@ impl ValidationRule for SampledTriggeringRule {
                             &format!("nodes.{nname}.sub.{ep}.sampled"),
                             format!(
                                 "subscription '{ep}' of node '{nname}' is `sampled: true` and \
-                                 also triggers path '{pname}': a subscription releases a path \
-                                 or is read from a cache, not both. A route through it lands on \
-                                 the paths that read the cache, not on '{pname}'. Drop \
-                                 `sampled`, or move it from the trigger to the path's `reads:`"
+                                 also triggers path '{pname}': '{pname}' is a triggered hop, \
+                                 released by every message, and the paths that read the cache \
+                                 are sampled hops that wait for their next release. \
+                                 A route's loop through '{pname}' is not broken by `sampled`. If \
+                                 '{pname}' only stores the message, this is the real code; if \
+                                 it does not run per message, move the input to its `reads:`"
                             ),
                         );
                     }

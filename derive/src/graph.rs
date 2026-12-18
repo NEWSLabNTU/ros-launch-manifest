@@ -231,8 +231,15 @@ pub(crate) fn subgraph_for_scope_path<'a>(
             let Some(n) = split_endpoint_ref(ep).and_then(|(fqn, _)| node_in(fqn)) else {
                 continue;
             };
+            // A sampled input starts at the paths it triggers (a storing
+            // callback is an ordinary triggered path) and at the paths that
+            // read its cache.
             let reading = if graph.view.state_subs.contains(ep) {
-                n.paths_reading(ep)
+                let mut r = n.paths_consuming(ep);
+                r.extend(n.paths_reading(ep));
+                r.sort_unstable();
+                r.dedup();
+                r
             } else {
                 n.paths_consuming(ep)
             };
@@ -309,14 +316,26 @@ fn build_path_graph(sg: &Subgraph) -> (Vec<PathVertex>, Vec<(usize, usize, f64)>
 
     let mut raw: Vec<(PathVertex, PathVertex, f64)> = Vec::new();
     for edge in &sg.graph.edges {
-        if edge.is_state {
-            continue;
-        }
         let (Some(from), Some(to)) = (sg.node(&edge.from), sg.node(&edge.to)) else {
             continue;
         };
         let producers = attributed(from.paths_producing(&edge.pub_ep));
-        let consumers = attributed(to.paths_consuming(&edge.sub_ep));
+        // A sampled subscription's TRIGGERED consumers (a callback that
+        // stores the message, and publishes too) are ordinary triggering
+        // hops, released by the producer's arrivals (RFC-0155 D3 as amended
+        // 2026-12-18). Only the reads through the cache wait for a release,
+        // and those are not hops of the nominal route here. A sampled edge
+        // no path is triggered by lands nowhere: the cache's readers are
+        // not its consumers.
+        let consumers = if edge.is_state {
+            let triggered = to.paths_consuming(&edge.sub_ep);
+            if triggered.is_empty() {
+                continue;
+            }
+            attributed(triggered)
+        } else {
+            attributed(to.paths_consuming(&edge.sub_ep))
+        };
         let transport = edge.max_transport_ms.unwrap_or(0.0);
         for p in &producers {
             for c in &consumers {
