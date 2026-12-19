@@ -1,0 +1,3 @@
+# Register K39: `outages` is a subscriber's requirement.
+nodes:
+  n: { pub: { o: { outages: { max: 2, in: 1s } } } }

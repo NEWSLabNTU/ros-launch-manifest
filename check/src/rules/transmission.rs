@@ -5,15 +5,21 @@
 //! - `link-exceeds-latency` (error): the link a subscriber names is
 //!   designed slower than the subscriber requires (`links.<l>.max_transport`
 //!   above `sub.<e>.max_latency`).
-//! - `outage-aperiodic` (error): a `max_outage` (or `availability`) on a
-//!   topic whose every publisher is `aperiodic`, `once`, or external with no
-//!   rate: no publisher is expected to send, so a silence is no outage.
+//! - `outage-aperiodic` (error): a `max_outage` (or `availability`), or an
+//!   `outages` (since v0.3.55, rlm #38), on a topic whose every publisher is
+//!   `aperiodic`, `once`, or external with no rate: no publisher is expected
+//!   to send, so a silence is no outage, and the topic has no nominal gap
+//!   from which an outage episode is counted.
 //! - `lossless-unbounded-link` (error): a `lossless` topic's subscriber on
 //!   no link, or on a link that states no `loss`.
 //! - `depends-on-unknown`, `depends-on-cycle` (error): a `depends_on` that
 //!   names no topic of this manifest, or that leads back to its own topic.
 //! - `availability-unproven` (info): an `availability` cannot be proven at
 //!   build time without a link loss and outage model, so it is monitored.
+//! - `outages-unproven` (info, since v0.3.55): an `outages` likewise. Along
+//!   an event chain it is also what lets outages compose (proof-plan.md,
+//!   decision 2; rlm #36); until that theorem lands `outage-tightness` stays
+//!   a necessary check only.
 
 use super::{ValidationRule, endpoint_topic::topic_for_sub};
 use crate::{CheckContext, check::Severity, graph::DataflowGraph};
@@ -116,23 +122,33 @@ impl ValidationRule for OutageAperiodicRule {
 
     fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
         for (n, e, p) in subscribers(manifest) {
-            if p.max_outage.is_none() {
+            let keys: Vec<&str> = [
+                (p.max_outage.is_some(), "max_outage"),
+                (p.outages.is_some(), "outages"),
+            ]
+            .into_iter()
+            .filter_map(|(set, k)| set.then_some(k))
+            .collect();
+            if keys.is_empty() {
                 continue;
             }
             let Some((tname, topic)) = topic_for_sub(manifest, n, e) else {
                 continue;
             };
             if topic_unrated(manifest, topic) {
-                ctx.error(
-                    self.id(),
-                    &format!("nodes.{n}.sub.{e}.max_outage"),
-                    format!(
-                        "subscriber '{n}/{e}' states `max_outage`, but no publisher of topic \
-                         '{tname}' is expected to send: each is `aperiodic`, `once`, or \
-                         external with no rate. A silence there is no outage. State the \
-                         publisher's rate (a heartbeat), or drop the key"
-                    ),
-                );
+                for key in keys {
+                    ctx.error(
+                        self.id(),
+                        &format!("nodes.{n}.sub.{e}.{key}"),
+                        format!(
+                            "subscriber '{n}/{e}' states `{key}`, but no publisher of topic \
+                             '{tname}' is expected to send: each is `aperiodic`, `once`, or \
+                             external with no rate. A silence there is no outage, and the \
+                             topic has no nominal gap to count an outage episode from. State \
+                             the publisher's rate (a heartbeat), or drop the key"
+                        ),
+                    );
+                }
             }
         }
     }
@@ -283,6 +299,31 @@ impl ValidationRule for AvailabilityUnprovenRule {
     }
 }
 
+pub struct OutagesUnprovenRule;
+
+impl ValidationRule for OutagesUnprovenRule {
+    fn id(&self) -> &str {
+        "outages-unproven"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (n, e, p) in subscribers(manifest) {
+            let Some(o) = p.outages else { continue };
+            ctx.emit(
+                self.id(),
+                Severity::Info,
+                &format!("nodes.{n}.sub.{e}.outages"),
+                format!(
+                    "subscriber '{n}/{e}' allows at most {} outage episode(s) to start in any \
+                     {}: monitored at run time, not proven -- a proof needs a model of the \
+                     link's losses and outage frequency, which the contract does not state",
+                    o.max, o.within
+                ),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::run_checks;
@@ -301,6 +342,7 @@ mod tests {
                     "depends-on-unknown",
                     "depends-on-cycle",
                     "availability-unproven",
+                    "outages-unproven",
                 ]
                 .contains(&d.rule_id.as_str())
             })
@@ -399,6 +441,28 @@ mod tests {
                 "availability-unproven".into(),
                 "nodes.s.sub.a.availability".into()
             )]
+        );
+    }
+    #[test]
+    fn outages_is_reported_as_monitored() {
+        assert_eq!(
+            rules("nodes:\n  s:\n    sub:\n      a: { outages: { max: 3, in: 60s } }\n"),
+            [("outages-unproven".into(), "nodes.s.sub.a.outages".into())]
+        );
+    }
+
+    #[test]
+    fn outages_on_a_topic_no_publisher_is_expected_to_send_on_is_refused() {
+        let ext = "nodes:\n  s:\n    sub:\n      a: { outages: { max: 3, in: 60s } }\ntopics:\n  /t: { type: T, external: pub, sub: [s/a] RATE}\n";
+        let hits = rules(&ext.replace("RATE", ""));
+        assert!(
+            hits.contains(&("outage-aperiodic".into(), "nodes.s.sub.a.outages".into())),
+            "{hits:?}"
+        );
+        assert!(
+            !rules(&ext.replace("RATE", ", rate: 10Hz"))
+                .iter()
+                .any(|(r, _)| r == "outage-aperiodic")
         );
     }
 }

@@ -87,6 +87,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `max_publish_age` | requirement | live | 0.3.55 | duration \| {duration, source} |  |  |  | (hand-added at v0.3.55; counts at the next regeneration) |
 | `source_latency` | fact | live | 0.3.55 | duration \| {duration, source} |  |  |  | (hand-added at v0.3.55; counts at the next regeneration) |
 | `availability` | requirement | live | 0.3.48 | {min, over} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
+| `outages` | requirement | live | 0.3.55 | {max, in} |  |  |  | (hand-added at v0.3.55; counts at the next regeneration) |
 | `max_age_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
 | `state` |  | removed | <=0.1.22 |  |  |  | scalar 77 |  |
 | `sampled` | fact | live | 0.3.32 |  | rt 4 | **none** |  |  |

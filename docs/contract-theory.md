@@ -512,6 +512,14 @@ event chain S: /raw -> A -> T1 -> B -> T2 -> C
 ≤ 200: fits. B's 190 + 20 = 210 > 200: a part looser than its whole,
 reported for B.
 
+The check is necessary, not sufficient. Each hop's `max_outage` bounds how
+long one silence lasts, not how often silences begin, so A and B can take
+turns being silent, each within its own bound, and C stays silent for as
+long as they alternate. `outages: { max, in }` (since v0.3.55) states how
+many outage episodes may start in any window; with it on each hop, a
+chain's silence and availability have a sufficient condition, whose proof is
+rlm #36 (proof-plan.md, decision 2).
+
 **Runtime monitoring** judges each subscriber's own `max_outage` on its
 takes, from the subscription's creation. See contract-semantics.md 4.3.
 

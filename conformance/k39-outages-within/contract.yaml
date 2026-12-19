@@ -1,0 +1,12 @@
+# Register K39, run time: a 10Hz publisher, so the nominal gap is 100ms.
+# Samples 300 and 600 are lost, each gap 200ms long: two outage episodes
+# (starting at 301 and 601), within `max: 2` in any 1s window.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, outages: { max: 2, in: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

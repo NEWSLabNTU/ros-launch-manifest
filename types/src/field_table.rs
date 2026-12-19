@@ -70,6 +70,8 @@ pub enum Context {
     Loss,
     /// `sub.<endpoint>.availability` (since v0.3.48): `{ min, over }`.
     Availability,
+    /// `sub.<endpoint>.outages` (since v0.3.55): `{ max, in }`.
+    Outages,
     /// The map under `qos:`.
     Qos,
     /// The map form of `miss:`.
@@ -179,6 +181,7 @@ impl Context {
             Context::Sync => "sync",
             Context::Loss => "links.<name>.loss",
             Context::Availability => "sub.<endpoint>.availability",
+            Context::Outages => "sub.<endpoint>.outages",
             Context::Qos => "qos",
             Context::Miss => "miss",
             Context::Concurrency => "concurrency",
@@ -721,6 +724,12 @@ pub const FIELDS: &[Field] = &[
         Context::Endpoint,
         Kind::Requirement,
         "Subscriber (since v0.3.48): `{ min, over }`, the share of each window of length `over` (sliding, from the subscription's creation) during which `max_outage` holds: the down-time a window holds -- the time each gap spends past `max_outage` -- is at most `(1 - min) * over`. Requires `max_outage` on the same endpoint. Monitored at run time; proven at build time only against a stated link model, so a consumer reports it as monitored, not proven (`availability-unproven`). Refused under `pub:`/`cli:`.",
+    ),
+    live(
+        "outages",
+        Context::Endpoint,
+        Kind::Requirement,
+        "Subscriber (since v0.3.55, rlm #38): `{ max, in }`, at most `max` outage episodes start in any window of length `in` (sliding, on the receiver's monotonic clock). An outage episode is a gap between on-time takes longer than the topic's nominal gap, its derived period plus the producing timers' jitter; the first gap runs from the subscription's creation and gets the discovery allowance, as `max_outage`'s does. `max_outage` bounds each episode's length, this key how often episodes begin: with both, silence and availability compose along a chain, which per-hop `max_outage` alone cannot (two hops can take turns being silent). Refused on a topic no publisher is expected to send on (`outage-aperiodic`). Monitored at run time; proven at build time only against a stated link model, so a consumer reports it as monitored, not proven (`outages-unproven`). Refused under `pub:`/`cli:`.",
     ),
     removed(
         "state",
@@ -1300,6 +1309,19 @@ pub const FIELDS: &[Field] = &[
     live(
         "over",
         Context::Availability,
+        Kind::Requirement,
+        "The window, a duration > 0 on the receiver's monotonic clock, sliding. Required.",
+    ),
+    // ── sub.<endpoint>.outages (v0.3.55) ──
+    live(
+        "max",
+        Context::Outages,
+        Kind::Requirement,
+        "The most outage episodes that may start in one window, an integer >= 1. Required.",
+    ),
+    live(
+        "in",
+        Context::Outages,
         Kind::Requirement,
         "The window, a duration > 0 on the receiver's monotonic clock, sliding. Required.",
     ),
@@ -2503,6 +2525,9 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Endpoint, "max_publish_age", "0.3.55"),
     (Context::Endpoint, "source_latency", "0.3.55"),
     (Context::External, "source_latency", "0.3.55"),
+    (Context::Endpoint, "outages", "0.3.55"),
+    (Context::Outages, "max", "0.3.55"),
+    (Context::Outages, "in", "0.3.55"),
     (Context::Miss, "max", "0.3.32"),
     (Context::Miss, "in", "0.3.32"),
     (Context::Miss, "max_consecutive", "0.3.32"),

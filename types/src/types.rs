@@ -1557,6 +1557,11 @@ pub struct EndpointProps {
     /// which [`Self::max_outage`] holds. Requires `max_outage`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub availability: Option<Availability>,
+    /// Sub endpoint (since v0.3.55, rlm #38): at most `max` outage
+    /// episodes start in any window `in`; an episode is a gap between
+    /// on-time takes longer than the topic's nominal gap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outages: Option<Outages>,
     /// Sub endpoint: read-latest, not causal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<bool>,
@@ -1801,6 +1806,22 @@ impl Availability {
             ((1.0 - self.min) * self.over.as_nanos() as f64).round() as i64,
         )
     }
+}
+
+/// `sub.<ep>.outages` (since v0.3.55, rlm #38): at most `max` outage
+/// episodes start in any sliding window of length `within`, on the
+/// receiver's monotonic clock. An outage episode is a gap between on-time
+/// takes longer than the topic's nominal gap (its derived period plus the
+/// producing timers' jitter); `max_outage` bounds each episode's length,
+/// this key how often episodes begin. Together they let silence and
+/// availability compose along a chain (proof-plan.md, decision 2).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Outages {
+    /// The most episodes that may start in one window, >= 1.
+    pub max: u32,
+    /// The window (`in`), on the receiver's monotonic clock, sliding.
+    #[serde(rename = "in")]
+    pub within: crate::duration::Duration,
 }
 
 /// Buffering discipline for a `sampled: true` subscriber endpoint

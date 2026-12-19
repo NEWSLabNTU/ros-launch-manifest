@@ -1,0 +1,3 @@
+{ "register": "K39",
+  "rules": ["outages-unproven"],
+  "expect": [{"rule": "outages-unproven", "path": "nodes.s.sub.in.outages"}] }

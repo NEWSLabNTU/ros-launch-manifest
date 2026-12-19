@@ -2174,6 +2174,10 @@ pub struct SubContract {
     /// `availability`, since v0.3.48).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub availability: Option<AvailabilityContract>,
+    /// How often outage episodes may begin (contract `outages`, since
+    /// v0.3.55): at most `max` in any sliding window of `in_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outages: Option<OutagesContract>,
     /// Polled (read-latest), not causal — breaks cycles in the dataflow DAG.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub state: bool,
@@ -2264,6 +2268,17 @@ pub struct AvailabilityContract {
     pub min: f64,
     /// The window, ms.
     pub over_ms: f64,
+}
+
+/// `sub.<e>.outages` (since v0.3.55, rlm #38): at most `max` outage
+/// episodes start in any sliding window of `in_ms`. An episode is a gap
+/// between on-time takes longer than the topic's nominal gap.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OutagesContract {
+    /// The most episodes that may start in one window, >= 1.
+    pub max: u32,
+    /// The window, ms.
+    pub in_ms: f64,
 }
 
 /// A subscriber's arrival curve, token-bucket form (since v0.1.64;
