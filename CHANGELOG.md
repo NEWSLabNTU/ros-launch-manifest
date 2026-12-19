@@ -6,7 +6,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.55 - (unreleased)
+## v0.3.55 - 2026-12-19
+
+GRAMMAR_VERSION 0.3.55 (`max_publish_age`, `source_latency`, `outages`).
+The workspace version moves to 0.31.0: `EndpointProps`, `TopicDecl` and the
+model's `SubContract`, `PubContract` and `TopicContract` gain fields.
 
 A subscriber's publish age (rlm #23, the maintainer's decision of
 2026-12-19; register K38). A consumer states how fresh its input must be
