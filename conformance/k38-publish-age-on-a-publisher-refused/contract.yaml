@@ -1,0 +1,3 @@
+# Register K38: `max_publish_age` is a subscriber's requirement.
+nodes:
+  n: { pub: { o: { max_publish_age: 20ms } } }

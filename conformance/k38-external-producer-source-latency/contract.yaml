@@ -1,0 +1,8 @@
+# Register K38: a producer outside the launch tree states its source latency
+# on the topic. The publish age is that 10ms, which meets a 10ms requirement:
+# the 2ms hop after the publication is `max_latency`'s span, not this one.
+nodes:
+  ekf:
+    sub: { imu: { max_publish_age: 10ms, max_latency: 2ms } }
+topics:
+  /imu: { type: sensor_msgs/msg/Imu, sub: [ekf/imu], external: { side: pub, source_latency: 10ms } }

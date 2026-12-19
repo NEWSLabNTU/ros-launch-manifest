@@ -11,6 +11,7 @@ mod loop_ends;
 pub mod measured;
 mod once_durability;
 pub mod outage_tightness;
+pub mod publish_age;
 mod qos_compat;
 mod qos_match;
 mod queue_drain_rate;
@@ -110,5 +111,10 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(reads::ReadsQueueSharedRule),
         Box::new(reads::SampledTriggeringRule),
         Box::new(reads::SampledUnreadRule),
+        // v0.3.55 (rlm #23): a subscriber's publish age, composed upstream
+        // from where each sample's stamp starts.
+        Box::new(publish_age::PublishAgeUnboundedRule),
+        Box::new(publish_age::PublishAgeExceedsRule),
+        Box::new(publish_age::SourceLatencyForwarderRule),
     ]
 }

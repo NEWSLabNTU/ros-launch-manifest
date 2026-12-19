@@ -38,6 +38,7 @@ Symbols used throughout this document:
 | $L_{\text{transport}}(X \to Y)$ | Worst-case transport time between nodes $X$ and $Y$ (the receiving subscriber's `max_transport`, else the topic's; 0 when neither is declared) |
 | $L_{\max}$, $L_{\min}$ | Worst / best case end-to-end latency of a path or scope |
 | $O_{\max}$ | Longest outage at a subscriber (ms): no on-time take for longer than this (`max_outage`, since v0.3.48); the data age is at most `max_latency` + $O_{\max}$ |
+| $A_{\text{pub}}$ | Publish age at a subscriber (ms): how old a sample already is when it is published (`max_publish_age`, since v0.3.55); the data age at the take is at most $A_{\text{pub}}$ + `max_latency` + $O_{\max}$ |
 | $f$ | Frequency (Hz) |
 | $P$ | Timer period (ms) |
 | $J$ | Timer jitter — max deviation from the ideal period (ms) |
@@ -221,8 +222,9 @@ cross-machine hops (sensor ECUs, network bridges), declare
 
 **Age accumulates** along the chain — each node and transport hop adds
 to the total time since the original sensor reading. A subscriber bounds
-its own hop (`max_latency`) and its longest silence (`max_outage`); its
-data age is at most their sum. See [Data Age](#data-age).
+how old a sample may be when it is published (`max_publish_age`), its own
+hop (`max_latency`) and its longest silence (`max_outage`); its data age is
+at most their sum. See [Data Age](#data-age).
 
 ### Parallel (Fork-Join)
 
@@ -540,7 +542,13 @@ chain — each node copies the input stamp to the output (see
 [Timestamps and Data Flow](launch-manifest.md#timestamps-and-data-flow)).
 
 A subscriber does not bound this age directly (`max_age` is refused since
-v0.3.48). It states two requirements, both on the receiver's own clock:
+v0.3.48). It states three requirements, each on one disjoint span of the
+sample's life (since v0.3.55, rlm #23):
+
+```
+capture ─────────── publish ─────── take ──────── next on-time take
+   max_publish_age      max_latency       max_outage
+```
 
 ```yaml
 links:
@@ -550,21 +558,73 @@ nodes:
     sub:
       objects:
         link: lan
+        max_publish_age: 50ms   # the sample is at most 50ms old when published
         max_latency: 20ms       # one hop: a later sample counts as lost
         max_outage: 180ms       # no on-time sample for at most 180ms
 ```
 
-The age at the consumer is then at most `max_latency + max_outage` (here
-200ms), with no clock synchronisation needed for `max_outage`.
+The age at the consumer is then at most
+`max_publish_age + max_latency + max_outage` (here 250ms). No key is the sum
+of others, so each stays a primitive requirement and the age itself stays
+derived; `max_outage` needs no clock synchronisation.
 
-**Runtime checking:** each take is on time when it lands within
+**A requirement that names no source.** `max_publish_age` belongs to the
+consumer, and the consumer often cannot name where its input comes from: an
+EKF needs fresh IMU samples, but which topic carries them, and which driver
+publishes it, differ from vehicle to vehicle. So the EKF's contract states
+only its need:
+
+```yaml
+nodes:
+  ekf:
+    sub:
+      imu: { max_publish_age: 20ms, max_latency: 5ms, max_outage: 15ms }
+```
+
+and the bound is judged once a launch tree binds `ekf/imu` to a topic. The
+checker walks upstream from that topic to where the sample's stamp starts,
+following the stamp convention of
+[Timestamps and Data Flow](launch-manifest.md#timestamps-and-data-flow):
+
+| Upstream path | Its output's publish age |
+|---|---|
+| input-triggered: copies its causal input's stamp | the worst over its causal inputs of the upstream publish age + that hop's `max_latency` (the link's `max_transport` where the subscriber states none) + the path's `max_latency`; a `sync:` fan-in takes the worst input |
+| timer or once: stamps its own output | the publisher's `source_latency`, else the path's `max_latency` |
+| aperiodic: stamps its own output | the publisher's `source_latency`, else unbounded |
+| a producer outside the launch tree | the topic's `external: { side: pub, source_latency }`, else unbounded |
+
+A topic's publish age is the worst over its publishers. With a driver that
+states its capture-to-publish time:
+
+```yaml
+nodes:
+  imu_driver:
+    pub: { data: { source_latency: 2ms } }
+    paths: { read: { trigger: aperiodic, output: [data] } }
+```
+
+the EKF's IMU samples are at most 2ms old when published directly, or
+2ms + the relay's hop + the relay's path when a relay forwards them. A
+missing term makes the bound unbounded, and `publish-age-unbounded` names
+each one by its contract path; a composed bound past the requirement is
+`publish-age-exceeds` (exactly equal meets it). `source_latency` on a
+publisher whose paths all copy an input's stamp is
+`source-latency-forwarder`: no age starts there.
+
+**Runtime checking:** each span is monitored on one clock, so no check
+compares stamps across hosts. A take is on time when it lands within
 `max_latency` of its publish (judged where the link's clocks are
 synchronised; elsewhere every take counts as on time), and the gap since
-the last on-time take is held to `max_outage`.
+the last on-time take is held to `max_outage`. The publish age is the sum of
+spans each monitored where it happens: `source_latency` at the origin, which
+stamps and publishes on its own clock, and each upstream hop by its own
+monitors. A direct check of `now - header.stamp` at the consumer is an
+extra, valid only where the clocks are known to agree.
 
 **Static checking:** `link-exceeds-latency` compares `max_latency` with the
 link's designed transport; `outage-tightness` composes outages along an
-event chain; `lifespan-age` (cross-scope) compares the topic's
+event chain; `publish-age-unbounded` and `publish-age-exceeds` compose the
+publish age upstream; `lifespan-age` (cross-scope) compares the topic's
 `qos.lifespan` with `max_latency`; and `max_outage` is one of the
 mechanisms [FDTI](#fdti--detection) counts when a subscriber declares a
 `fault_reaction`.

@@ -613,7 +613,21 @@ depends on the publisher's rate:
   topic whose every publisher is `aperiodic`, `once`, or external with no
   rate is refused (`outage-aperiodic`).
 
-The data age at the consumer is then at most `max_latency + max_outage`.
+A third key bounds the span before the hop (since v0.3.55, rlm #23):
+
+- **`max_publish_age`** — how old a sample may already be when it is
+  published, from the instant its data describes to its publication. It
+  names no source, so a consumer whose input topic differs between
+  deployments (an EKF's IMU) still states it; it is judged once a launch
+  tree binds the subscriber, by walking upstream to where the sample's
+  stamp starts ([Timestamps and Data Flow](#timestamps-and-data-flow)).
+  The origin states its capture-to-publish time as a fact,
+  `source_latency`, on its publisher (or on an external topic's
+  `external: { side: pub, source_latency }`).
+
+The data age at the consumer is then at most
+`max_publish_age + max_latency + max_outage`: three disjoint spans, so the
+age itself is derived and no key is a sum of others.
 Consecutive losses are `max_outage` times the publisher's rate, jitter is
 the spread of latency, and the QoS reliability, depth and history are the
 mapper's choice: none of them is a key. `max_age` is refused since
@@ -653,7 +667,11 @@ reaction happens only where `fault_reaction` is stated.
 **Static checking** compares `max_latency` with the transport of the link
 the subscriber names (`link-exceeds-latency`), refuses `max_outage` where
 no publisher is expected to send (`outage-aperiodic`), and composes the
-outages along an event chain (`outage-tightness`). `lifespan-age` compares
+outages along an event chain (`outage-tightness`). It composes a
+subscriber's publish age upstream and names each missing fact
+(`publish-age-unbounded`) or a bound past the requirement
+(`publish-age-exceeds`), and refuses `source_latency` on a publisher that
+only copies an input's stamp (`source-latency-forwarder`). `lifespan-age` compares
 a topic's QoS `lifespan` with `max_latency + max_outage`. The
 fault-reaction derivation reads `max_outage` as a detector's interval
 (see [Fault detection and reaction](#fault-detection-and-reaction)).
@@ -1053,9 +1071,18 @@ sensor (stamp=T) → cropbox (stamp=T) → detector (stamp=T) → planner
 
 At any point in the chain, a sample's age is `now - header.stamp`, and
 the stamp traces back to the original sensor reading. A subscriber does
-not bound that age directly: it states `max_latency` (its one hop) and
-`max_outage` (its longest silence), and the age at the consumer is at
-most their sum.
+not bound that age directly: it states `max_publish_age` (how old the
+sample is when published), `max_latency` (its one hop) and `max_outage`
+(its longest silence), and the age at the consumer is at most their sum.
+
+The convention is also what tells the checker where an age STARTS
+(since v0.3.55): an input-triggered path copies its causal input's stamp,
+so it forwards the age, and a timer, once or aperiodic path stamps its own
+output, so it is an origin. An origin states how old its data is when it
+publishes it, `source_latency` on its publisher (a driver's capture to
+publish); a producer outside the launch tree states it on the topic,
+`external: { side: pub, source_latency }`. No key says whether a path
+originates or forwards: its trigger does.
 
 **Periodic nodes reset the timestamp chain.** A timer-driven node
 (a `trigger: { timer: ... }` path) generates its own timestamps — the output
@@ -1510,6 +1537,7 @@ by `use:`).
 | `max_latency`   | Longest delay of a delivered sample over this hop, publish to take; a later one counts as lost (since v0.3.48) | Not checked |
 | `max_outage`    | Longest interval with no on-time take, from the subscription's creation (since v0.3.48) | Not checked |
 | `availability`  | `{ min, over }`: least available share of each window, where down-time is the time past `max_outage` (since v0.3.48) | Not checked |
+| `max_publish_age` | How old a sample may already be when it is published, from the instant its data describes; composed upstream once a launch tree binds the subscriber (since v0.3.55) | Not checked |
 | `max_age`       | **Refused** since v0.3.48. `play_launch migrate` writes `max_latency: L` and `max_outage: max_age - L` (L the link's transport), or `max_outage: max_age` with a warning that the latency is unbudgeted when no link is named | — |
 | `sampled`          | Polled (read-latest), not causal              | `false` — causal |
 | `required`         | Must receive at least once before operational | `false` — optional |
@@ -1524,6 +1552,7 @@ by `use:`).
 |---------------|-------------------------------------------|------------|
 | `min_rate` | Minimum publish rate — a **fact** on a publisher, and derivable (`derivable-min-rate`) | Not checked |
 | `max_rate` | Maximum publish rate — checked by `rate-hierarchy` since phase 70 | Not checked |
+| `source_latency` | Most time from the instant the published data describes to its publication — a **fact** where an age starts, on a timer, once or aperiodic path's publisher; refused where every producing path copies an input's stamp (`source-latency-forwarder`, since v0.3.55) | A timer or once origin's publish age is its path's `max_latency`; an aperiodic one's is unbounded |
 | `qos`         | Per-endpoint QoS override (see [QoS](#quality-of-service)) | Inherits topic-level `qos:` |
 
 `pub:`, `sub:` and `cli:` share **one** grammar

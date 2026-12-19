@@ -2110,6 +2110,12 @@ pub struct PubContract {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub aperiodic: bool,
+    /// The most time from the instant the published data describes to its
+    /// publication, ms (contract `source_latency`, since v0.3.55): where the
+    /// age of this publisher's samples starts. A run-time monitor at the
+    /// origin judges it on the origin's own clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_latency_ms: Option<f64>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
     /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
@@ -2157,6 +2163,13 @@ pub struct SubContract {
     /// path publishing the topic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_outage_ms: Option<f64>,
+    /// How old a sample may already be when it is published, ms (contract
+    /// `max_publish_age`, since v0.3.55): from the instant its data
+    /// describes to its publication. With `max_latency_ms` and
+    /// `max_outage_ms` it splits the data age at the take into three
+    /// disjoint spans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_publish_age_ms: Option<f64>,
     /// The least share of each window that `max_outage_ms` holds (contract
     /// `availability`, since v0.3.48).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2577,6 +2590,11 @@ pub struct TopicContract {
     /// with no message it is in its safe state by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_silence_after_ms: Option<f64>,
+    /// The external producer's source latency, ms (contract
+    /// `external.source_latency`, since v0.3.55): how old its samples are
+    /// when published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_latency_ms: Option<f64>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
     /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in

@@ -32,6 +32,11 @@ pub enum BoundKind {
     Outage,
     /// The transport of one hop, publisher to subscriber.
     Transport,
+    /// How old a sample already is when it is published: from the instant
+    /// its data describes to its publication (`max_publish_age`, a
+    /// subscriber's requirement, and `source_latency`, an origin's fact;
+    /// since v0.3.55).
+    Age,
     /// A spread: a path's latency variation, a timer's release lateness.
     Jitter,
     /// The time something takes to answer: a service, the plant's settle,
@@ -49,10 +54,11 @@ pub enum BoundKind {
 }
 
 impl BoundKind {
-    pub const ALL: [BoundKind; 9] = [
+    pub const ALL: [BoundKind; 10] = [
         BoundKind::Latency,
         BoundKind::Outage,
         BoundKind::Transport,
+        BoundKind::Age,
         BoundKind::Jitter,
         BoundKind::Response,
         BoundKind::Rate,
@@ -67,6 +73,7 @@ impl BoundKind {
             BoundKind::Latency => "latency",
             BoundKind::Outage => "outage",
             BoundKind::Transport => "transport",
+            BoundKind::Age => "age",
             BoundKind::Jitter => "jitter",
             BoundKind::Response => "response",
             BoundKind::Rate => "rate",
@@ -456,6 +463,22 @@ pub const BOUND_KEYS: &[BoundKey] = &[
         )
     },
     bk(
+        "max_publish_age",
+        Context::Endpoint,
+        BoundKind::Age,
+        Limit::Max,
+        "duration",
+        Form::Map,
+    ),
+    bk(
+        "source_latency",
+        Context::Endpoint,
+        BoundKind::Age,
+        Limit::Max,
+        "duration",
+        Form::Map,
+    ),
+    bk(
         "max_transport",
         Context::Endpoint,
         BoundKind::Transport,
@@ -688,6 +711,8 @@ impl crate::types::Manifest {
             put(out, at, "max_rate", &e.max_rate_hz);
             put(out, at, "max_latency", &e.max_latency);
             put(out, at, "max_outage", &e.max_outage);
+            put(out, at, "max_publish_age", &e.max_publish_age);
+            put(out, at, "source_latency", &e.source_latency);
             put(out, at, "max_transport", &e.max_transport);
             if let Some(ov) = &e.on_violation {
                 put(out, at, "fault_reaction.within", &ov.within);
@@ -832,8 +857,8 @@ mod tests {
              topics:\n  /a: { type: std_msgs/msg/Empty }\n\
              services:\n  /s: { type: x/srv/S }\n\
              links:\n  l: { max_transport: 3ms, loss: { max: 1, in: 10 } }\n\
-             nodes:\n  n:\n    pub:\n      o: { min_rate: 10Hz, max_rate: 20Hz }\n\
-             \x20   sub:\n      a: { max_latency: 5ms, max_outage: { duration: 500ms, param: t }, link: l, \
+             nodes:\n  n:\n    pub:\n      o: { min_rate: 10Hz, max_rate: 20Hz, source_latency: 2ms }\n\
+             \x20   sub:\n      a: { max_latency: 5ms, max_outage: { duration: 500ms, param: t }, max_publish_age: 30ms, link: l, \
              fault_reaction: { reaction: r, within: 20ms } }\n\
              \x20   srv:\n      s: { max_response: 5ms }\n\
              \x20   paths:\n      r:\n        trigger: { input: [a] }\n        output: [o]\n\
@@ -873,7 +898,7 @@ mod tests {
                 row.key
             );
         }
-        assert_eq!(bounds.len(), 21, "{spelled:?}");
+        assert_eq!(bounds.len(), 23, "{spelled:?}");
         let get = |k: &str| bounds.iter().find(|(p, _)| p == k).unwrap().1;
         // An endpoint's transport is refused as a key (v0.3.27) and comes
         // from the link it names; the bound is still the endpoint's.

@@ -2642,8 +2642,10 @@ fn test_registry_has_no_placeholder_rules() {
     // `drop-sanity` and `drop-tightness` go, `outage-tightness` and the
     // six transmission rules come. 28 since v0.3.50: the four rules on
     // which path reads a sampled input (design issue 65). 29 since
-    // v0.3.52: `loop-ends` (docs/design/feedback-loops.md).
-    assert_eq!(ids.len(), 29, "registered rules: {ids:?}");
+    // v0.3.52: `loop-ends` (docs/design/feedback-loops.md). 32 since
+    // v0.3.55: `publish-age-unbounded`, `publish-age-exceeds` and
+    // `source-latency-forwarder` (rlm #23).
+    assert_eq!(ids.len(), 32, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();
