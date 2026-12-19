@@ -6,6 +6,39 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.55 - (unreleased)
+
+A subscriber's publish age (rlm #23, the maintainer's decision of
+2026-12-19; register K38). A consumer states how fresh its input must be
+without naming its source: an EKF's IMU topic differs per vehicle. The data
+age at the take splits into three disjoint spans, `max_publish_age` (capture
+to publish), `max_latency` (publish to take) and `max_outage` (silence
+between on-time takes), so each key stays primitive and the age stays
+derived. GRAMMAR_VERSION moves to 0.3.55 at the tag, and the workspace
+version too, since public structs gain fields:
+- `EndpointProps` gains `max_publish_age` and `source_latency`;
+  `TopicDecl` gains `source_latency` (`external: { side: pub,
+  source_latency }`); `BoundKind::Age` is new;
+- `check`: rules `publish-age-unbounded`, `publish-age-exceeds` (warnings)
+  and `source-latency-forwarder` (error); `judge_publish_age` for a
+  consumer's merged graph;
+- `model`: `SubContract::max_publish_age_ms`,
+  `PubContract::source_latency_ms`, `TopicContract::source_latency_ms`.
+
+Where an age starts is not a key: the stamp convention decides it (an
+input-triggered path copies its causal input's stamp; a timer, once or
+aperiodic path stamps its own output). An origin states `source_latency`;
+without it a timer or once origin's publish age is its path's
+`max_latency`, and an aperiodic or external one's is unbounded, named.
+
+What each consumer does at its bump:
+- play_launch: build the model's new fields; compose the publish age on
+  the merged launch tree, `judge_publish_age` on each subscriber stating
+  `max_publish_age` (refined with computed response times in its timing
+  engine where it has them); monitor `source_latency` at an origin;
+- nano-ros: read the model's new fields; monitor `source_latency` at an
+  on-target origin.
+
 ## v0.3.54 - 2026-12-19
 
 GRAMMAR_VERSION 0.3.54 (`route:` on an event chain). The workspace version
