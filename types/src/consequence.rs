@@ -248,6 +248,74 @@ pub fn sub_rate_tolerance_ms(
     Some(jitter + link_measured_max_ms?)
 }
 
+/// One producing timer of a topic, as [`outage_nominal_gap_ms`] reads it:
+/// its rate and its release jitter on the target, `None` where no fact
+/// states one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimerProducer {
+    pub rate_hz: f64,
+    pub jitter_ms: Option<f64>,
+}
+
+/// The timers producing `topic` in `manifest`: every timer path, on a node
+/// of this manifest, whose output names a publisher the topic lists, with
+/// the path's release jitter (a target's `measured.timers` are folded in
+/// first, register K12). Input-triggered and aperiodic producers are not
+/// listed: they only add publishes, so they never lengthen a healthy gap.
+pub fn topic_timer_producers(
+    manifest: &crate::Manifest,
+    topic: &crate::TopicDecl,
+) -> Vec<TimerProducer> {
+    let mut out = Vec::new();
+    for p in &topic.publishers {
+        let Some((node, ep)) = p.rsplit_once('/') else {
+            continue;
+        };
+        let Some(decl) = manifest.nodes.get(node) else {
+            continue;
+        };
+        for path in decl.paths.values() {
+            if !path.output.iter().any(|o| o == ep) {
+                continue;
+            }
+            if let Some(crate::Trigger::Timer { rate_hz, .. }) = &path.trigger {
+                out.push(TimerProducer {
+                    rate_hz: *rate_hz,
+                    jitter_ms: path.timer_jitter().and_then(|b| b.ms()),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The nominal gap of a subscriber's topic (`sub.outages`, since v0.3.55,
+/// register K39): the longest gap between on-time takes a HEALTHY topic can
+/// show at the receiver. The fastest single timer guarantees a publish
+/// every `T + J` (its period plus its release jitter), and an on-time take
+/// lands within `max_latency` of its publish, so two consecutive on-time
+/// takes are at most `min_i (T_i + J_i) + max_latency` apart. Not the
+/// inverse of the summed rates: two timers in phase publish together, and
+/// their healthy gap is one period. `None` when no producing timer is known,
+/// when any producing timer's jitter is unstated, or when the subscriber
+/// states no `max_latency`: a missing fact leaves the bound unverified, never
+/// filled with a constant (2.3 rule 3, register K12).
+pub fn outage_nominal_gap_ms(
+    producers: &[TimerProducer],
+    max_latency_ms: Option<f64>,
+) -> Option<f64> {
+    let max_latency = max_latency_ms?;
+    let mut gap: Option<f64> = None;
+    for p in producers {
+        if p.rate_hz <= 0.0 {
+            return None;
+        }
+        let g = 1000.0 / p.rate_hz + p.jitter_ms?;
+        gap = Some(gap.map_or(g, |cur: f64| cur.min(g)));
+    }
+    Some(gap? + max_latency)
+}
+
 /// How a subscriber's fault reaction path starts (contract-semantics.md
 /// 4.3 `fault_reaction.reaction`, register K34, v0.3.44).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -305,6 +373,25 @@ pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str) -> Option<f64> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_nominal_gap_is_the_fastest_timer_plus_its_jitter_plus_the_latency() {
+        let t = |rate_hz, jitter_ms| TimerProducer { rate_hz, jitter_ms };
+        // Two 10 Hz timers in phase: 100 ms apart when healthy, not 50.
+        assert_eq!(
+            outage_nominal_gap_ms(&[t(10.0, Some(0.0)), t(10.0, Some(0.0))], Some(10.0)),
+            Some(110.0)
+        );
+        // The faster one alone sets it.
+        assert_eq!(
+            outage_nominal_gap_ms(&[t(10.0, Some(5.0)), t(4.0, Some(0.0))], Some(10.0)),
+            Some(115.0)
+        );
+        // A missing fact: unverified, never a default.
+        assert_eq!(outage_nominal_gap_ms(&[t(10.0, None)], Some(10.0)), None);
+        assert_eq!(outage_nominal_gap_ms(&[t(10.0, Some(0.0))], None), None);
+        assert_eq!(outage_nominal_gap_ms(&[], Some(10.0)), None);
+    }
+
     use super::*;
 
     /// K34: a timer path is a reaction a subscription starts by being

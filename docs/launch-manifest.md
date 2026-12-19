@@ -643,7 +643,11 @@ model of the link's losses.
 
 **`outages: { max, in }`** (since v0.3.55) bounds how often silences
 begin. An **outage episode** is a gap between on-time takes longer than
-the topic's nominal gap, its period plus the producing timers' jitter; in
+the topic's nominal gap, the longest gap a healthy topic shows: the
+fastest producing timer's period plus its release jitter, plus the
+subscriber's `max_latency` (a written topic `rate` is a consequence, never
+an input, so it gives none; with a jitter or the `max_latency` unstated the
+bound is not judged, `outages-unverified`); in
 any window of length `in`, at most `max` episodes start. `max_outage`
 bounds each episode's length and `outages` their frequency: per-hop
 `max_outage` alone does not compose along a chain, since two hops can take

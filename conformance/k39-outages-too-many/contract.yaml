@@ -1,5 +1,5 @@
 # Register K39, run time: three lost samples open three episodes, starting at
-# 301, 601 and 901, inside one 1s window: past `max: 2`. Each gap alone is
+# 311, 611 and 911, inside one 1s window: past `max: 2`. Each gap alone is
 # short; their frequency is what `outages` bounds.
 nodes:
   p:

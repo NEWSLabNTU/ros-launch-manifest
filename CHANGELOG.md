@@ -55,16 +55,22 @@ lasts but not how often silences begin, so two hops can take turns being
 silent and a chain's end stays silent without bound: `outage-tightness` is a
 necessary check only. `sub.<e>.outages: { max, in }` states that at most
 `max` outage episodes start in any window `in`, an episode being a gap
-between on-time takes longer than the topic's nominal gap (its derived
-period plus the producing timers' jitter). With both keys a chain's silence
+between on-time takes longer than the topic's nominal gap, the longest gap a
+healthy topic shows: the fastest producing timer's period plus its release
+jitter, plus the subscriber's `max_latency`
+(`consequence::outage_nominal_gap_ms`). With a jitter or the `max_latency`
+unstated the bound is not judged (`outages-unverified`), never defaulted. With both keys a chain's silence
 and availability compose; the theorem is rlm #36.
 - `EndpointProps` gains `outages` (`Outages { max, within }`, written
   `in`), refused under `pub:`/`cli:`, `max` >= 1 and `in` > 0;
   `model::SubContract` gains `outages` (`OutagesContract { max, in_ms }`);
 - `check`: `outage-aperiodic` also refuses `outages` on a topic with no
   nominal gap; `outages-unproven` (info) reports it monitored, not proven;
+- `types::consequence`: `topic_timer_producers` and `outage_nominal_gap_ms`,
+  the one definition the reference judge and each realizer's monitor call;
 - conformance: `k39-*`, static and run time (`trace.outages`, judged by
-  `judge_trace`), for each realizer's monitor at its bump.
+  `judge_trace`; two timers in phase, the faster of two rates, an unstated
+  jitter), for each realizer's monitor at its bump.
 
 ## v0.3.54 - 2026-12-19
 

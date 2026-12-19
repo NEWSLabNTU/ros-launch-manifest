@@ -1811,8 +1811,9 @@ impl Availability {
 /// `sub.<ep>.outages` (since v0.3.55, rlm #38): at most `max` outage
 /// episodes start in any sliding window of length `within`, on the
 /// receiver's monotonic clock. An outage episode is a gap between on-time
-/// takes longer than the topic's nominal gap (its derived period plus the
-/// producing timers' jitter); `max_outage` bounds each episode's length,
+/// takes longer than the topic's nominal gap, the longest gap a healthy
+/// topic shows (`consequence::outage_nominal_gap_ms`: the fastest producing
+/// timer's period plus its jitter, plus the subscriber's `max_latency`); `max_outage` bounds each episode's length,
 /// this key how often episodes begin. Together they let silence and
 /// availability compose along a chain (proof-plan.md, decision 2).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
