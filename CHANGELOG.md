@@ -20,8 +20,12 @@ version too, since public structs gain fields:
   `TopicDecl` gains `source_latency` (`external: { side: pub,
   source_latency }`); `BoundKind::Age` is new;
 - `check`: rules `publish-age-unbounded`, `publish-age-exceeds` (warnings)
-  and `source-latency-forwarder` (error); `judge_publish_age` for a
-  consumer's merged graph;
+  and `source-latency-forwarder` (error), filling the one walk in
+  `types::publish_age` from a manifest;
+- `derive`: `publish_ages` (and `publish_age_graph`) fill the same walk from
+  a resolved `SystemModel`, the whole launch tree, so a subscriber whose
+  topic a remap binds in another launch file is judged in rlm;
+  `SubscriberPublishAge::finding` gives the rule id and message;
 - `model`: `SubContract::max_publish_age_ms`,
   `PubContract::source_latency_ms`, `TopicContract::source_latency_ms`.
 
@@ -32,10 +36,10 @@ without it a timer or once origin's publish age is its path's
 `max_latency`, and an aperiodic or external one's is unbounded, named.
 
 What each consumer does at its bump:
-- play_launch: build the model's new fields; compose the publish age on
-  the merged launch tree, `judge_publish_age` on each subscriber stating
-  `max_publish_age` (refined with computed response times in its timing
-  engine where it has them); monitor `source_latency` at an origin;
+- play_launch: build the model's new fields; call `derive::publish_ages`
+  on the resolved model and report each `finding()` (its timing engine may
+  refine the hop and path terms with computed response times, through the
+  same `publish_age_graph`); monitor `source_latency` at an origin;
 - nano-ros: read the model's new fields; monitor `source_latency` at an
   on-target origin.
 

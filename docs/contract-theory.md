@@ -581,9 +581,12 @@ nodes:
       imu: { max_publish_age: 20ms, max_latency: 5ms, max_outage: 15ms }
 ```
 
-and the bound is judged once a launch tree binds `ekf/imu` to a topic. The
-checker walks upstream from that topic to where the sample's stamp starts,
-following the stamp convention of
+and the bound is judged once a launch tree binds `ekf/imu` to a topic,
+usually by a remap to a driver another launch file starts. One walk
+(`types::publish_age`) does it, on a single manifest in `check` and on the
+resolved launch tree (`SystemModel`) in `derive::publish_ages`, which is
+where the EKF case is judged. It goes upstream from that topic to where the
+sample's stamp starts, following the stamp convention of
 [Timestamps and Data Flow](launch-manifest.md#timestamps-and-data-flow):
 
 | Upstream path | Its output's publish age |

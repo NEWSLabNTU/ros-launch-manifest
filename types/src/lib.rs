@@ -14,6 +14,7 @@ pub mod measured;
 pub mod migrate;
 pub mod parse;
 pub mod profile;
+pub mod publish_age;
 pub mod qos;
 pub mod realization;
 pub mod rule_names;
