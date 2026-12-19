@@ -231,6 +231,9 @@ struct TraceSpec {
     /// Judge the `availability` of this subscriber (since v0.3.48).
     #[serde(default)]
     availability: Option<String>,
+    /// Judge the `outages` of this subscriber (since v0.3.55, rlm #38).
+    #[serde(default)]
+    outages: Option<String>,
     /// Judge the `lossless` of this topic on its one subscriber (since
     /// v0.3.48).
     #[serde(default)]
@@ -320,6 +323,21 @@ pub enum TraceCheck {
         trace: SubTrace,
         min: f64,
         over_ms: f64,
+    },
+    /// `sub.<e>.outages` (since v0.3.55): at most `max` outage episodes start
+    /// in any window `[s, s + in_ms)`. An episode starts in a gap between
+    /// on-time takes (the first from creation at 0, the last to `end_ms`)
+    /// once the gap has accrued more than the nominal gap (plus the
+    /// allowance, in the first gap), accruing only while the publisher is
+    /// expected to send, as `max_outage` does.
+    Outages {
+        trace: SubTrace,
+        max: u32,
+        in_ms: f64,
+        /// The topic's nominal gap, ms: its derived period (the producing
+        /// timers' combined rate, or the topic's stated rate) plus the
+        /// producing timers' largest release jitter.
+        nominal_gap_ms: f64,
     },
     /// `topics.<t>.lossless` on its subscriber: no sample is lost, never
     /// taken or taken later than `max_latency`.
@@ -430,6 +448,56 @@ fn trace_case_from(
                 trace: t,
                 min: a.min,
                 over_ms: a.over.as_millis_f64(),
+            }
+        }
+        (None, None) if spec.outages.is_some() => {
+            let ep_ref = spec.outages.clone().unwrap();
+            let t = sub_trace(&ep_ref)?;
+            let (node, ep) = ep_ref.rsplit_once('/').unwrap();
+            let o = manifest.nodes[node].subscribers[ep]
+                .outages
+                .ok_or_else(|| format!("[{reg}] {ep_ref} declares no `outages`"))?;
+            let topic = manifest
+                .topics
+                .values()
+                .find(|t| t.subscribers.iter().any(|s| s == &ep_ref))
+                .ok_or_else(|| format!("[{reg}] no topic lists {ep_ref}"))?;
+            // The derived period: the producing timers' rates add up (no
+            // `sync:` at a topic); with none, the topic's stated rate.
+            let mut rate_hz = 0.0;
+            let mut jitter_ms = 0.0_f64;
+            for p in &topic.publishers {
+                let Some((pn, pe)) = p.rsplit_once('/') else {
+                    continue;
+                };
+                for path in manifest
+                    .nodes
+                    .get(pn)
+                    .into_iter()
+                    .flat_map(|d| d.paths.values())
+                {
+                    if !path.output.iter().any(|o| o == pe) {
+                        continue;
+                    }
+                    if let Some(ros_launch_manifest_types::Trigger::Timer { rate_hz: r, jitter }) =
+                        &path.trigger
+                    {
+                        rate_hz += r;
+                        jitter_ms =
+                            jitter_ms.max(jitter.as_ref().and_then(|b| b.ms()).unwrap_or(0.0));
+                    }
+                }
+            }
+            if rate_hz <= 0.0 {
+                rate_hz = topic.rate_hz.ok_or_else(|| {
+                    format!("[{reg}] topic of {ep_ref} has no derived or stated rate")
+                })?;
+            }
+            TraceCheck::Outages {
+                trace: t,
+                max: o.max,
+                in_ms: o.within.as_millis_f64(),
+                nominal_gap_ms: 1000.0 / rate_hz + jitter_ms,
             }
         }
         (None, None) if spec.lossless.is_some() => {
@@ -549,7 +617,8 @@ fn trace_case_from(
         }
         _ => {
             return Err(format!(
-                "[{reg}] a trace names exactly one of `max_outage`, `availability`, `lossless`, \
+                "[{reg}] a trace names exactly one of `max_outage`, `availability`, `outages`, \
+                 `lossless`, \
                  `min_rate`, `sub_min_rate`, `miss`"
             ));
         }
@@ -601,6 +670,20 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
             if worst_window_down_ms(&down_intervals(trace), *over_ms, trace.end_ms as f64)
                 > budget + 1e-9
             {
+                Verdict::Violated
+            } else {
+                Verdict::Holds
+            }
+        }
+        TraceCheck::Outages {
+            trace,
+            max,
+            in_ms,
+            nominal_gap_ms,
+        } => {
+            let starts = episode_starts(trace, *nominal_gap_ms);
+            let m = *max as usize;
+            if starts.windows(m + 1).any(|w| w[m] - w[0] < *in_ms) {
                 Verdict::Violated
             } else {
                 Verdict::Holds
@@ -732,6 +815,55 @@ fn down_intervals(t: &SubTrace) -> Vec<(f64, f64)> {
         }
     }
     down
+}
+
+/// When each outage episode starts (`outages`, since v0.3.55): in each gap
+/// between on-time takes, the instant the silence, accrued only while the
+/// publisher is expected to send, passes the nominal gap (plus the
+/// allowance, in the first gap). One start per gap at most, in order.
+fn episode_starts(t: &SubTrace, nominal_gap_ms: f64) -> Vec<f64> {
+    let mut takes: Vec<f64> = t
+        .publish_at_ms
+        .iter()
+        .zip(&t.latency_ms)
+        .filter(|(_, l)| on_time(t, **l))
+        .map(|(p, l)| (p + l.unwrap()) as f64)
+        .filter(|at| *at <= t.end_ms as f64)
+        .collect();
+    takes.sort_by(f64::total_cmp);
+    let mut bounds = vec![0.0];
+    bounds.extend(takes);
+    bounds.push(t.end_ms as f64);
+    let mut active: Vec<(f64, f64)> = t
+        .active_ms
+        .iter()
+        .map(|&(a, b)| (a as f64, b as f64))
+        .collect();
+    active.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut starts = Vec::new();
+    for (i, gap) in bounds.windows(2).enumerate() {
+        let (from, to) = (gap[0], gap[1]);
+        let threshold = nominal_gap_ms
+            + if i == 0 {
+                t.allowance_ms.unwrap_or(0.0)
+            } else {
+                0.0
+            };
+        let mut accrued = 0.0;
+        for &(a, b) in &active {
+            let (a, b) = (a.max(from), b.min(to));
+            if a >= b {
+                continue;
+            }
+            let len = b - a;
+            if accrued + len > threshold {
+                starts.push(a + (threshold - accrued).max(0.0));
+                break;
+            }
+            accrued += len;
+        }
+    }
+    starts
 }
 
 /// The most down-time any window of `over` ms holds, windows sliding over

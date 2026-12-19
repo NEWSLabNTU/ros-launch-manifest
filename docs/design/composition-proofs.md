@@ -196,7 +196,10 @@ O(H) + L(H → E). ∎
 
 `outage-tightness` is this inequality per hop (`check::rules::outage_tightness`,
 `judge_hop`). It is a necessary condition for E's bound, not a sufficient
-one: losses on the last hop alone also open outages at E.
+one: losses on the last hop alone also open outages at E, and hops can take
+turns being silent, each within its own `max_outage`, so E's silence is
+unbounded. The sufficient condition needs how often outage episodes begin,
+`sub.outages` (since v0.3.55, register K39); its theorem is rlm #36.
 
 ## Theorem 7: fault tolerance time
 

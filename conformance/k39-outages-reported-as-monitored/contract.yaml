@@ -1,0 +1,11 @@
+# Register K39: with no model of the link's outage frequency, `outages` is
+# monitored at run time, not proven.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, outages: { max: 2, in: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

@@ -1,0 +1,2 @@
+{ "register": "K39",
+  "parse_error_contains": "a `pub:` endpoint cannot state it" }

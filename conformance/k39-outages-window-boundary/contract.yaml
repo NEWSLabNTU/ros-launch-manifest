@@ -1,0 +1,12 @@
+# Register K39, run time: episodes start at 301, 801 and 1301. The first and
+# third are exactly 1s apart, so no window [s, s + 1s) holds all three: the
+# window is half-open.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, outages: { max: 2, in: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

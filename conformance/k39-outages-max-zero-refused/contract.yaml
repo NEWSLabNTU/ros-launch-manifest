@@ -1,0 +1,4 @@
+# Register K39: `max` counts the episodes a window may hold; zero is
+# stated with `max_outage` no longer than the nominal gap instead.
+nodes:
+  n: { sub: { i: { outages: { max: 0, in: 1s } } } }

@@ -107,6 +107,8 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(transmission::DependsOnUnknownRule),
         Box::new(transmission::DependsOnCycleRule),
         Box::new(transmission::AvailabilityUnprovenRule),
+        // v0.3.55 (rlm #38): how often outage episodes begin.
+        Box::new(transmission::OutagesUnprovenRule),
         Box::new(reads::ReadsUnknownRule),
         Box::new(reads::ReadsQueueSharedRule),
         Box::new(reads::SampledTriggeringRule),

@@ -3211,6 +3211,7 @@ fn parse_endpoints(
                         (props.max_latency.is_some(), "max_latency"),
                         (props.max_outage.is_some(), "max_outage"),
                         (props.availability.is_some(), "availability"),
+                        (props.outages.is_some(), "outages"),
                         (props.max_publish_age.is_some(), "max_publish_age"),
                     ] {
                         if set {
@@ -3384,6 +3385,7 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         max_publish_age: yaml_bound(yaml, "max_publish_age", ctx, Context::Endpoint)?,
         source_latency: yaml_bound(yaml, "source_latency", ctx, Context::Endpoint)?,
         availability: parse_availability(yaml, ctx)?,
+        outages: parse_outages(yaml, ctx)?,
         state: yaml_bool(yaml, "sampled", ctx)?,
         required: yaml_bool(yaml, "required", ctx)?,
         qos: parse_qos(yaml, ctx)?,
@@ -3510,6 +3512,52 @@ fn parse_availability(doc: &Yaml, ctx: &str) -> Result<Option<Availability>, Par
         return Err(field_err(actx, "over", "must be a positive duration"));
     }
     Ok(Some(Availability { min, over }))
+}
+
+/// `outages: { max, in }` on a subscriber (since v0.3.55, rlm #38).
+fn parse_outages(doc: &Yaml, ctx: &str) -> Result<Option<Outages>, ParseError> {
+    let key = "outages";
+    let section = &doc[key];
+    if section.is_badvalue() {
+        return Ok(None);
+    }
+    let octx = &format_path(ctx, key);
+    if !matches!(section, Yaml::Hash(_)) {
+        return Err(type_err(
+            ctx,
+            key,
+            "`{ max: <n>, in: <duration> }`",
+            section,
+        ));
+    }
+    reject_unknown_keys(section, octx, Context::Outages)?;
+    let read = ref_text(&section["max"]).is_some() || ref_text(&section["in"]).is_some();
+    let max = yaml_count_at(section, "max", octx)?;
+    let within = yaml_duration_at(section, "in", octx, true)?;
+    let (Some(max), Some(within)) = (max, within) else {
+        if read {
+            return Ok(None);
+        }
+        let missing = if max.is_none() { "max" } else { "in" };
+        return Err(field_err(
+            octx,
+            missing,
+            "required: `{ max: <n>, in: <duration> }`, at most `max` outage episodes start \
+             in any window `in`",
+        ));
+    };
+    if max == 0 {
+        return Err(field_err(
+            octx,
+            "max",
+            "must be at least 1: a subscriber that tolerates no outage episode at all states \
+             it with `max_outage` no longer than the topic's nominal gap",
+        ));
+    }
+    if within.as_nanos() <= 0 {
+        return Err(field_err(octx, "in", "must be a positive duration"));
+    }
+    Ok(Some(Outages { max, within }))
 }
 
 /// Parse the `buffer:` discriminator (Vocabulary v2, Phase 44.1 §3).
@@ -6907,6 +6955,44 @@ topics:
         ] {
             let err = parse_manifest_str(yaml).unwrap_err().to_string();
             assert!(err.contains("since v0.3.48"), "{yaml}: {err}");
+            assert!(err.contains(needle), "{yaml}: {err}");
+        }
+    }
+
+    /// v0.3.55 (rlm #38): how often outage episodes may begin.
+    #[test]
+    fn outages_parse_and_refusals() {
+        let m = parse_manifest_str(
+            "nodes:\n  n:\n    sub:\n      a: { max_outage: 200ms, outages: { max: 3, in: 60s } }\n",
+        )
+        .unwrap();
+        let o = m.nodes["n"].subscribers["a"].outages.unwrap();
+        assert_eq!(o.max, 3);
+        assert_eq!(o.within.as_millis_f64(), 60_000.0);
+        for (yaml, needle) in [
+            (
+                "nodes:\n  n:\n    pub:\n      a: { outages: { max: 3, in: 60s } }\n",
+                "subscriber's requirement",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { outages: { max: 0, in: 60s } }\n",
+                "at least 1",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { outages: { max: 2, in: 0s } }\n",
+                "positive",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { outages: { max: 2 } }\n",
+                "required",
+            ),
+            (
+                "nodes:\n  n:\n    sub:\n      a: { outages: { max: 2, in: 1s, over: 1s } }\n",
+                "over",
+            ),
+            ("nodes:\n  n:\n    sub:\n      a: { outages: 3 }\n", "max"),
+        ] {
+            let err = parse_manifest_str(yaml).unwrap_err().to_string();
             assert!(err.contains(needle), "{yaml}: {err}");
         }
     }

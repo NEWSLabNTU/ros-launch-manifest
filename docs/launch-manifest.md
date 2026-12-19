@@ -641,6 +641,16 @@ past `max_outage` — is at most `(1 - min) × over`. It needs a
 proven" at build time (`availability-unproven`), since proving it needs a
 model of the link's losses.
 
+**`outages: { max, in }`** (since v0.3.55) bounds how often silences
+begin. An **outage episode** is a gap between on-time takes longer than
+the topic's nominal gap, its period plus the producing timers' jitter; in
+any window of length `in`, at most `max` episodes start. `max_outage`
+bounds each episode's length and `outages` their frequency: per-hop
+`max_outage` alone does not compose along a chain, since two hops can take
+turns being silent, so a chain's silence and availability need both. It is
+monitored at run time and reported "monitored, not proven" at build time
+(`outages-unproven`).
+
 ```yaml
 links:
   lan: { max_transport: 8ms }
@@ -1537,6 +1547,7 @@ by `use:`).
 | `max_latency`   | Longest delay of a delivered sample over this hop, publish to take; a later one counts as lost (since v0.3.48) | Not checked |
 | `max_outage`    | Longest interval with no on-time take, from the subscription's creation (since v0.3.48) | Not checked |
 | `availability`  | `{ min, over }`: least available share of each window, where down-time is the time past `max_outage` (since v0.3.48) | Not checked |
+| `outages`       | `{ max, in }`: at most `max` outage episodes (gaps longer than the topic's nominal gap) start in any window `in` (since v0.3.55) | Not checked |
 | `max_publish_age` | How old a sample may already be when it is published, from the instant its data describes; composed upstream once a launch tree binds the subscriber (since v0.3.55) | Not checked |
 | `max_age`       | **Refused** since v0.3.48. `play_launch migrate` writes `max_latency: L` and `max_outage: max_age - L` (L the link's transport), or `max_outage: max_age` with a warning that the latency is unbudgeted when no link is named | — |
 | `sampled`          | Polled (read-latest), not causal              | `false` — causal |
@@ -3005,7 +3016,7 @@ second table.
 | 19 | `jitter-range` (70 W2) | `min_latency` above `max_latency`; both bounds declared and `max_latency - min_latency > max_jitter` (errors); `max_jitter` with no `min_latency`, so the bound is unverifiable (info — an absent floor is unknown, not zero) | Error/Info |
 | 20 | `outage-tightness` (v0.3.48) | A hop subscriber on an event chain's route (in the same manifest) whose `max_outage` plus the latency from it to the chain's last subscriber (node paths' `max_latency` and hop transport) exceeds that subscriber's `max_outage`: a part looser than its whole. The consumer checks the route across scopes with `judge_outage_hop` | Warning |
 | 22 | `link-exceeds-latency` (v0.3.48) | A subscriber names a link whose `max_transport` exceeds its `max_latency` | Error |
-| 23 | `outage-aperiodic` (v0.3.48) | A `max_outage` on a topic whose every publisher is `aperiodic`, `once`, or external with no rate: no one is expected to send | Error |
+| 23 | `outage-aperiodic` (v0.3.48) | A `max_outage` (or, since v0.3.55, an `outages`) on a topic whose every publisher is `aperiodic`, `once`, or external with no rate: no one is expected to send | Error |
 | 24 | `lossless-unbounded-link` (v0.3.48) | A `lossless` topic's subscriber names no link, or a link that states no `loss` | Error |
 | 25 | `depends-on-unknown` (v0.3.48) | A `depends_on` naming no topic of the manifest | Error |
 | 26 | `depends-on-cycle` (v0.3.48) | A `depends_on` chain that returns to its own topic | Error |
@@ -3014,6 +3025,7 @@ second table.
 | 29 | `reads-queue-shared` (v0.3.50) | A `buffer: queue` subscription read by two paths: the first read drains it | Error |
 | 30 | `sampled-triggering` (v0.3.50) | A `sampled: true` subscription that is also a path's trigger input: the triggered path is an ordinary triggering hop (v0.3.51), the cache's readers are sampled hops, and `sampled` does not break a loop through the triggered path | Warning |
 | 31 | `sampled-unread` (v0.3.50) | A `sampled: true` subscription that no path `reads:`, on a node with paths but no timer path: a route through it reaches no path | Warning |
+| 32 | `outages-unproven` (v0.3.55) | An `outages`: monitored at run time, not proven without a link outage-frequency model | Info |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer

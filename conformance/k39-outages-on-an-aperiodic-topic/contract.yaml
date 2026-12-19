@@ -1,0 +1,10 @@
+# Register K39: an outage episode is counted from the topic's nominal gap.
+# This topic's only publisher is aperiodic, so it has none.
+nodes:
+  p:
+    pub: { out: { aperiodic: true } }
+    paths:
+      on_request: { trigger: aperiodic, output: [out] }
+  s: { sub: { in: { outages: { max: 2, in: 1s } } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

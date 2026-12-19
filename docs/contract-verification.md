@@ -111,7 +111,7 @@ in `default_rules()`.
 | 19 | `jitter-range` | Error / Info | `min_latency` above `max_latency` (E); `max_latency - min_latency > max_jitter` when both bounds are declared (E); `max_jitter` declared with no `min_latency`, so the bound cannot be checked (Info — an absent floor is unknown, not zero). A `max_latency` at or below `max_jitter` is clean without a floor: whatever it is, the spread cannot exceed the ceiling |
 | 20 | `outage-tightness` | Warning | A hop subscriber on an event chain's route, within the chain's own manifest, whose `max_outage` plus its latency to the chain's last subscriber exceeds that subscriber's `max_outage` (v0.3.48; it compared loss counts before). The consumer checks the same on the global route with `judge_outage_hop` |
 | 21 | `link-exceeds-latency` | Error | A subscriber's link designed slower than its `max_latency` (v0.3.48) |
-| 22 | `outage-aperiodic` | Error | `max_outage` on a topic whose every publisher is `aperiodic`, `once`, or external with no rate (v0.3.48) |
+| 22 | `outage-aperiodic` | Error | `max_outage`, or `outages` (v0.3.55), on a topic whose every publisher is `aperiodic`, `once`, or external with no rate (v0.3.48) |
 | 23 | `lossless-unbounded-link` | Error | A `lossless` topic's subscriber on no link, or on a link with no `loss` bound (v0.3.48) |
 | 24 | `depends-on-unknown`, `depends-on-cycle` | Error | A `depends_on` naming no topic, or leading back to its own (v0.3.48) |
 | 25 | `availability-unproven` | Info | An `availability`: monitored at run time, not proven (v0.3.48) |
@@ -120,6 +120,7 @@ in `default_rules()`.
 | 28 | `loop-ends` | Error | An event chain whose input and output topics overlap without being one and the same topic, the only form of a feedback loop (v0.3.52) |
 | 29 | `publish-age-unbounded`, `publish-age-exceeds` | Warning | A subscriber's `max_publish_age`, composed upstream from where each sample's stamp starts over the stated budgets: a fact it needs is not stated, each named by its contract path (unbounded); the composed bound is past the requirement, equal meeting it (exceeds). A publisher declared in another manifest leaves it to the launch tree: the same walk (`types::publish_age`) runs on the resolved `SystemModel` through `derive::publish_ages`, which a consumer calls and reports under the same rule ids (v0.3.55) |
 | 30 | `source-latency-forwarder` | Error | `source_latency` on a publisher whose producing paths all copy an input's stamp, where no age starts (v0.3.55) |
+| 31 | `outages-unproven` | Info | An `outages`: monitored at run time, not proven (v0.3.55) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,

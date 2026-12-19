@@ -9,7 +9,7 @@ commit.
 
 A run-time case (since v0.3.40) gives a `trace` and the `verdict` the key's
 definition gives on it (`holds`, `violated` or `unverified`): a
-subscriber's `max_outage` or `availability` and a topic's `lossless`
+subscriber's `max_outage`, `availability` or `outages` (since v0.3.55) and a topic's `lossless`
 (since v0.3.48: publish times and each sample's latency to the take, or
 `null` for a sample never taken; optionally `active_ms`, the intervals the
 mode has a path publishing the topic, and `synced: false`; the target may

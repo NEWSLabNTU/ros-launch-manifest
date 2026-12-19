@@ -49,6 +49,23 @@ What each consumer does at its bump:
 - nano-ros: read the model's new fields; monitor `source_latency` at an
   on-target origin.
 
+How often outage episodes begin (rlm #38, the maintainer's decision of
+2026-12-19; register K39). Per-hop `max_outage` bounds how long a silence
+lasts but not how often silences begin, so two hops can take turns being
+silent and a chain's end stays silent without bound: `outage-tightness` is a
+necessary check only. `sub.<e>.outages: { max, in }` states that at most
+`max` outage episodes start in any window `in`, an episode being a gap
+between on-time takes longer than the topic's nominal gap (its derived
+period plus the producing timers' jitter). With both keys a chain's silence
+and availability compose; the theorem is rlm #36.
+- `EndpointProps` gains `outages` (`Outages { max, within }`, written
+  `in`), refused under `pub:`/`cli:`, `max` >= 1 and `in` > 0;
+  `model::SubContract` gains `outages` (`OutagesContract { max, in_ms }`);
+- `check`: `outage-aperiodic` also refuses `outages` on a topic with no
+  nominal gap; `outages-unproven` (info) reports it monitored, not proven;
+- conformance: `k39-*`, static and run time (`trace.outages`, judged by
+  `judge_trace`), for each realizer's monitor at its bump.
+
 ## v0.3.54 - 2026-12-19
 
 GRAMMAR_VERSION 0.3.54 (`route:` on an event chain). The workspace version

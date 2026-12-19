@@ -2645,7 +2645,7 @@ fn test_registry_has_no_placeholder_rules() {
     // v0.3.52: `loop-ends` (docs/design/feedback-loops.md). 32 since
     // v0.3.55: `publish-age-unbounded`, `publish-age-exceeds` and
     // `source-latency-forwarder` (rlm #23).
-    assert_eq!(ids.len(), 32, "registered rules: {ids:?}");
+    assert_eq!(ids.len(), 33, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();
