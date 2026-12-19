@@ -6,6 +6,45 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.53 - 2026-12-19
+
+GRAMMAR_VERSION 0.3.53 (a link's bound may read the launch tree). The
+workspace version moves to 0.29.0: `LinkDecl::max_transport` is an
+`Option<Bound>` (`None`: read from the launch tree, no value yet),
+`Manifest` gains `undeclared` and `Resolution` gains `let_readers`.
+
+- **`links.<l>.max_transport` reads the launch tree** like every other
+  duration: `max_transport: $(var hop_same_host) ms` (or `$(param …)`,
+  `$(let …)`, and the `duration:` of the braces form). It was refused on
+  the first pass as "required", so a contract whose link bound is the
+  deployment's could not be written. The reference is the provenance
+  (recorded automatically, `source:` beside it stays
+  `source-on-reference`); until a consumer evaluates it the link stands
+  with no number, and a subscriber that names it has no transport (unknown,
+  never 0). A link with no `max_transport` at all is still refused.
+  Conformance case `k11-link-read-from-launch-tree`.
+- **`let:` entries are evaluated lazily.** `Manifest::resolve_values`
+  reports an entry the launch tree cannot answer (`param-node-unknown`,
+  `param-unset`, `var-unset`, ...) only when a value reads it, directly or
+  through a later entry; one no value reads is unknown, with no error.
+  `Resolution::let_readers` names each entry's readers, and
+  `Resolution::errors_where(read)` gives the errors to report when only
+  some values are read: a consumer that drops items by their `if:` passes
+  the kept ones, so an entry read only by a dropped event chain (a LiDAR
+  driver's parameter in a configuration that launches no sensing) is no
+  error. An entry's `param-dimension` stays an error everywhere.
+  `Manifest::evaluate_text` returns the error of an entry the text reads.
+- **What a condition drops is recorded.** `filter_manifest` records each
+  item an `if:`/`unless:` removes in `Manifest::undeclared`, by the path
+  a diagnostic names it with (`nodes.<n>`, `nodes.<n>.paths.<p>`,
+  `topics.<t>`, `services.<s>`, `actions.<a>`, `event_chains.<c>`,
+  `includes.<i>`, an include's own under `includes.<i>.`; a topic, service or
+  action left with no endpoint because each was a dropped node's), and
+  `Manifest::undeclared_at(at)` says whether a path lies under one. The
+  deviation rule is amended: an entry whose `at` lies under such an item
+  is not judged in that launch configuration (not `deviation-stale`),
+  since the finding cannot occur where the item is not declared.
+
 ## v0.3.52 - 2026-12-19
 
 GRAMMAR_VERSION 0.3.52 (the meaning of an event chain with equal ends). The
