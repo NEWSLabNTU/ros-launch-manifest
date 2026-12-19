@@ -1,0 +1,7 @@
+# Register K38 (since v0.3.56): a source latency read from the launch tree has
+# its provenance recorded; `source:` beside the reference is refused, as on
+# every bound.
+topics:
+  /imu:
+    type: sensor_msgs/msg/Imu
+    external: { side: pub, source_latency: { duration: $(var imu_latency) ms, source: measured } }

@@ -2116,6 +2116,11 @@ pub struct PubContract {
     /// origin judges it on the origin's own clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_latency_ms: Option<f64>,
+    /// `source_latency` is read from the launch tree and no scope gave it a
+    /// value (since v0.3.56): unknown, so the publish age through it is not
+    /// judged, never read as 0 nor as a fact left unstated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_latency_unknown: bool,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
     /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in
@@ -2607,9 +2612,17 @@ pub struct TopicContract {
     pub on_silence_after_ms: Option<f64>,
     /// The external producer's source latency, ms (contract
     /// `external.source_latency`, since v0.3.55): how old its samples are
-    /// when published.
+    /// when published. Since v0.3.56 it may be read from the launch tree
+    /// (`$(var|param|let)`), the reads recorded in [`Self::sources`] under
+    /// `source_latency_ms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_latency_ms: Option<f64>,
+    /// `external.source_latency` is read from the launch tree and no
+    /// declaring scope gave it a value (since v0.3.56): unknown, so the
+    /// publish age of this topic is not judged, never read as 0 nor as a
+    /// fact left unstated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_latency_unknown: bool,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
     /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in

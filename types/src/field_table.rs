@@ -717,7 +717,7 @@ pub const FIELDS: &[Field] = &[
         "source_latency",
         Context::Endpoint,
         Kind::Fact,
-        "Publisher (since v0.3.55): the most time from the instant the published data describes to its publication (a driver's capture to publish). Where an age starts, so it belongs on a publisher whose path stamps its own output (a timer, once or aperiodic path); on one whose paths all copy an input's stamp it is refused (`source-latency-forwarder`). Without it, a timer or once origin's publish age is its path's `max_latency`, and an aperiodic origin's is unbounded. Refused under `sub:`/`cli:`.",
+        "Publisher (since v0.3.55): the most time from the instant the published data describes to its publication (a driver's capture to publish). A literal, the map `{ duration, source }`, or a value read from the launch tree (`$(var|param|let)`, expressions); a reference with no value is unknown, never 0. Where an age starts, so it belongs on a publisher whose path stamps its own output (a timer, once or aperiodic path); on one whose paths all copy an input's stamp it is refused (`source-latency-forwarder`). Without it, a timer or once origin's publish age is its path's `max_latency`, and an aperiodic origin's is unbounded. Refused under `sub:`/`cli:`.",
     ),
     live(
         "availability",
@@ -2136,7 +2136,7 @@ pub const FIELDS: &[Field] = &[
         "source_latency",
         Context::External,
         Kind::Fact,
-        "The external producer's source latency (since v0.3.55): the most time from the instant a sample describes to its publication, inside a driver the launch tree does not contain. Where the age of this topic's samples starts. Only with an external `pub` side. Without it, a subscriber's `max_publish_age` on this topic is unbounded (`publish-age-unbounded`).",
+        "The external producer's source latency (since v0.3.55): the most time from the instant a sample describes to its publication, inside a driver the launch tree does not contain. Where the age of this topic's samples starts. Only with an external `pub` side. Without it, a subscriber's `max_publish_age` on this topic is unbounded (`publish-age-unbounded`). Since v0.3.56 the same bound as a publisher's `source_latency`: a literal, the map `{ duration, source }`, or a value read from the launch tree (`$(var|param|let)` and expressions over them, provenance recorded); a reference with no value in a scope is unknown there, never 0.",
     ),
     live(
         "after",

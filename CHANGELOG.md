@@ -6,6 +6,39 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.56 - (unreleased)
+
+An external producer's source latency read from the launch tree (register
+K38). `topics.<t>.external: { side: pub, source_latency }` accepted only a
+literal, while a publisher's `source_latency` takes the bound syntax: a
+deployment whose external driver's latency depends on the vehicle or the
+sensor kit (a LiDAR's scan period) had to write a number in the contract.
+It is now the same bound as the endpoint's:
+- `TopicDecl::source_latency` is an `Option<Bound>` (was a `Duration`):
+  a literal, the map `{ duration, source }`, or a value read from the
+  launch tree (`$(var|param|let)` and expressions over them, such as
+  `60 s / $(var rotation_speed) + 5ms`), its `ValueRef` kept at
+  `topics.<t>.external.source_latency`; `source:` beside a reference is
+  refused (`source-on-reference`), as on every bound. `BOUND_KEYS` gains
+  its row and `Manifest::bounds` lists it, so its provenance is recorded
+  as the endpoint's;
+- a source latency read from the launch tree that has no value in a scope
+  is unknown there, never 0 and never a missing fact: the walk's
+  `publish_age::Publisher::source_latency_unknown` and
+  `Topic::external_source_latency_unknown` make the publish age through it
+  `PublishAge::Unknown` (no `publish-age-*` finding), for the endpoint
+  form and the external one alike. `check` sets them from the manifest's
+  value references, `derive::publish_age_graph` from the model;
+- `model`: `PubContract::source_latency_unknown`,
+  `TopicContract::source_latency_unknown`; a realizer sets them where every
+  declaring scope's reference resolved to nothing, and records the reads of
+  `external.source_latency` in `TopicContract::sources` under
+  `source_latency_ms`.
+
+Conformance: `k38-external-source-latency-read-from-launch-tree`,
+`k38-external-source-latency-map-form`,
+`k38-external-source-latency-source-on-reference-refused`.
+
 ## v0.3.55 - 2026-12-19
 
 GRAMMAR_VERSION 0.3.55 (`max_publish_age`, `source_latency`, `outages`).

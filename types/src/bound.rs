@@ -478,6 +478,15 @@ pub const BOUND_KEYS: &[BoundKey] = &[
         "duration",
         Form::Map,
     ),
+    // v0.3.56: the external producer's, the same bound as the endpoint's.
+    bk(
+        "source_latency",
+        Context::External,
+        BoundKind::Age,
+        Limit::Max,
+        "duration",
+        Form::Map,
+    ),
     bk(
         "max_transport",
         Context::Endpoint,
@@ -751,6 +760,14 @@ impl crate::types::Manifest {
         for (p, pd) in &self.paths {
             path(&mut out, &format!("event_chains.{p}"), pd);
         }
+        for (t, td) in &self.topics {
+            put(
+                &mut out,
+                &format!("topics.{t}.external"),
+                "source_latency",
+                &td.source_latency,
+            );
+        }
         for (l, ld) in &self.links {
             put(&mut out, &format!("links.{l}"), "loss.max", &ld.loss);
         }
@@ -854,7 +871,7 @@ mod tests {
         let m = crate::parse_manifest_str(
             "hazards:\n  h: { monitors: [/a], ftti: { duration: 1s, source: requirement }, fdti: 1s }\n\
              modes:\n  m: { requires: [/a], dwell: { min: 10s, param: n.t }, within: 20s }\n\
-             topics:\n  /a: { type: std_msgs/msg/Empty }\n\
+             topics:\n  /a: { type: std_msgs/msg/Empty, external: { side: pub, source_latency: 4ms } }\n\
              services:\n  /s: { type: x/srv/S }\n\
              links:\n  l: { max_transport: 3ms, loss: { max: 1, in: 10 } }\n\
              nodes:\n  n:\n    pub:\n      o: { min_rate: 10Hz, max_rate: 20Hz, source_latency: 2ms }\n\
@@ -898,8 +915,9 @@ mod tests {
                 row.key
             );
         }
-        assert_eq!(bounds.len(), 23, "{spelled:?}");
+        assert_eq!(bounds.len(), 24, "{spelled:?}");
         let get = |k: &str| bounds.iter().find(|(p, _)| p == k).unwrap().1;
+        assert_eq!(get("topics./a.external.source_latency").ms(), Some(4.0));
         // An endpoint's transport is refused as a key (v0.3.27) and comes
         // from the link it names; the bound is still the endpoint's.
         assert_eq!(get("nodes.n.sub.a.max_transport").ms(), Some(3.0));

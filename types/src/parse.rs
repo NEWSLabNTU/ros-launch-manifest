@@ -4034,14 +4034,11 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
 
 /// What `topics.<t>.external` states: the side, what an external consumer
 /// does on silence, and an external producer's source latency.
-type TopicExternal = (
-    Option<ExternalSide>,
-    Option<OnSilence>,
-    Option<crate::duration::Duration>,
-);
+type TopicExternal = (Option<ExternalSide>, Option<OnSilence>, Option<Bound>);
 
 /// `topics.<t>.external`: a side, or (v0.3.13) the map `{ side, on_silence }`
-/// (and, since v0.3.55, `source_latency`).
+/// (and, since v0.3.55, `source_latency`; since v0.3.56 a bound as the
+/// endpoint's, read from the launch tree too).
 fn parse_topic_external(yaml: &Yaml, ctx: &str) -> Result<TopicExternal, ParseError> {
     let section = &yaml["external"];
     let Yaml::Hash(_) = section else {
@@ -4086,8 +4083,9 @@ fn parse_topic_external(yaml: &Yaml, ctx: &str) -> Result<TopicExternal, ParseEr
             "`on_silence` is what an external CONSUMER does -- only with `side: sub` or `both`",
         ));
     }
-    let source_latency = yaml_duration(section, "source_latency").map_err(|e| reframe(e, ectx))?;
-    if source_latency.is_some() && side == ExternalSide::Sub {
+    let stated = !section["source_latency"].is_badvalue();
+    let source_latency = yaml_bound(section, "source_latency", ectx, Context::External)?;
+    if stated && side == ExternalSide::Sub {
         return Err(field_err(
             ectx,
             "source_latency",
@@ -7595,10 +7593,32 @@ nodes:
             format!("topics:\n  /imu:\n    type: sensor_msgs/msg/Imu\n    external: {ext}\n")
         };
         let ok = parse_manifest_str(&t("{ side: pub, source_latency: 30ms }")).unwrap();
+        assert_eq!(ok.topics["/imu"].source_latency.ms(), Some(30.0));
+        // v0.3.56: the endpoint's bound syntax, a reference and the map form
+        // included. Read alone, a reference has no value: unknown, never 0.
+        let ok = parse_manifest_str(&t("{ side: pub, source_latency: 60 s / $(var rpm) + 5ms }"))
+            .unwrap();
+        assert_eq!(ok.topics["/imu"].source_latency, None);
         assert_eq!(
-            ok.topics["/imu"].source_latency.map(|d| d.as_millis_f64()),
-            Some(30.0)
+            ok.value_refs
+                .iter()
+                .map(|r| r.path.as_str())
+                .collect::<Vec<_>>(),
+            ["topics./imu.external.source_latency"]
         );
+        let ok = parse_manifest_str(&t(
+            "{ side: pub, source_latency: { duration: 30ms, source: measured } }",
+        ))
+        .unwrap();
+        let b = ok.topics["/imu"].source_latency.as_ref().unwrap();
+        assert_eq!((b.ms(), b.kind), (Some(30.0), crate::bound::BoundKind::Age));
+        assert!(b.source.is_some());
+        let e = err_of(&t(
+            "{ side: pub, source_latency: { duration: $(var d) ms, source: measured } }",
+        ));
+        assert!(e.contains("source-on-reference"), "{e}");
+        let e = err_of(&t("{ side: sub, source_latency: $(var d) ms }"));
+        assert!(e.contains("only with `side: pub`"), "{e}");
         let e = err_of(&t("{ side: sub, source_latency: 30ms }"));
         assert!(e.contains("only with `side: pub`"), "{e}");
         let e = err_of(&t("{ side: pub, source_latency: 30 }"));

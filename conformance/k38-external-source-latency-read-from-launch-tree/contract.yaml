@@ -1,0 +1,13 @@
+# Register K38 (since v0.3.56): an external producer's source latency is the
+# same bound as a publisher's, so it may be read from the launch tree, here a
+# LiDAR's scan period plus its driver's share. Read alone, with no launch
+# tree, it is unknown: not judged against the requirement, not read as 0 and
+# not named as a missing fact (it is stated).
+nodes:
+  ekf:
+    sub: { cloud: { max_publish_age: 10ms, max_latency: 2ms } }
+topics:
+  /points:
+    type: sensor_msgs/msg/PointCloud2
+    sub: [ekf/cloud]
+    external: { side: pub, source_latency: 60 s / $(var rotation_speed) + 5ms }

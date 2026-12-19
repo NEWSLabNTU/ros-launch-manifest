@@ -1,0 +1,11 @@
+# Register K38 (since v0.3.56): the external producer's source latency takes
+# the bound map form, with where the number comes from. 12ms is past the
+# EKF's 10ms requirement.
+nodes:
+  ekf:
+    sub: { imu: { max_publish_age: 10ms, max_latency: 2ms } }
+topics:
+  /imu:
+    type: sensor_msgs/msg/Imu
+    sub: [ekf/imu]
+    external: { side: pub, source_latency: { duration: 12ms, source: measured } }

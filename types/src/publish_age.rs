@@ -73,6 +73,9 @@ pub struct Publisher {
     pub name: String,
     /// Its `source_latency`, ms.
     pub source_latency_ms: Option<f64>,
+    /// Its `source_latency` is read from the launch tree (since v0.3.56)
+    /// and has no value here: unknown, neither 0 nor missing.
+    pub source_latency_unknown: bool,
     /// The paths whose output it is.
     pub producers: Vec<Producer>,
 }
@@ -87,6 +90,10 @@ pub struct Topic {
     pub external_pub: bool,
     /// The external producer's `source_latency`, ms.
     pub external_source_latency_ms: Option<f64>,
+    /// The external producer's `source_latency` is read from the launch
+    /// tree (since v0.3.56) and has no value here: unknown, neither 0 nor
+    /// missing.
+    pub external_source_latency_unknown: bool,
 }
 
 /// The input of the walk.
@@ -237,10 +244,18 @@ impl Walk<'_> {
         self.on_path.push(name.to_string());
         let mut ages = Vec::new();
         if topic.external_pub {
-            ages.push(match topic.external_source_latency_ms {
-                Some(ms) => PublishAge::Bounded(ms),
-                None => PublishAge::missing(Missing::ExternalSourceLatency(name.to_string())),
-            });
+            ages.push(
+                match (
+                    topic.external_source_latency_ms,
+                    topic.external_source_latency_unknown,
+                ) {
+                    (Some(ms), _) => PublishAge::Bounded(ms),
+                    (None, true) => PublishAge::Unknown,
+                    (None, false) => {
+                        PublishAge::missing(Missing::ExternalSourceLatency(name.to_string()))
+                    }
+                },
+            );
         }
         for p in &topic.publishers {
             ages.push(match self.graph.publishers.get(p) {
@@ -256,6 +271,10 @@ impl Walk<'_> {
 
     fn publisher(&mut self, p: &Publisher) -> PublishAge {
         let stated = p.source_latency_ms;
+        if stated.is_none() && p.source_latency_unknown {
+            // Stated by a reference with no value here: not judged.
+            return PublishAge::Unknown;
+        }
         let no_source = || PublishAge::missing(Missing::SourceLatency(p.name.clone()));
         if p.producers.is_empty() {
             return stated.map_or_else(no_source, PublishAge::Bounded);
@@ -328,6 +347,7 @@ mod tests {
             Publisher {
                 name: "drv".into(),
                 source_latency_ms: sl,
+                source_latency_unknown: false,
                 producers: vec![Producer {
                     path: "drv.read".into(),
                     producing: Producing::Aperiodic,
@@ -340,6 +360,7 @@ mod tests {
             Publisher {
                 name: "relay".into(),
                 source_latency_ms: None,
+                source_latency_unknown: false,
                 producers: vec![Producer {
                     path: "relay.fwd".into(),
                     producing: Producing::Input(vec![input("relay.in", "/raw", Some(2.0))]),
@@ -376,6 +397,38 @@ mod tests {
         );
         assert_eq!(judge(7.0, 7.0), None);
         assert!(judge(6.0, 7.0).is_some());
+    }
+
+    /// v0.3.56: a source latency read from the launch tree with no value
+    /// here is unknown, never 0 and never a missing fact to state.
+    #[test]
+    fn a_source_latency_read_with_no_value_is_unknown() {
+        let mut g = chain(None);
+        g.publishers.get_mut("drv").unwrap().source_latency_unknown = true;
+        assert_eq!(g.publish_age("/out"), PublishAge::Unknown);
+        let mut g = Graph::default();
+        g.topics.insert(
+            "/imu".into(),
+            Topic {
+                external_pub: true,
+                external_source_latency_unknown: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(g.publish_age("/imu"), PublishAge::Unknown);
+        g.topics.get_mut("/imu").unwrap().external_source_latency_ms = Some(4.0);
+        assert_eq!(g.publish_age("/imu"), PublishAge::Bounded(4.0));
+        g.topics
+            .get_mut("/imu")
+            .unwrap()
+            .external_source_latency_unknown = false;
+        g.topics.get_mut("/imu").unwrap().external_source_latency_ms = None;
+        assert_eq!(
+            g.publish_age("/imu"),
+            PublishAge::Unbounded(BTreeSet::from([Missing::ExternalSourceLatency(
+                "/imu".into()
+            )]))
+        );
     }
 
     #[test]

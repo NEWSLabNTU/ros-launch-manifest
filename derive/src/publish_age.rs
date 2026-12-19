@@ -160,6 +160,11 @@ pub fn publish_age_graph(model: &SystemModel) -> Graph {
                     .pub_endpoints
                     .get(pref)
                     .and_then(|c| c.source_latency_ms),
+                source_latency_unknown: model
+                    .contracts
+                    .pub_endpoints
+                    .get(pref)
+                    .is_some_and(|c| c.source_latency_unknown),
                 producers,
             },
         );
@@ -178,6 +183,11 @@ pub fn publish_age_graph(model: &SystemModel) -> Graph {
                     .topics
                     .get(t)
                     .and_then(|c| c.source_latency_ms),
+                external_source_latency_unknown: model
+                    .contracts
+                    .topics
+                    .get(t)
+                    .is_some_and(|c| c.source_latency_unknown),
             },
         );
     }
@@ -210,7 +220,7 @@ pub fn publish_ages(model: &SystemModel) -> Vec<SubscriberPublishAge> {
 mod tests {
     use super::*;
     use ros_launch_manifest_model::{
-        NodeInstance, PathContract, PubContract, ScopeInfo, SubContract, TopicWiring,
+        NodeInstance, PathContract, PubContract, ScopeInfo, SubContract, TopicContract, TopicWiring,
     };
     use ros_launch_manifest_types::publish_age::Missing;
     use std::collections::BTreeSet;
@@ -307,6 +317,55 @@ mod tests {
             .expect("past the requirement");
         assert_eq!(rule, "publish-age-exceeds");
         assert!(msg.contains("2ms") && msg.contains("1ms"), "{msg}");
+    }
+
+    /// v0.3.56: a driver whose `source_latency` is read from the launch
+    /// tree and has no value there is unknown, never 0: not judged.
+    #[test]
+    fn a_source_latency_with_no_value_in_the_tree_is_unknown() {
+        let mut m = vehicle(None, 2.0);
+        m.contracts
+            .pub_endpoints
+            .get_mut("/sensing/imu/imu_driver/data")
+            .unwrap()
+            .source_latency_unknown = true;
+        let ages = publish_ages(&m);
+        assert_eq!(ages[0].age, PublishAge::Unknown);
+        assert_eq!(ages[0].finding(), None);
+    }
+
+    /// v0.3.56: an external producer's `source_latency`, read from the
+    /// launch tree: its value where a scope gave one, unknown where none did.
+    #[test]
+    fn an_external_producers_source_latency_read_from_the_tree() {
+        let mut m = vehicle(Some(2.0), 5.0);
+        m.structure
+            .topics
+            .get_mut("/sensing/imu/imu_raw")
+            .unwrap()
+            .publishers
+            .clear();
+        m.contracts
+            .externals
+            .insert(s("/sensing/imu/imu_raw"), ExternalSide::Pub);
+        m.contracts.topics.insert(
+            s("/sensing/imu/imu_raw"),
+            TopicContract {
+                source_latency_ms: Some(6.0),
+                ..Default::default()
+            },
+        );
+        let ages = publish_ages(&m);
+        assert_eq!(ages[0].age, PublishAge::Bounded(6.0));
+        assert_eq!(ages[0].finding().map(|f| f.0), Some("publish-age-exceeds"));
+        m.contracts.topics.insert(
+            s("/sensing/imu/imu_raw"),
+            TopicContract {
+                source_latency_unknown: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(publish_ages(&m)[0].age, PublishAge::Unknown);
     }
 
     /// The same tree with a driver that states no `source_latency`:

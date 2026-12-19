@@ -1964,9 +1964,13 @@ pub struct TopicDecl {
     /// from the instant a sample describes to its publication, inside a
     /// driver the launch tree does not contain. Written in the map form
     /// `external: { side: pub, source_latency: 30ms }`; only with an
-    /// external publisher side. Where an age starts on this topic.
+    /// external publisher side. Where an age starts on this topic. Since
+    /// v0.3.56 a bound like the endpoint's: a literal, the map
+    /// `{ duration, source }`, or a value read from the launch tree
+    /// (`$(var|param|let)`, an expression); a reference with no value yet
+    /// leaves it `None` (unknown), its `ValueRef` kept.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_latency: Option<crate::duration::Duration>,
+    pub source_latency: Option<crate::bound::Bound>,
 }
 
 /// `topics.<t>.external.on_silence`.

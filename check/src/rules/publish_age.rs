@@ -65,6 +65,14 @@ fn producing(
 /// out, so the walk reads it as unknown.
 pub fn graph_of(manifest: &Manifest) -> Graph {
     let mut g = Graph::default();
+    // A value read from the launch tree (since v0.3.56) that has none here:
+    // unknown, not a missing fact.
+    let read = |path: &str| {
+        manifest
+            .value_refs
+            .iter()
+            .any(|r| r.path == path || r.path.strip_suffix(".duration") == Some(path))
+    };
     for (n, node) in &manifest.nodes {
         for (e, props) in &node.publishers {
             let producers = node
@@ -82,6 +90,7 @@ pub fn graph_of(manifest: &Manifest) -> Graph {
                 Publisher {
                     name: format!("nodes.{n}.pub.{e}"),
                     source_latency_ms: props.source_latency.ms(),
+                    source_latency_unknown: read(&format!("nodes.{n}.pub.{e}.source_latency")),
                     producers,
                 },
             );
@@ -96,7 +105,10 @@ pub fn graph_of(manifest: &Manifest) -> Graph {
                     topic.external,
                     Some(ExternalSide::Pub | ExternalSide::Both)
                 ),
-                external_source_latency_ms: topic.source_latency.map(|d| d.as_millis_f64()),
+                external_source_latency_ms: topic.source_latency.ms(),
+                external_source_latency_unknown: read(&format!(
+                    "topics.{t}.external.source_latency"
+                )),
             },
         );
     }
@@ -207,7 +219,7 @@ impl ValidationRule for SourceLatencyForwarderRule {
                 let Some(p) = graph.publishers.get(&format!("{n}/{e}")) else {
                     continue;
                 };
-                if p.source_latency_ms.is_none() {
+                if p.source_latency_ms.is_none() && !p.source_latency_unknown {
                     continue;
                 }
                 if !p.producers.is_empty() && p.producers.iter().all(|x| x.producing.forwards()) {
@@ -339,6 +351,15 @@ mod tests {
             f[0].starts_with("publish-age-unbounded")
                 && f[0].contains("`topics./imu.external.source_latency`"),
             "{f:?}"
+        );
+        // v0.3.56: read from the launch tree, with none here: unknown, so
+        // neither judged against 0 nor named as missing.
+        assert!(rules(&t("{ side: pub, source_latency: 60 s / $(var rpm) + 5ms }")).is_empty());
+        assert!(
+            rules(&t(
+                "{ side: pub, source_latency: { duration: $(var sl) ms } }"
+            ))
+            .is_empty()
         );
     }
 
