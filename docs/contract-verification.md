@@ -168,8 +168,9 @@ invokes. Cross-scope rule ids, emitted from
 | `manifest-parse` | A contract file that could not be read at all. Counted and reported separately from the per-manifest tallies, because the file it names is absent from the index and would otherwise count as clean |
 | `consistency` | Topic/QoS/rate declarations agree across the scopes that declare the same topic (the in-crate no-op of the same id was removed in v0.1.38 — this is the only `consistency` rule) |
 | `latency-bound-overflow` | Cross-event chain budgets: a child scope's path budget must not exceed a matched ancestor path's budget (theory doc "Check 1") |
-| `chain-latency` | Topology-aware critical path over the merged dataflow DAG, including per-sink `max_transport` overrides (the local flat-sum rule is the standalone fallback) |
-| `chain-sampling-feasibility` | The derived route's sampling cost alone already meets the budget — structurally infeasible, so no priority assignment can fix it. Emitted before `chain-latency`, so the structural verdict reads first |
+| `chain-latency` | Topology-aware critical path over the merged dataflow DAG, including per-sink `max_transport` overrides (the local flat-sum rule is the standalone fallback). The route is the one the chain's `route:` selects (since v0.3.54): the latest by default, the earliest for `route: earliest` |
+| `chain-latest-route` | Info, on a `route: earliest` chain whose latest route is longer than its earliest: names the latest route and its total, so the slower full propagation stays visible beside the route the bound is judged on |
+| `chain-sampling-feasibility` | The derived (selected) route's sampling cost alone already meets the budget — structurally infeasible, so no priority assignment can fix it. Emitted before `chain-latency`, so the structural verdict reads first |
 | `jitter-feasibility` | An event chain's `max_jitter` is below the sampling jitter its derived route already carries (one whole period per clock boundary crossed) |
 | `sync-budget` | A `sync:` window wider than the path's own `max_latency` — a contradiction in the declaration, not a performance problem |
 | `causal-dag-global` | Cycles in the merged graph, including edges derived from launch-file remaps |

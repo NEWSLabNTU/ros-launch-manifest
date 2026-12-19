@@ -678,6 +678,52 @@ boundaries spend 133.3 ms before any callback runs and the ranking has
 the claim `chain-sampling-feasibility` and `ChainInfeasible` each make at
 their own layer.
 
+### Which route: `route:`
+
+An input can reach an output along several routes. Where the routes are
+**alternatives** (two paths that each read the input and each lead to the
+output, joined at a path without `sync:`, or ending at two publishers of
+the output), the output reflects the input as soon as the first route
+delivers, and every route has delivered by the last. The two are different
+requirements, and an event chain states which one its bound is (since
+v0.3.54):
+
+- **`route: latest`** (the default, and the reading before the key
+  existed) bounds the time until every route has delivered: the longest
+  route, `max` at every join and over the ends. This is the arithmetic of
+  the sections above.
+- **`route: earliest`** bounds the time until the first output that
+  reflects the input: the route that delivers first, `min` wherever
+  routes are alternatives and over the ends. A path with `sync:` emits
+  once per matched set, so it still waits for its slowest input under
+  either reading.
+
+$$L_{\text{earliest}} = \min_{r \in \text{routes}} L(r) \qquad L_{\text{latest}} = \max_{r \in \text{routes}} L(r)$$
+
+(with a `sync:` join contributing the `max` of its branches inside every
+route through it). The route set is the same under both readings: the
+routes from the chain's starts to its ends described above, with the
+fewest sampled reads where reads are needed (#47). Only the choice among
+them differs, so an earliest chain is never judged on a route the latest
+reading would not consider.
+
+Every chain verdict reads the selected route: `chain-latency` its total,
+`chain-sampling-feasibility` and `jitter-feasibility` its sampling cost,
+and the scheduling derivation (`derive::resolve_chains`) ranks its paths,
+so on an earliest chain only the first route's members are shaped for its
+deadline. The other routes still exist: a consumer that judges an earliest
+chain reports its latest route beside it, the route and its total, as
+`chain-latest-route` (info), so a slower full propagation stays visible.
+
+Example (Autoware 2.1.0, autoware-contract #119): a velocity limit on
+`/planning/scenario_planning/max_velocity` is read by the behavior path
+planner on its 10 Hz tick, whose route runs through every planning stage
+to `/planning/trajectory` (290 ms), and by the velocity smoother when the
+next trajectory arrives (100 ms wait + 15 ms + 10 ms validator = 125 ms).
+The first trajectory that obeys the limit is the smoother's; the
+requirement is `route: earliest` and is judged at 125 ms, and the 290 ms
+replanned route is reported for information.
+
 ## Derived Quantities
 
 A contract states **facts** (what the code does) and **requirements** (what

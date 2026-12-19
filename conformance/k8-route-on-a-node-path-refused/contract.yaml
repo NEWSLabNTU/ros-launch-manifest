@@ -1,0 +1,8 @@
+# Register K8 (since v0.3.54): `route:` selects one of an event chain's
+# routes. A node path is one callback with one route, so the key is refused
+# there.
+nodes:
+  n:
+    sub: { in: {} }
+    pub: { out: {} }
+    paths: { main: { trigger: { input: [in] }, output: [out], max_latency: 5ms, route: earliest } }

@@ -1160,6 +1160,12 @@ pub const FIELDS: &[Field] = &[
         Kind::Requirement,
         "Permitted variation in this path's latency.",
     ),
+    live(
+        "route",
+        Context::Path,
+        Kind::Requirement,
+        "Event chains: which route the chain's bounds are judged on (since v0.3.54), `latest` (the default) or `earliest`. Where several routes lead from the input to the output as alternatives, `latest` bounds the time until every route has delivered (the longest route) and `earliest` the time until the first output reflecting the input (the shortest; a `sync:` path still waits for its slowest input). `max_latency`, `max_jitter`, `chain-latency`, `chain-sampling-feasibility`, `jitter-feasibility` and the derived scheduling chain all read the route it selects; a consumer reports the latest route beside an earliest one it judges (`chain-latest-route`, info). Refused on a node path.",
+    ),
     deprecated(
         "min_latency",
         Context::Path,
@@ -2458,6 +2464,7 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Manifest, "deviations", "0.3.32"),
     (Context::Endpoint, "sampled", "0.3.32"),
     (Context::Path, "reads", "0.3.50"),
+    (Context::Path, "route", "0.3.54"),
     (Context::Endpoint, "fault_reaction", "0.3.32"),
     (Context::SrvEndpoint, "arrival_curve", "0.3.32"),
     (Context::ArrivalCurve, "min_interarrival", "0.3.32"),

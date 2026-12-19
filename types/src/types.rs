@@ -2208,9 +2208,55 @@ pub struct PathDecl {
     /// names is read by the node's timer paths, as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
+    /// Event chains: which of the chain's routes its bounds are judged on
+    /// (since v0.3.54). `None` is [`ChainRoute::Latest`], the reading
+    /// before the key existed. Refused on a node path, which is one
+    /// callback and has one route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ChainRoute>,
+}
+
+/// Which route of an event chain its `max_latency`, `max_jitter` and the
+/// derived chain are judged on (since v0.3.54).
+///
+/// An input reaches an output along every route the graph has between them.
+/// Where the routes are alternatives (two paths that each read the input
+/// and each lead to the output, with no `sync:` joining them), the output
+/// first reflects the input along the EARLIEST route, and every route has
+/// carried it by the LATEST. Where they join at a `sync:` path, that path
+/// waits for its matched set, so it takes its slowest input under either
+/// reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChainRoute {
+    /// The bound holds for the last route to deliver: every route from the
+    /// input has reached the output (the longest route, max at every
+    /// join). The default.
+    #[default]
+    Latest,
+    /// The bound holds for the first output that reflects the input: the
+    /// route that delivers first (the shortest route, min wherever routes
+    /// are alternatives, max at a `sync:` join).
+    Earliest,
+}
+
+impl ChainRoute {
+    /// The spelling a contract writes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChainRoute::Latest => "latest",
+            ChainRoute::Earliest => "earliest",
+        }
+    }
 }
 
 impl PathDecl {
+    /// The route an event chain is judged on: [`ChainRoute::Latest`] unless
+    /// `route:` says otherwise.
+    pub fn chain_route(&self) -> ChainRoute {
+        self.route.unwrap_or_default()
+    }
+
     /// Whether the path resamples: a timer reading a cache, or a `sync:`
     /// path emitting one output per matched set. Its outputs do not
     /// correspond to its inputs message for message, so a loss upstream is

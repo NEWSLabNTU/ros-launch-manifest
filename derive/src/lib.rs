@@ -348,10 +348,13 @@ fn chains_from_view(
         }
         let subtree = graph::subtree_scopes(view, &sp.scope);
         let sg = graph::subgraph_for_scope_path(&graph, subtree, &sp.inputs, &sp.outputs);
+        // `route:` (since v0.3.54): an earliest chain is derived on the
+        // route that delivers first, so only that route's paths are ranked
+        // for it.
         let routed = if is_loop {
-            graph::loop_path(&sg)
+            graph::loop_path(&sg, sp.route)
         } else {
-            graph::critical_path(&sg)
+            graph::critical_path(&sg, sp.route)
         };
         let route = match routed {
             Ok(route) => route,

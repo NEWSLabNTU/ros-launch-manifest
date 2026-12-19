@@ -96,6 +96,14 @@ The fan-in case is therefore *conservative*: correct, not tight. It is kept
 because the requirement is per route (contract-semantics 4.3), and a route
 names one branch.
 
+Since v0.3.54 (register K37) the chain says which bound it states. Under
+`route: latest` (the default) t₁ is the time every branch has delivered,
+and (b)'s max_j B_j + L(P) is that bound, tight. Under `route: earliest`
+t₁ is the first reflecting output, and the derivation takes (b)'s
+min_j B_j + L(P), tight too; at a `sync:` path (a) holds under both. The
+same choice applies where the branches end at two publishers of the
+chain's output: max over the ends for latest, min for earliest.
+
 ## Theorem 4: rate propagation
 
 *Statement.* Over any interval [0, τ), the number of activations of an

@@ -2472,6 +2472,12 @@ pub struct PathContract {
     /// names is read by its node's timer paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
+    /// Event chains: the route the chain's bounds are judged on (contract
+    /// `route:`, since v0.3.54). `None` is [`ChainRoute::Latest`], the
+    /// reading of a model written before the field existed. Node paths
+    /// carry `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ChainRoute>,
     /// What a missed deadline means for this path (phase 67): how many are
     /// tolerated, and what to do about one.
     ///
@@ -2532,6 +2538,19 @@ pub enum SyncPolicy {
     Approximate,
     /// Collect until the timeout, then publish the partial set.
     TimeoutAny,
+}
+
+/// Which route of an event chain its bounds are judged on (contract
+/// `route:`, since v0.3.54). Mirrors the contract crate's closed set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChainRoute {
+    /// Every route has delivered: the longest route. The default.
+    #[default]
+    Latest,
+    /// The first output reflecting the input: the route that delivers
+    /// first (a `sync:` join still waits for its slowest input).
+    Earliest,
 }
 
 /// Per-topic channel contract.

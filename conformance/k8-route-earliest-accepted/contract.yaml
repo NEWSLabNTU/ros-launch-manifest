@@ -1,0 +1,18 @@
+# Register K8 (since v0.3.54): an event chain states which of its routes its
+# bound is judged on. `route: earliest` is the first output that reflects the
+# input; `latest`, the default, every route delivered. A consumer that
+# derives the routes judges the selected one; the key changes nothing a
+# single manifest's rules judge.
+nodes:
+  fast: { sub: { in: {} }, pub: { a: {} }, paths: { main: { trigger: { input: [in] }, output: [a], max_latency: 5ms } } }
+  slow: { sub: { in: {} }, pub: { b: {} }, paths: { main: { trigger: { input: [in] }, output: [b], max_latency: 40ms } } }
+topics:
+  /in: { type: std_msgs/msg/Float64, external: pub, sub: [fast/in, slow/in] }
+  /a: { type: std_msgs/msg/Float64, external: sub, pub: [fast/a] }
+  /b: { type: std_msgs/msg/Float64, external: sub, pub: [slow/b] }
+event_chains:
+  in_to_a:
+    trigger: { input: [/in] }
+    output: [/a]
+    route: earliest
+    max_latency: 50ms

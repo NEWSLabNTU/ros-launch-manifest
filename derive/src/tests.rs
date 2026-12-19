@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 
 use ros_launch_manifest_model::{
-    Contracts, NodeInstance, PathContract, PubContract, ScopeInfo, SrvContract, Structure,
-    SubContract, SystemModel, TopicContract, TopicWiring,
+    ChainRoute, Contracts, NodeInstance, PathContract, PubContract, ScopeInfo, SrvContract,
+    Structure, SubContract, SystemModel, TopicContract, TopicWiring,
 };
 use ros_launch_manifest_sched::{
     ChainElement, ConcurrencyContract, Criticality, EffectiveTrigger, ElementRole, MapperMiss,
@@ -1068,7 +1068,7 @@ fn a_fork_join_route_is_the_slowest_branch() {
         &[s("/sensor/raw")],
         &[s("/p/fused_objects")],
     );
-    let route = graph::critical_path(&sg).expect("fork-join has a route");
+    let route = graph::critical_path(&sg, ChainRoute::Latest).expect("fork-join has a route");
     assert_eq!(route.total_ms, 70.0);
     assert_eq!(route.sampling_cost_ms, 0.0);
 }
@@ -1144,7 +1144,9 @@ fn each_subscriber_transport_is_charged_on_its_own_edge() {
             &[s("/sensor/raw")],
             &[s(sink)],
         );
-        graph::critical_path(&sg).expect("a route").total_ms
+        graph::critical_path(&sg, ChainRoute::Latest)
+            .expect("a route")
+            .total_ms
     };
     assert_eq!(
         total("/p/fast"),
@@ -1191,7 +1193,7 @@ fn a_chain_starts_at_a_path_that_reads_its_input_and_ends_at_one_that_publishes_
     );
     assert!(sg.source_paths.contains(&(s("/c/gate"), Some(s("status")))));
     assert!(!sg.sink_paths.contains(&(s("/c/gate"), Some(s("status")))));
-    let route = graph::critical_path(&sg).expect("a route");
+    let route = graph::critical_path(&sg, ChainRoute::Latest).expect("a route");
     assert_eq!(
         route.vertices,
         vec![
@@ -1231,7 +1233,7 @@ fn a_path_the_input_does_not_trigger_does_not_start_the_route() {
         &[s("/a")],
         &[s("/p/out")],
     );
-    let route = graph::critical_path(&sg).expect("a route");
+    let route = graph::critical_path(&sg, ChainRoute::Latest).expect("a route");
     assert_eq!(route.total_ms, 3.0, "on_a, not on_b's 40 ms");
     assert_eq!(route.vertices, vec![(s("/p/fuse"), Some(s("on_a")))]);
 }
@@ -1695,4 +1697,87 @@ fn an_algebraic_loop_is_refused_naming_its_cycle() {
         report.chains_skipped[0].cycles,
         vec![vec![s("/a/fwd"), s("/b/back")]]
     );
+}
+
+/// `route:` (since v0.3.54). The input reaches the output two ways, as
+/// alternatives: a fast path (5 ms) and a slow one (40 ms), each publishing
+/// a topic the forwarding path is triggered by (10 ms, no `sync:`). The
+/// latest route, the default, is the slow one, 50 ms; the earliest is the
+/// fast one, 15 ms, and only its paths are on the derived chain.
+#[test]
+fn an_earliest_chain_is_judged_and_derived_on_the_route_that_delivers_first() {
+    let build = |route: Option<ChainRoute>, sync: bool| {
+        let mut model = Model::new(&[("/p", None)])
+            .node("/p/fast", "/p", None)
+            .node("/p/slow", "/p", None)
+            .node("/p/sink", "/p", None)
+            .input("/p/fast", "main", &["in"], &["a"], Some(5.0))
+            .input("/p/slow", "main", &["in"], &["b"], Some(40.0))
+            .input("/p/sink", "fwd", &["a", "b"], &["out"], Some(10.0))
+            .topic("/in", &[], &["/p/fast/in", "/p/slow/in"])
+            .topic("/p/a", &["/p/fast/a"], &["/p/sink/a"])
+            .topic("/p/b", &["/p/slow/b"], &["/p/sink/b"])
+            .topic("/p/out", &["/p/sink/out"], &[])
+            .scope_path("/p", "in_to_out", &["/in"], &["/p/out"], Some(20.0))
+            .done();
+        model
+            .contracts
+            .event_chains
+            .get_mut("/p/in_to_out")
+            .expect("the chain")
+            .route = route;
+        if sync {
+            model
+                .contracts
+                .node_paths
+                .get_mut("/p/sink/fwd")
+                .expect("the join")
+                .sync = Some(ros_launch_manifest_model::SyncContract {
+                policy: ros_launch_manifest_model::SyncPolicy::Approximate,
+                max_interval_ms: Some(50.0),
+                timeout_ms: None,
+            });
+        }
+        model
+    };
+    let total = |model: &SystemModel| {
+        let view = view::ModelView::from_model(model);
+        let graph = graph::build_global_graph(&view);
+        let sg = graph::subgraph_for_scope_path(
+            &graph,
+            graph::subtree_scopes(&view, "/p"),
+            &[s("/in")],
+            &[s("/p/out")],
+        );
+        let route = view.event_chains[0].route;
+        graph::critical_path(&sg, route).expect("a route")
+    };
+
+    let latest = total(&build(None, false));
+    assert_eq!(latest.total_ms, 50.0, "absent is latest");
+    assert_eq!(
+        total(&build(Some(ChainRoute::Latest), false)).total_ms,
+        50.0
+    );
+
+    let model = build(Some(ChainRoute::Earliest), false);
+    let earliest = total(&model);
+    assert_eq!(earliest.total_ms, 15.0);
+    assert_eq!(
+        earliest.vertices,
+        vec![
+            (s("/p/fast"), Some(s("main"))),
+            (s("/p/sink"), Some(s("fwd")))
+        ]
+    );
+    let chains = resolve_chains(&model, &DeriveFacts::default());
+    assert_eq!(
+        chains[0].elements,
+        vec![segment(&[("/p/fast", "main"), ("/p/sink", "fwd")])]
+    );
+
+    // A `sync:` join waits for its matched set: the slow input counts
+    // under either reading.
+    let synced = total(&build(Some(ChainRoute::Earliest), true));
+    assert_eq!(synced.total_ms, 50.0);
 }

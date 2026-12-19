@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ros_launch_manifest_model::{PathContract, SystemModel};
+use ros_launch_manifest_model::{ChainRoute, PathContract, SystemModel};
 use ros_launch_manifest_sched::{ConcurrencyContract, Criticality, EffectiveTrigger, MapperMiss};
 
 /// One declared node path with its facts resolved from the model.
@@ -45,6 +45,9 @@ pub(crate) struct PathFacts {
     /// Endpoint refs of the sampled subscriptions the path reads (design
     /// issue 65).
     pub reads: Vec<String>,
+    /// The path states `sync:`: it waits for a matched set of its inputs,
+    /// so it takes its slowest input even on an earliest route.
+    pub sync: bool,
 }
 
 impl PathFacts {
@@ -241,6 +244,8 @@ pub(crate) struct EventChainView {
     /// Topic FQNs.
     pub outputs: Vec<String>,
     pub max_latency_ms: Option<f64>,
+    /// The route the bound is judged on (contract `route:`, since v0.3.54).
+    pub route: ChainRoute,
 }
 
 /// The model as the derivation walks it.
@@ -353,6 +358,7 @@ impl ModelView {
                     inputs: pc.input.clone(),
                     outputs: pc.output.clone(),
                     max_latency_ms: pc.max_latency_ms,
+                    route: pc.route.unwrap_or_default(),
                 })
             })
             .collect();
@@ -378,6 +384,7 @@ fn path_facts(name: &str, pc: &PathContract) -> PathFacts {
         timer_jitter_ms: pc.timer_jitter_ms,
         miss: pc.miss.clone(),
         reads: pc.reads.clone(),
+        sync: pc.sync.is_some(),
     }
 }
 

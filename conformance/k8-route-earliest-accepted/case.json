@@ -1,0 +1,1 @@
+{ "register": "K8", "rules": ["manifest-parse", "chain-latency"], "expect": [] }

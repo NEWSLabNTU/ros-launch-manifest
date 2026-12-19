@@ -1,0 +1,8 @@
+# Register K8 (since v0.3.54): `route:` is `earliest` or `latest`; any other
+# word is refused, naming the two.
+event_chains:
+  c:
+    trigger: { input: [/in] }
+    output: [/out]
+    route: shortest
+    max_latency: 50ms

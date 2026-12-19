@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::view::{ModelView, NodeView, split_endpoint_ref};
+use ros_launch_manifest_model::ChainRoute;
 
 /// A directed edge: one publisher endpoint to one subscriber endpoint over
 /// one topic. Several may join the same pair of nodes.
@@ -614,7 +615,7 @@ fn between_ends(
 /// element; a loop made of triggering hops alone is a release cycle, an
 /// algebraic loop, and is refused before this runs. Among the routes, the
 /// ones with the fewest reads are kept, as for a chain that crosses a read.
-pub(crate) fn loop_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure> {
+pub(crate) fn loop_path(sg: &Subgraph, route: ChainRoute) -> Result<CriticalPath, RouteFailure> {
     if sg.stimulus_paths.is_empty() {
         return Err(RouteFailure::NoEndpoints);
     }
@@ -669,13 +670,14 @@ pub(crate) fn loop_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure> {
             .view
             .node(fqn)
             .map_or(0.0, |node| node.traversal_latency_ms(path.as_deref()));
+        let sync = synchronises(sg, &vertices[v]);
         let mut best: Option<(f64, usize)> = None;
         for &(pred, transport) in &incoming[v] {
             let Some(pred_lat) = latency[pred] else {
                 continue;
             };
             let candidate = pred_lat + transport;
-            if best.is_none_or(|(b, _)| candidate > b) {
+            if best.is_none_or(|(b, _)| replaces(route, sync, candidate, b)) {
                 best = Some((candidate, pred));
             }
         }
@@ -688,7 +690,7 @@ pub(crate) fn loop_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure> {
         .iter()
         .filter_map(|&v| latency[v].map(|l| (v, l)))
         .fold(None, |acc: Option<(usize, f64)>, (v, l)| match acc {
-            Some((_, b)) if b >= l => acc,
+            Some((_, b)) if !replaces(route, false, l, b) => acc,
             _ => Some((v, l)),
         })
         .ok_or(RouteFailure::NoRoute)?;
@@ -749,10 +751,43 @@ fn topo_sort(n: usize, edges: &[(usize, usize, f64)]) -> Option<Vec<usize>> {
     (order.len() == n).then_some(order)
 }
 
-/// The worst-case (longest) route from any source to any sink, by forward
-/// DP over the path graph. Series hops sum; at a join only the slowest
-/// branch counts; state edges carry nothing.
-pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure> {
+/// Whether a path waits for a matched set of its inputs (`sync:`), so that
+/// it takes its slowest input whichever route a chain is judged on.
+fn synchronises(sg: &Subgraph, v: &PathVertex) -> bool {
+    let (fqn, path) = v;
+    path.as_deref().is_some_and(|p| {
+        sg.graph
+            .view
+            .node(fqn)
+            .and_then(|n| n.paths.get(p))
+            .is_some_and(|f| f.sync)
+    })
+}
+
+/// Whether `candidate` replaces `best` as a vertex's arrival: the later
+/// one on a latest route, and at a `sync:` path, which waits for its
+/// matched set; the earlier one on an earliest route, where the incoming
+/// routes are alternatives and the first to arrive releases the path.
+fn replaces(route: ChainRoute, sync: bool, candidate: f64, best: f64) -> bool {
+    match route {
+        ChainRoute::Latest => candidate > best,
+        ChainRoute::Earliest if sync => candidate > best,
+        ChainRoute::Earliest => candidate < best,
+    }
+}
+
+/// The route a chain is judged on (`route:`, since v0.3.54) from any
+/// source to any sink, by forward DP over the path graph. Series hops sum;
+/// state edges carry nothing. On a latest route (the default) only the
+/// slowest branch counts at a join and the latest end is the route's: the
+/// worst case over every route. On an earliest route the first arrival
+/// counts where routes are alternatives, the slowest at a `sync:` path,
+/// and the earliest end is the route's: the first output that reflects the
+/// input.
+pub(crate) fn critical_path(
+    sg: &Subgraph,
+    route: ChainRoute,
+) -> Result<CriticalPath, RouteFailure> {
     if sg.sources.is_empty() || sg.sinks.is_empty() {
         return Err(RouteFailure::NoEndpoints);
     }
@@ -791,15 +826,17 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
         // A source may start the route but must not truncate one: when the
         // input's publisher is also inside the subtree, its subscriber is a
         // source too, and "nothing upstream" would drop the hop that
-        // produced its data. A source takes the larger of "start here" and
-        // "arrive from upstream".
+        // produced its data. On a latest route a source takes the larger of
+        // "start here" and "arrive from upstream"; on an earliest route the
+        // smaller, since the input reaches it both ways.
+        let sync = synchronises(sg, &vertices[v]);
         let mut best: Option<(f64, usize)> = None;
         for &(pred, transport) in &incoming[v] {
             let Some(pred_lat) = latency[pred] else {
                 continue;
             };
             let candidate = pred_lat + transport;
-            if best.is_none_or(|(b, _)| candidate > b) {
+            if best.is_none_or(|(b, _)| replaces(route, sync, candidate, b)) {
                 best = Some((candidate, pred));
             }
         }
@@ -809,10 +846,15 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
                 prev[v] = Some(pred);
             }
             (Some((arrival, pred)), true) => {
-                // `>=`: an arrival that adds nothing (from the stimulus, at
-                // no transport) still joins the route, so the stimulus
-                // stays on it and is ranked.
-                if arrival + cost >= cost {
+                // `>=` / `<=`: an arrival that adds nothing (from the
+                // stimulus, at no transport) still joins the route, so the
+                // stimulus stays on it and is ranked.
+                let joins = match route {
+                    ChainRoute::Latest => arrival + cost >= cost,
+                    ChainRoute::Earliest if sync => arrival + cost >= cost,
+                    ChainRoute::Earliest => arrival + cost <= cost,
+                };
+                if joins {
                     latency[v] = Some(arrival + cost);
                     prev[v] = Some(pred);
                 } else {
@@ -832,7 +874,7 @@ pub(crate) fn critical_path(sg: &Subgraph) -> Result<CriticalPath, RouteFailure>
         let Some(lat) = latency[v] else {
             continue;
         };
-        if best_sink.is_none_or(|(_, b)| lat > b) {
+        if best_sink.is_none_or(|(_, b)| replaces(route, false, lat, b)) {
             best_sink = Some((v, lat));
         }
     }

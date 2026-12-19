@@ -4253,6 +4253,14 @@ fn parse_paths(
         if node && !v["drop"].is_badvalue() {
             return Err(field_err(&path_ctx, "drop", NODE_PATH_DROP_REMOVED));
         }
+        if node && !v["route"].is_badvalue() {
+            return Err(field_err(
+                &path_ctx,
+                "route",
+                "`route:` says which route of an EVENT CHAIN its bound is judged on; a node \
+                 path is one callback, with one route",
+            ));
+        }
         if !node && !v["reads"].is_badvalue() {
             return Err(field_err(
                 &path_ctx,
@@ -4338,6 +4346,7 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
         },
         timer_rate_unread,
         reads: yaml_string_list(yaml, "reads", ctx)?,
+        route: parse_chain_route(yaml, ctx)?,
     };
 
     // Vocabulary v2 §2: sync only meaningful with an input trigger with
@@ -4357,6 +4366,24 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
     }
 
     Ok(path)
+}
+
+/// `route:` of an event chain (since v0.3.54): `earliest` or `latest`.
+fn parse_chain_route(yaml: &Yaml, ctx: &str) -> Result<Option<ChainRoute>, ParseError> {
+    match yaml_string(yaml, "route", ctx)?.as_deref() {
+        None => Ok(None),
+        Some("latest") => Ok(Some(ChainRoute::Latest)),
+        Some("earliest") => Ok(Some(ChainRoute::Earliest)),
+        Some(other) => Err(field_err(
+            ctx,
+            "route",
+            &format!(
+                "`route: {other}` is not a route: write `earliest` (the bound holds for the \
+                 first output that reflects the input, the route that delivers first) or \
+                 `latest` (every route has delivered, the default)"
+            ),
+        )),
+    }
 }
 
 // ── Trigger ──

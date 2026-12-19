@@ -2193,6 +2193,28 @@ warnings, all cross-scope:
   declared bound. This is the half of the jitter requirement that needs no
   best-case fact; the other half needs `min_latency` and is
   `jitter-range`.
+- **`chain-latest-route`** (info) — on a `route: earliest` chain, the
+  latest route and its total when it is longer than the earliest one.
+
+**Which route** (`route:`, since v0.3.54). Where the input reaches the
+output along alternative routes, `route: latest` (the default) judges the
+route that delivers last, every route having carried the input, and
+`route: earliest` the route that delivers first, the first output that
+reflects the input: `min` instead of `max` where routes are alternatives
+and over the ends, while a `sync:` path still waits for its slowest input.
+The three rules above and the derived scheduling chain all read the
+selected route. A requirement about the first output that obeys a new
+input (a velocity limit, a mode request) is `earliest`; one about the
+whole system having taken it in is `latest`:
+
+```yaml
+event_chains:
+  velocity_limit_to_trajectory:
+    trigger: { input: [/planning/scenario_planning/max_velocity] }
+    output: [/planning/trajectory]
+    route: earliest          # the first trajectory that obeys the limit
+    max_latency: 100ms
+```
 
 **`chains:`/`segments:` were removed** (phase 68 W4). A written route
 was a second copy of the graph, and the `chain-link` rule existed
@@ -2975,7 +2997,8 @@ across manifest files. The ones that bear on this document:
 | `manifest-parse` | A contract file that could not be read at all. Counted and reported separately from the per-manifest tallies, because the file it names is absent from the index and would otherwise count as clean | Error |
 | `consistency` | Same resolved topic/service has conflicting `type:`, `rate:`, topic-level `qos:`, `lossless:` or `depends_on:` across scopes; or an `external_topics:` `type:` contradicting the internal `topics:` one | Error |
 | `latency-bound-overflow` | Descendant path bound exceeds a matched ancestor path bound (part > whole) | Error |
-| `chain-latency` | An event chain's DERIVED route total (critical path, `max` over fork-join branches) exceeds its declared `max_latency`; supersedes the per-manifest flat sum where a route was traced | Warning |
+| `chain-latency` | An event chain's DERIVED route total (critical path, `max` over fork-join branches; under `route: earliest`, `min` over alternative routes) exceeds its declared `max_latency`; supersedes the per-manifest flat sum where a route was traced | Warning |
+| `chain-latest-route` | A `route: earliest` chain's latest route, named with its total, where it is longer than the route the bound is judged on | Info |
 | `chain-sampling-feasibility` | An event chain's sampling cost (clock boundaries alone) already meets or exceeds its bound — structurally infeasible, no scheduling assignment can fix it. Emitted before `chain-latency` | Warning |
 | `jitter-feasibility` | An event chain's declared `max_jitter` is below the sampling jitter its route already carries — one whole period per clock boundary crossed | Warning |
 | `sync-budget` | A `sync:` window wider than the path's own `max_latency` — the synchroniser may wait that long before the callback starts | Warning |
