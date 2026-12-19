@@ -131,17 +131,21 @@ impl PublishAge {
         PublishAge::Unbounded(BTreeSet::from([m]))
     }
 
-    /// The worse of two candidates: unknown over unbounded over bounded,
-    /// missing facts joined.
+    /// The worse of two candidates: unbounded over unknown over bounded,
+    /// missing facts joined. A named missing fact outranks a publisher the
+    /// graph does not hold, so a gap the author can fill is never hidden
+    /// behind one this graph cannot judge.
     fn worst(self, other: Self) -> Self {
         use PublishAge::*;
         match (self, other) {
-            (Unknown, _) | (_, Unknown) => Unknown,
             (Unbounded(mut a), Unbounded(b)) => {
                 a.extend(b);
                 Unbounded(a)
             }
-            (m @ Unbounded(_), Bounded(_)) | (Bounded(_), m @ Unbounded(_)) => m,
+            (m @ Unbounded(_), Bounded(_) | Unknown) | (Bounded(_) | Unknown, m @ Unbounded(_)) => {
+                m
+            }
+            (Unknown, _) | (_, Unknown) => Unknown,
             (Bounded(a), Bounded(b)) => Bounded(a.max(b)),
         }
     }
@@ -154,9 +158,9 @@ impl PublishAge {
     fn plus(self, term: Result<f64, Missing>) -> Self {
         use PublishAge::*;
         match (self, term) {
-            (Unknown, _) => Unknown,
+            (Unknown, Ok(_)) => Unknown,
+            (Unknown | Bounded(_), Err(m)) => Self::missing(m),
             (Bounded(a), Ok(t)) => Bounded(a + t),
-            (Bounded(_), Err(m)) => Self::missing(m),
             (u @ Unbounded(_), Ok(_)) => u,
             (Unbounded(mut s), Err(m)) => {
                 s.insert(m);
@@ -184,7 +188,7 @@ impl Graph {
         Walk {
             graph: self,
             memo: BTreeMap::new(),
-            on_path: BTreeSet::new(),
+            on_path: Vec::new(),
         }
         .topic(topic)
     }
@@ -194,7 +198,7 @@ impl Graph {
         Walker(Walk {
             graph: self,
             memo: BTreeMap::new(),
-            on_path: BTreeSet::new(),
+            on_path: Vec::new(),
         })
     }
 }
@@ -211,7 +215,9 @@ impl Walker<'_> {
 struct Walk<'g> {
     graph: &'g Graph,
     memo: BTreeMap<String, PublishAge>,
-    on_path: BTreeSet<String>,
+    /// The topics being walked, in walk order: a cycle is the stack's tail
+    /// from where its topic was entered.
+    on_path: Vec<String>,
 }
 
 impl Walk<'_> {
@@ -222,9 +228,13 @@ impl Walk<'_> {
         let Some(topic) = self.graph.topics.get(name) else {
             return PublishAge::Unknown;
         };
-        if !self.on_path.insert(name.to_string()) {
-            return PublishAge::missing(Missing::Cycle(name.to_string()));
+        if let Some(at) = self.on_path.iter().position(|t| t == name) {
+            // Name the cycle by its least topic, so the report does not
+            // depend on which topic the walk queried first.
+            let least = self.on_path[at..].iter().min().map_or(name, String::as_str);
+            return PublishAge::missing(Missing::Cycle(least.to_string()));
         }
+        self.on_path.push(name.to_string());
         let mut ages = Vec::new();
         if topic.external_pub {
             ages.push(match topic.external_source_latency_ms {
@@ -238,7 +248,7 @@ impl Walk<'_> {
                 None => PublishAge::Unknown,
             });
         }
-        self.on_path.remove(name);
+        self.on_path.pop();
         let age = PublishAge::worst_of(ages).unwrap_or(PublishAge::Unknown);
         self.memo.insert(name.to_string(), age.clone());
         age
@@ -390,5 +400,45 @@ mod tests {
             g.publish_age("/out"),
             PublishAge::Unbounded(m) if m.contains(&Missing::Cycle("/out".into()))
         ));
+    }
+
+    #[test]
+    fn a_cycle_is_named_by_its_least_topic_whichever_is_queried_first() {
+        let cyclic = || {
+            let mut g = chain(Some(2.0));
+            g.topics.get_mut("/raw").unwrap().publishers = vec!["relay".into()];
+            g.publishers.get_mut("relay").unwrap().producers[0].producing =
+                Producing::Input(vec![input("relay.in", "/out", Some(2.0))]);
+            g.topics.get_mut("/out").unwrap().publishers = vec!["relay".into()];
+            g
+        };
+        let named = |age: PublishAge| match age {
+            PublishAge::Unbounded(m) => m
+                .into_iter()
+                .filter_map(|m| match m {
+                    Missing::Cycle(t) => Some(t),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        let from_out = named(cyclic().publish_age("/out"));
+        let from_raw = named(cyclic().publish_age("/raw"));
+        assert_eq!(from_out, from_raw);
+        assert_eq!(from_out, ["/out".to_string()]);
+    }
+
+    #[test]
+    fn a_named_gap_is_reported_beside_a_publisher_the_graph_does_not_hold() {
+        let mut g = chain(None);
+        g.topics
+            .get_mut("/raw")
+            .unwrap()
+            .publishers
+            .push("elsewhere".into());
+        assert_eq!(
+            g.publish_age("/out"),
+            PublishAge::Unbounded(BTreeSet::from([Missing::SourceLatency("drv".into())]))
+        );
     }
 }

@@ -17,8 +17,10 @@
 //! - `source-latency-forwarder` (error): `source_latency` on a publisher
 //!   whose producing paths all copy an input's stamp, where no age starts.
 //!
-//! A publisher declared in another manifest makes the bound unknown here,
-//! and nothing is reported: the launch tree's model is where it is judged.
+//! A publisher declared in another manifest makes the bound unknown here:
+//! no `publish-age-exceeds` is reported, since the launch tree's model is
+//! where the bound is judged. A missing fact this manifest could state is
+//! still reported, even beside such a publisher.
 
 use super::{ValidationRule, endpoint_topic::topic_for_sub};
 use crate::{CheckContext, graph::DataflowGraph};

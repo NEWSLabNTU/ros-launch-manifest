@@ -35,6 +35,12 @@ aperiodic path stamps its own output). An origin states `source_latency`;
 without it a timer or once origin's publish age is its path's
 `max_latency`, and an aperiodic or external one's is unbounded, named.
 
+A named missing fact outranks a publisher the walk's graph does not hold,
+so `publish-age-unbounded` still names a gap the author can fill when
+another publisher of the topic is declared elsewhere. A stamp copied around
+a cycle is named by the cycle's least topic, whichever topic was queried
+first.
+
 What each consumer does at its bump:
 - play_launch: build the model's new fields; call `derive::publish_ages`
   on the resolved model and report each `finding()` (its timing engine may
