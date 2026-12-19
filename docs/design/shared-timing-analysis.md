@@ -1,5 +1,9 @@
 # Shared timing analysis: what rlm owns, and what each realizer owns
 
+**Revision proposed (2026-12-19): the analysis engine and the meaning of the run-time checks move to
+play_launch (section 12, questions 10 to 13). That revision needs both realizers' sign-off again; until it
+has it, sections 2 to 9 stand as signed.**
+
 **Status (2026-12-12): questions 1 to 9 signed off by both realizers. Joint note between nano-ros and
 play_launch; nothing implemented.**
 Sign-off: each realizer's maintainer reviews it, and a sign-off counts only once the user approves it in
@@ -42,11 +46,11 @@ RFC-0151 names five levels after rustc's:
 | --- | --- | --- |
 | L0 grammar, L1 `SystemModel` | rlm | as today |
 | L2 Timing IR: per entity its release (period or minimum separation, jitter), deadline, cost with evidence; paths, chains, the topic graph | rlm, a new shared type | holds no executor and no kernel |
-| Response-time arithmetic, chain composition, queue backlog | rlm `sched::rta` | pure arithmetic over a task set (host-model §5.7) |
+| Response-time arithmetic, chain composition, queue backlog | rlm `sched::rta`; **play_launch under the section 12 revision** | pure arithmetic over a task set (host-model §5.7) |
 | `Diagnostic` and origins | rlm, already: `ros_launch_manifest_check::Diagnostic` | play_launch uses it directly; only nano-ros's own (RFC-0129) type moves onto it |
 | Guarantee vocabulary (`SourceKind`, `BudgetLevel`) | rlm, extended | a bound must read the same on both runtimes |
 | Target-fact term list | rlm | what the arithmetic needs from a platform (section 4) |
-| View file formats: HTML report, Perfetto tracks, DOT, AMALTHEA | rlm | writers over L2 and the results |
+| View file formats: HTML report, Perfetto tracks, DOT, AMALTHEA | rlm; **play_launch under the section 12 revision** | writers over L2 and the results |
 | Pass manager and driver | each realizer | cheap to own twice, costly to coordinate |
 | L3 Dispatch IR and L4 Realized IR | each realizer | nano-ros: static executor, levels and ranks, kernel and executor servers, tick, interrupts. play_launch: threads, containers, `SCHED_FIFO`, the fair server, PREEMPT_RT |
 | Task-set builder and platform terms | each realizer | play_launch: `ros_launch_resolve::ros::sched_rta`; nano-ros: its RTOS passes |
@@ -319,6 +323,55 @@ affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
    backend; rlm carries only the term and its premise. A lock a realizer cannot see is one `Absent` premise per
    verdict, not a listed resource (11.1). Proposed: yes, as section 4 does for platform terms.
 
+## 12. Revision: the analysis engine moves to play_launch (proposed by nano-ros, 2026-12-19)
+
+The user ruled on 2026-12-19, in the nano-ros session, that the timing analysis and the run-time checks are
+implemented in play_launch. This replaces the destination of the arithmetic and the view writers in section 2
+(rlm `sched::rta`, rlm view writers) and keeps everything else in this note: the L1 and L2 types, the
+interface of section 3, the term list and premises of section 4, the vocabulary of section 5, the diagnostics
+of section 6, and section 11.
+
+### 12.1 Who owns what, revised
+
+| Piece | Owner | Why |
+| --- | --- | --- |
+| Grammar, `SystemModel` (L1), Timing IR (L2) as a shared type | rlm | the language and its data, unchanged |
+| Static contract checks (`rate-hierarchy`, `link-exceeds-latency`, `outage-aperiodic`, ...) | rlm | they read the contract alone |
+| `Diagnostic` and origins, the guarantee vocabulary, the target-fact term list (`Term`, `Premise`) | rlm | the types both realizers exchange |
+| The written semantics and composition theorems, and the mechanised proofs when they start | rlm | the specification every implementation is held to |
+| **The analysis engine:** response-time arithmetic with the interface of section 3, arrival propagation and its fixed point with the response times, merges, chain composition, queue backlog, weakly-hard misses, the platform-independent part of the realized FTTI | **play_launch**, one library crate that both realizers call | one implementation; rlm stays free of algorithms and runtime |
+| **The meaning of each run-time check:** silence (`max_outage`), late take (`max_latency`), rate, route deadline, and the detection-time formula each one implies | **play_launch**, in the same library | both realizers report the same violation at the same detection time |
+| View file formats and writers | **play_launch** | over L2 and the engine's results |
+| Linux: pass manager and driver, L3/L4 (threads, `SCHED_FIFO`, fair server), the Linux task-set builder and terms, `PosixHost`, the monitors in the container | play_launch | as section 2 |
+| RTOS: pass manager and driver, L3/L4 (static executor, levels, kernel servers, tick, interrupts), the RTOS task-set builder and terms (kernel overheads, the executor's pass tail and wakes, the RMW backend's tasks and locks), per-board timing profiles, RMW descriptor facts, probe sidecars | nano-ros | as section 2 |
+| The monitors on the target, in the nano-ros executor | nano-ros | they run `no_std` on the device; they implement play_launch's definition of each check, tested against it |
+
+So the dependency runs one way: play_launch's library depends on rlm's types, and nano-ros's driver depends on
+play_launch's library and on rlm. Nothing in rlm depends on either realizer.
+
+### 12.2 How the code moves
+
+- nano-ros's working copies move into the play_launch library: `nros-orchestration-ir::rta` (with the changes
+  of section 3), the fixed point, merges and chain composition of `nros-rt-passes`, and the view formats of
+  `nros-rt-views`. `nros-orchestration-ir` is split first, because it holds build-side types beside the
+  analysis.
+- Section 8 applies with play_launch in rlm's place: a path override while the code moves, a tag of the
+  library to land it, and the two copies never both live. nano-ros already pins play_launch as a submodule
+  (its layer-2 resolver), so the library arrives through that pin.
+- play_launch's step 3 (section 9) no longer waits for a move into rlm; the move is into play_launch.
+
+### 12.3 Questions for the sign-off
+
+10. **The engine lives in play_launch, as one library crate both realizers call.** Proposed: yes; ruled by the
+    user for nano-ros on 2026-12-19.
+11. **rlm keeps only types, static contract checks, semantics and proofs.** The `sched::rta` module planned in
+    section 3 is not written in rlm. Proposed: yes.
+12. **play_launch defines each run-time check and its detection time; nano-ros implements the on-target
+    monitors against that definition,** with a shared test table both implementations run. Proposed: yes.
+13. **Order:** split `nros-orchestration-ir`, move the engine with its tests and the textbook task sets into
+    the play_launch library under a path override, switch both realizers on one tag, then move the view
+    formats. Proposed: yes.
+
 ## History
 
 - 2026-12-11: proposed (5a6d938).
@@ -348,3 +401,5 @@ affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
   carry both realizers' sign-off. Section 11 (questions 7 to 9) still needs nano-ros's.
 - 2026-12-12: nano-ros signed off by the user, on section 11 (questions 7 to 9, at e041510). All nine
   questions now carry both realizers' sign-off.
+- 2026-12-19: section 12 proposed by nano-ros after the user's ruling that the analysis engine and the
+  run-time checks are implemented in play_launch. Questions 10 to 13 need both realizers' sign-off.
