@@ -1,0 +1,18 @@
+# Register K39, run time: two 10Hz publishers in phase publish together, so a
+# healthy topic shows 100ms gaps. The nominal gap is the fastest single
+# timer's period plus its jitter plus `max_latency` (110ms), never the
+# inverse of the summed rates (50ms), which would count every healthy gap
+# as an outage episode.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  q:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, outages: { max: 1, in: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out, q/out], sub: [s/in] }

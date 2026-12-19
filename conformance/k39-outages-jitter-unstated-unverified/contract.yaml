@@ -1,0 +1,13 @@
+# Register K39, run time: the same trace as k39-outages-too-many, but the
+# target states no release jitter for the producing timer. The nominal gap
+# needs it, and no constant stands in for a missing fact: the bound is not
+# judged (`outages-unverified`), never a violation.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, outages: { max: 2, in: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

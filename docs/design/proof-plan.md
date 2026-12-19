@@ -160,7 +160,7 @@ that the theory does not yet exist or that the model has to change.
 2. **A fact bounding how often outages occur.** Per hop, at most n outage episodes start in any
    window W. This is what lets silence and availability compose along a chain. The key's name and
    its exact definition of an episode are part of its issue, #38. The proposed episode is a gap between
-   on-time takes longer than the topic's nominal gap, meaning its derived period plus jitter. It
+   on-time takes longer than the topic's nominal gap, meaning the fastest producing timer's period plus its jitter, plus the subscriber's `max_latency` (settled in review of #40). It
    pairs with a link's `loss` model stated in time.
 
 ## 7. Abstractions fixed now

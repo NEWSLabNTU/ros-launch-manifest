@@ -327,17 +327,20 @@ pub enum TraceCheck {
     /// `sub.<e>.outages` (since v0.3.55): at most `max` outage episodes start
     /// in any window `[s, s + in_ms)`. An episode starts in a gap between
     /// on-time takes (the first from creation at 0, the last to `end_ms`)
-    /// once the gap has accrued more than the nominal gap (plus the
+    /// once the gap has accrued more than the nominal gap
+    /// (`consequence::outage_nominal_gap_ms`; plus the
     /// allowance, in the first gap), accruing only while the publisher is
     /// expected to send, as `max_outage` does.
     Outages {
         trace: SubTrace,
         max: u32,
         in_ms: f64,
-        /// The topic's nominal gap, ms: its derived period (the producing
-        /// timers' combined rate, or the topic's stated rate) plus the
-        /// producing timers' largest release jitter.
-        nominal_gap_ms: f64,
+        /// The topic's nominal gap, ms
+        /// (`consequence::outage_nominal_gap_ms`): the fastest producing
+        /// timer's period plus its jitter, plus the subscriber's
+        /// `max_latency`. `None` when a fact it needs is unstated: the bound
+        /// is not judged (`outages-unverified`).
+        nominal_gap_ms: Option<f64>,
     },
     /// `topics.<t>.lossless` on its subscriber: no sample is lost, never
     /// taken or taken later than `max_latency`.
@@ -462,42 +465,18 @@ fn trace_case_from(
                 .values()
                 .find(|t| t.subscribers.iter().any(|s| s == &ep_ref))
                 .ok_or_else(|| format!("[{reg}] no topic lists {ep_ref}"))?;
-            // The derived period: the producing timers' rates add up (no
-            // `sync:` at a topic); with none, the topic's stated rate.
-            let mut rate_hz = 0.0;
-            let mut jitter_ms = 0.0_f64;
-            for p in &topic.publishers {
-                let Some((pn, pe)) = p.rsplit_once('/') else {
-                    continue;
-                };
-                for path in manifest
-                    .nodes
-                    .get(pn)
-                    .into_iter()
-                    .flat_map(|d| d.paths.values())
-                {
-                    if !path.output.iter().any(|o| o == pe) {
-                        continue;
-                    }
-                    if let Some(ros_launch_manifest_types::Trigger::Timer { rate_hz: r, jitter }) =
-                        &path.trigger
-                    {
-                        rate_hz += r;
-                        jitter_ms =
-                            jitter_ms.max(jitter.as_ref().and_then(|b| b.ms()).unwrap_or(0.0));
-                    }
-                }
-            }
-            if rate_hz <= 0.0 {
-                rate_hz = topic.rate_hz.ok_or_else(|| {
-                    format!("[{reg}] topic of {ep_ref} has no derived or stated rate")
-                })?;
-            }
+            // The definition's own function, over the same producing paths
+            // (the target's measured timers are folded in above).
+            use ros_launch_manifest_types::consequence::{
+                outage_nominal_gap_ms, topic_timer_producers,
+            };
+            let nominal_gap_ms =
+                outage_nominal_gap_ms(&topic_timer_producers(&manifest, topic), t.max_latency_ms);
             TraceCheck::Outages {
                 trace: t,
                 max: o.max,
                 in_ms: o.within.as_millis_f64(),
-                nominal_gap_ms: 1000.0 / rate_hz + jitter_ms,
+                nominal_gap_ms,
             }
         }
         (None, None) if spec.lossless.is_some() => {
@@ -681,6 +660,9 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
             in_ms,
             nominal_gap_ms,
         } => {
+            let Some(nominal_gap_ms) = nominal_gap_ms else {
+                return Verdict::Unverified;
+            };
             let starts = episode_starts(trace, *nominal_gap_ms);
             let m = *max as usize;
             if starts.windows(m + 1).any(|w| w[m] - w[0] < *in_ms) {

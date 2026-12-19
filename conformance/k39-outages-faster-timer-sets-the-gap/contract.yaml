@@ -1,0 +1,18 @@
+# Register K39, run time: p at 10Hz and q at 4Hz. The faster timer alone sets
+# the nominal gap, 100 + 0 + 10 = 110ms. p falls silent from 200 to 800 and
+# only q's 250ms gaps arrive: episodes start at 361 and 611, two in one 1s
+# window, past `max: 1`. Read from the slower timer (260ms) they would be no
+# outage at all.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  q:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 4Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, outages: { max: 1, in: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out, q/out], sub: [s/in] }
