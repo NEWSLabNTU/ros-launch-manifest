@@ -178,7 +178,7 @@ invokes. Cross-scope rule ids, emitted from
 | `sync-budget` | A `sync:` window wider than the path's own `max_latency` — a contradiction in the declaration, not a performance problem |
 | `causal-dag-global` | Cycles in the merged graph, including edges derived from launch-file remaps |
 | `rate-hierarchy`, `qos-match`, `dangling-entity` | Cross-scope variants of the local rules, run after merge |
-| `derivable-rate` / `rate-mismatch`, `derivable-min-rate` / `min-rate-mismatch`, `derived-rate-hierarchy` | A declared rate against the one derived from the timers that drive it: info when they agree, warning when they do not |
+| `derivable-rate` / `rate-mismatch`, `derivable-min-rate` / `min-rate-mismatch`, `derived-rate-hierarchy` | A declared rate against the one derived from the timers that drive it: info when they agree, warning when they do not; a subscriber's `min_rate` above the derived rate is an error |
 | `sync-feasibility` | The local rule's twin on DERIVED rates, run only where an input's rate is derived but not declared. Deleting a `rate` the `derivable-rate` info calls redundant must not silence the window check that reads it |
 | `graph-from-remaps` | How many topics and endpoints the graph took from the launch file's own remaps rather than from a contract, and how many remaps were too ambiguous to give a direction (counted, never guessed) |
 | `derivable-criticality` / `criticality-mismatch`, `integrity-unknown` | A declared `criticality` against the one derived from the hazards reaching the node; an `integrity:` outside the scale its profile declares |

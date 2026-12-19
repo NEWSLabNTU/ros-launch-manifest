@@ -520,9 +520,11 @@ Reporting 0 Hz would be a claim; omitting the topic silently would read as
   with several the derived rate is their sum, and dividing it back out
   would present a bound as a rate. A promise *below* the derived rate gets
   nothing — it is a true but loose lower bound.
-- `derived-rate-hierarchy` (warning) — a subscriber asking for more than
-  the graph delivers. This is the form that survives deleting the declared
-  `rate`, which `rate-hierarchy` alone reads.
+- `derived-rate-hierarchy` (error, as `rate-hierarchy`) — a subscriber
+  asking for more than the graph delivers; a `state` subscriber is exempt.
+  This is the form that survives deleting the declared `rate`, which
+  `rate-hierarchy` alone reads. The derived rate is exact (any unknown
+  contributor leaves it unknown), so the requirement is certainly unmet.
 - `sync-feasibility` runs a second time on derived rates
   (`manifest_loader.rs::check_sync_feasibility_on_derived_rates`), only
   where an input's rate is derived but not declared, so deleting the
@@ -3051,7 +3053,7 @@ across manifest files. The ones that bear on this document:
 | `lifespan-age` | A topic's `lifespan` is shorter than a subscriber's `max_latency` — samples are discarded that could still be taken on time | Warning |
 | `response-blocking`, `concurrency-decl`, `path-exclusion` | A service `max_response` promised beside a callback that would block it, and `concurrency:` declarations that contradict each other across the merged tree | Warning |
 | `derivable-rate`, `rate-mismatch` | A declared `topics.<t>.rate` agrees with (info) or contradicts (warning) the rate derived from the timers that drive it | Info/Warning |
-| `derivable-min-rate`, `min-rate-mismatch`, `derived-rate-hierarchy` | The same comparison for a publisher's `min_rate`, and a subscriber asking for more than the derived rate delivers | Info/Warning |
+| `derivable-min-rate`, `min-rate-mismatch`, `derived-rate-hierarchy` | The same comparison for a publisher's `min_rate`, and a subscriber asking for more than the derived rate delivers (an error) | Info/Warning/Error |
 | `derivable-criticality`, `criticality-mismatch`, `integrity-unknown` | A declared `criticality` agrees with (info) or contradicts (warning) the one derived from the hazards reaching the node; an `integrity:` outside the scale its profile declares | Info/Warning/Error |
 | `fault-reaction-time`, `reaction-unreachable`, `reaction-within`, `reaction-unbudgeted`, `reaction-unguarded`, `hazard-unguarded` | FDTI + FRTI against a hazard's `ftti`, and the structural preconditions for computing them | Error/Warning/Info |
 | `degradation-level-time`, `fallback-without-mrc`, `mode-requires-unguarded`, `override-target-missing` | Operational modes: each fallback degradation level against the ftti in its own right, a minimal risk condition that requires nothing losable, and override targets that name a real contract path | Error |

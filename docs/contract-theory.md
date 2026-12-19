@@ -847,7 +847,7 @@ Where the rate *is* derivable, the declaration is graded against it:
 | `rate-mismatch` | Warning | they disagree (relative tolerance $10^{-6}$, since a derived rate is a quotient and an authored one a round number) |
 | `derivable-min-rate` | Info | a publisher's `min_rate` equals the derived rate, attributed only where the topic has exactly **one** publisher (with several the derived rate is their sum, and dividing it back out would present a bound as a rate) |
 | `min-rate-mismatch` | Warning | a publisher's `min_rate` **exceeds** the derived rate — it guarantees more than the timers driving it can produce. A promise *below* the derived rate is a loose but true bound and gets nothing |
-| `derived-rate-hierarchy` | Warning | a subscriber's `min_rate` exceeds the derived rate. The subscriber side is a requirement, not a copy, so it is never "derivable" — but deleting the declared topic rate would otherwise leave it unchecked |
+| `derived-rate-hierarchy` | Error | a subscriber's `min_rate` (not a `state` one's) exceeds the derived rate, as certain a contradiction as `rate-hierarchy`'s `max_rate` below it. The subscriber side is a requirement, not a copy, so it is never "derivable" — but deleting the declared topic rate would otherwise leave it unchecked |
 
 ### Rate Hierarchy
 
