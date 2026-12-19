@@ -159,7 +159,7 @@ that the theory does not yet exist or that the model has to change.
    an imported certificate.
 2. **A fact bounding how often outages occur.** Per hop, at most n outage episodes start in any
    window W. This is what lets silence and availability compose along a chain. The key's name and
-   its exact definition of an episode are part of its issue. The proposed episode is a gap between
+   its exact definition of an episode are part of its issue, #38. The proposed episode is a gap between
    on-time takes longer than the topic's nominal gap, meaning its derived period plus jitter. It
    pairs with a link's `loss` model stated in time.
 
@@ -189,19 +189,19 @@ that the theory does not yet exist or that the model has to change.
 
 Ordered by assurance per effort. Each has an issue.
 
-| M | Deliverable | Size |
-| --- | --- | --- |
-| M0 | Semantics core: time, traces σ, the 4.3 definitions as predicates, Fact / Requirement / Design as types. Writing it surfaces ambiguities in 4.3. | M |
-| M1 | C2 honest gap reports, plus the C3 skeleton, over a toy analysis with the same API shape as the real one | S–M |
-| M2 | Theorems 1–4, 6 and 8, plus publish age, the earliest-route lemma and the silence counterexample | M |
-| M3 | Certificate checker v1: chain sums and maxima, and the post-fixed-point check for arrival propagation. The first certified build, conditional on per-path bounds | S–M |
-| M4 | Abstract RTA port: FP fully preemptive with jitter and a blocking input, plus its certificate checker; differential tests against POET | L |
-| M5 | Executor levels: limited-preemptive FP on restricted supply; SRP blocking; deadlock freedom (P1a, P2, P2a) | L |
-| M6 | C1 monitor soundness for `max_outage`, `max_latency`, `min_rate` and supervised bounds; then FTTI (P6) | M |
-| M7 | Resource sufficiency (P3) with backlog certificates; `lossless` | M |
-| M8 | Mode-change transients (P1b), overload and budgets (P7), weakly-hard via TWCA (P1c) | M–L each |
-| M9 | Outage and availability composition (P5a, P5b), after decision 2's key exists | M |
-| M10 | Partitioned multi-core (P15); assume-guarantee across images (P14) | L |
+| M | Deliverable | Size | Issue |
+| --- | --- | --- | --- |
+| M0 | Semantics core: time, traces σ, the 4.3 definitions as predicates, Fact / Requirement / Design as types. Writing it surfaces ambiguities in 4.3. | M | #27 |
+| M1 | C2 honest gap reports, plus the C3 skeleton, over a toy analysis with the same API shape as the real one | S–M | #28 |
+| M2 | Theorems 1–4, 6 and 8, plus publish age, the earliest-route lemma and the silence counterexample | M | #29 |
+| M3 | Certificate checker v1: chain sums and maxima, and the post-fixed-point check for arrival propagation. The first certified build, conditional on per-path bounds | S–M | #30 |
+| M4 | Abstract RTA port: FP fully preemptive with jitter and a blocking input, plus its certificate checker; differential tests against POET | L | #31 |
+| M5 | Executor levels: limited-preemptive FP on restricted supply; SRP blocking; deadlock freedom (P1a, P2, P2a) | L | #32 |
+| M6 | C1 monitor soundness for `max_outage`, `max_latency`, `min_rate` and supervised bounds; then FTTI (P6) | M | #33 |
+| M7 | Resource sufficiency (P3) with backlog certificates; `lossless` | M | #34 |
+| M8 | Mode-change transients (P1b), overload and budgets (P7), weakly-hard via TWCA (P1c) | M–L each | #35 |
+| M9 | Outage and availability composition (P5a, P5b), after decision 2's key exists | M | #36 |
+| M10 | Partitioned multi-core (P15); assume-guarantee across images (P14) | L | #37 |
 
 ## 9. Citations
 
