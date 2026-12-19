@@ -1,0 +1,245 @@
+# Proof plan: what the contract's guarantee means, and how it is proved
+
+**Status (2026-12-19): decided by the maintainer. Nothing is mechanised yet.** Tracking: #22 (the umbrella
+issue). Each milestone below has its own issue, listed in section 8.
+
+Origin:
+- The maintainer asked, on 2026-12-14, for mathematical guarantees of end-to-end timing whenever the
+  contract states enough, and for the missing information to be named when it does not. Proofs are to
+  be in Lean.
+- On 2026-12-19, the maintainer approved:
+  - two parts: a Lean theory for all inputs, and a Rust analysis that the theory checks per build;
+  - the main theorem and its companion theorems (sections 2 and 3);
+  - the two decisions of section 6.
+- The literature study behind sections 4 to 7 was done on 2026-12-19:
+  [proof-plan-study.md](proof-plan-study.md), with per-property statements and pitfalls. Its citations
+  are listed in section 9.
+
+Related:
+- [composition-proofs.md](composition-proofs.md) (theorems 1 to 8, by hand);
+- [contract-semantics.md](contract-semantics.md) 4.3 (the definitions);
+- [shared-timing-analysis.md](shared-timing-analysis.md) section 12 (who implements what).
+
+## 1. Architecture
+
+Two parts, joined by a certificate:
+
+| Part | Where | Trusted? | What it does |
+| --- | --- | --- | --- |
+| Theory | rlm, Lean 4 | yes (the Lean kernel) | Semantics, the theorems below for all inputs, and a certificate checker proved against them |
+| Analysis | play_launch's analysis library (Rust), called by both realizers | **no** | Computes every bound for a build, fast and incrementally, and emits a certificate with the values it found |
+| Link 1: differential testing | CI | — | The executable Lean model and the Rust analysis agree on generated contracts (play_launch 0127). Finds bugs; proves nothing about one build |
+| Link 2: certificate | each build | yes | The Lean-proved checker verifies that the certificate's values satisfy the proven inequalities. A wrong analyser result is refused, so no bound depends on the analyser being correct |
+
+The checker does not repeat the analysis; it checks inequalities. For a fixed point (a response
+time, a busy window, arrival propagation), the certificate gives a value x, and the checker verifies
+f(x) ≤ x. By Park induction the least fixed point, which is the true bound, is at most x. So no
+proof that the iteration converges is needed.
+
+**Verdict levels** (what a report may call a bound):
+
+| Level | Meaning |
+| --- | --- |
+| Certified | Bounded, and the Lean checker accepted the certificate. Only this level may be called *guaranteed*. |
+| Analysed | Bounded by the Rust analysis, not checked. This is the default for development builds. |
+| Unbounded | A fact is missing; each one is named. |
+
+Where the check is required is the realizers' choice. The recommended default is that a
+safety-relevant hazard's bound must be Certified, checked on the build host or in CI, never on
+the target.
+
+**Proof stack: Lean 4 only** (decision 1, section 6). Prosa and POET (Rocq) serve as the
+reference formulation and as an untrusted cross-check, not as a trusted dependency.
+
+## 2. The main theorem
+
+> **Guarantee.** If `Certify(contract, launch, facts) = ok(plan, cert)`, then for every trace σ of the
+> system built from `plan` on which `facts` hold, σ satisfies every requirement of `contract`.
+
+- **Certify:** every bound is Bounded and the checker accepted `cert`. "Enough information" means
+  exactly this: no premise is Absent.
+- **facts:** stated explicitly and never hidden. They are:
+  - execution times (WCET, and BCET where used);
+  - arrival curves of inputs and external producers;
+  - kernel overheads, tick and clock models;
+  - link transport bounds and the link loss and outage model;
+  - `source_latency`;
+  - write semantics, such as `deferral_us`.
+- **plan:** what the compiler emits: priorities, executor levels, lock protocols, placement and
+  pool sizes. The theorem is about that plan, not an idealised one.
+
+"σ satisfies the contract" is the conjunction of the properties in section 4.
+
+## 3. Companion theorems
+
+| | Theorem | Why it is needed |
+| --- | --- | --- |
+| C1 | **Monitor soundness.** If a fact or requirement is violated on σ, its run-time monitor reports it within its detection time Δ. A fact no monitor can observe is labelled an *assumption* in every report. | Without it, the guarantee covers only the traces that happen to satisfy the facts. |
+| C2 | **Honest gap reports.** Every Unbounded result names at least one missing fact, and no Bounded result depends on a fact that was never stated. | The maintainer's rule: name what is missing, never pass silently. |
+| C3 | **Sound refusals.** A rule that refuses a contract with an error does so only when no trace satisfies it. The certificate is a counterexample trace. Rules that are merely conservative are warnings. | Errors must never refuse a feasible system. |
+| C4 | **Fact monotonicity.** Stating more facts never turns Bounded into Unbounded, and tighter facts never loosen a bound. | Lets users refine a contract without surprises. |
+
+Outside the proof, and what covers each instead:
+
+| Outside the proof | Covered by |
+| --- | --- |
+| The RTOS really behaves like the Lean scheduler model | measurement on targets, and the monitors |
+| The fact values themselves (WCET is a fact, because of timing anomalies) | measurement, plus C1 |
+| The built image matches the plan | P16, checked by reading back what the build configured |
+| Hardware faults beyond the fault hypothesis | P6 (safety) |
+
+## 4. Property catalogue
+
+"Cert" says how each property is checked: **C** means by a per-build certificate (an inequality
+check), **T** means by a general theorem only, and **C+T** means a theorem proved once, with each
+build as a certificate instance. Difficulty is S, M or L. The risk column (L, M or H) is the chance
+that the theory does not yet exist or that the model has to change.
+
+| # | Property | Literature basis | Cert | Diff. | Risk |
+| --- | --- | --- | --- | --- | --- |
+| P1 | Per-core schedulability: every job of a path completes within R ≤ D | abstract RTA (Bozhko & Brandenburg 2020); FP RTA with jitter and blocking | C+T | L | M |
+| P1a | An executor level as limited-preemptive FP on the processor supply the higher levels leave | Prosa's restricted-supply and limited-preemptive analyses; Casini et al. 2019 for ROS 2 executors | C+T | L | **H** |
+| P1b | Schedulability across mode changes (the transient) | Real & Crespo 2004; Tindell, Burns & Wellings 1992 | C+T | M | M |
+| P1c | Weakly-hard `miss` (m, K) | Bernat, Burns & Llamosí 2001; TWCA (Xu et al. 2015) | C | M–L | H |
+| P2 | Bounded blocking under each lock protocol (one critical section per lock under a ceiling protocol, RMW locks included) | PCP (Sha, Rajkumar & Lehoczky 1990); SRP (Baker 1991) | C+T | M | L |
+| P2a | Deadlock freedom | lock order acyclic | C | S | L |
+| P2b | Priority bands: no server below its client (transport and application) | suspension-aware analysis | C | M | M |
+| P3 | Resource sufficiency: pools, tables and queues (deferral included) never overflow | network-calculus backlog (Le Boudec & Thiran) | C | M | L |
+| P4a | Hop latency `max_latency` | 4.3 | C | S | L |
+| P4b | Event-chain latency, latest and earliest route | theorems 1–3; Dürr et al. 2019; Günzel et al. 2023 | C+T | S–M | L |
+| P4c | Data age = publish age + `max_latency` + `max_outage` (K38) | theorem 6; Becker et al. 2017 | C+T | M | M |
+| P4d | Rates and arrival curves of derived topics | theorem 4; compositional performance analysis (Henia et al. 2005); real-time calculus | C | M | M |
+| P4e | Service `max_response`, with timeout and retry | 4.3 | C+T | M | M |
+| P5a | `max_outage` along a chain | theorem 8 (necessary only); needs decision 2 | C+T | M | H |
+| P5b | `availability` over sliding windows | (m,k) / weakly-hard; needs decision 2 | C+T | M | H |
+| P5c | `lossless` | reliable QoS with a retransmission bound, or a lossless link fact; P3 | C | M | M |
+| P5d | `depends_on` is well-founded and respected | graph acyclicity | C | S | L |
+| P6 | Safety outside the fault hypothesis: detection + reaction ≤ FTTI | theorem 7; ISO 26262 | C+T | S given C1 | M |
+| P7 | Overload and budget enforcement (temporal isolation between criticalities) | Vestal 2007; Burns & Davis survey | C+T | M | M |
+| P8 | Clock drift, timer jitter and tick granularity | clock models | T | S–M | M |
+| P9 | = C1, monitor soundness | Bauer, Leucker & Schallhart 2011; Bartocci et al. 2018 | T | M | M |
+| P10 | = C2, honest gap reports | — | T | S–M | L |
+| P11 | = C3, sound refusals | witness traces | C | S per rule | L |
+| P12 | Startup and discovery transients (`discovery.allowance`, `created`) | 4.3 | T | M | M |
+| P13 | Liveness: best-effort levels are not starved | per-core utilisation < 1, or a stated starvation policy | T | M | M |
+| P14 | Composition across images: assume-guarantee over links | Benveniste et al. 2018 (contracts for system design) | T (+C per link) | M | M |
+| P15 | Partitioned multi-core | partitioned FP with MSRP/MrsP; Kloda et al. 2018 | C+T | L | H |
+| P16 | Plan conformance: the image realises the plan | translation validation | C | S (configuration) / L (kernel) | M |
+| P17 | Determinism of the analysis | Lean functions are pure | — | S | L |
+| P18 | = C4, fact monotonicity | monotone frameworks | T | M | L |
+
+## 5. Known theory gaps and how each is closed
+
+| Gap | Resolution | Kind |
+| --- | --- | --- |
+| Silence along a chain | **Not composable from per-hop `max_outage` alone.** Two hops can take turns being silent, each within its own bound, so the end of the chain stays silent indefinitely. This is the same reason theorem 5 found `max_consecutive` non-composable. Prove this counterexample first, then the sufficient condition under decision 2. | decision 2, then engineering |
+| `availability` composition | Down-time at the end ≤ the sum of upstream down-times, each shifted by its latency, plus the number of outage episodes × the latency's spread. Uses the same fact as the row above. | decision 2, then engineering |
+| Earliest route under loss | If at most f of the routes can lose a given change, the bound is the (f + 1)-th smallest route bound. With no such fact, use the latest route. | engineering (S) |
+| Service response with retry | Each retry adds load at the server, so the server's arrival curve grows by the number of attempts. Then the charge in 4.3 follows. | engineering (M) |
+| Weakly-hard miss count | TWCA, for certifiability. A MILP formulation only as an untrusted heuristic. | engineering, H risk on the model fit |
+| Arrival propagation | The post-fixed-point check of section 1. One theorem: the propagation map is monotone. Divergence is Unbounded, naming the cycle. | engineering (M) |
+| Publish age (K38) | Theorem 6 restated with `source_latency` origins; `sync:` takes the worst causal input. | engineering (S) |
+| Best-case response times (R⁻ = 0 today) | R⁻ is at least the path's BCET, stated as a fact. This is trivially sound. Exact best-case analysis comes later. | engineering (S) |
+| Multi-core | Partitioned only, as P1 per core plus cross-core locks. Global scheduling stays Unanalysable. | L |
+| RTOS network transport | Transport stays a fact (measured or configured). Proofs only for configured classes (CAN, TSN, serial frame time), each a link with a service curve. | fact, not theorem |
+
+## 6. Decisions (2026-12-19)
+
+1. **Lean 4 is the only trusted stack.** No real-time theory exists in Lean, so port a narrow
+   abstract response-time analysis:
+   - uniprocessor, an ideal processor plus restricted supply;
+   - FP limited-preemptive, which covers fully preemptive and fully non-preemptive as special cases;
+   - arrival curves with release jitter folded in;
+   - a blocking input.
+
+   Copy Prosa's hypotheses literally. Run POET on the same plans as an untrusted cross-check:
+   disagreement is a bug in one of them. A Rocq–Lean hybrid is rejected, because it joins two
+   trace semantics that nobody has proved equal, and that bridge is where soundness would leak. If
+   the port stalls past milestone M4, the fallback is the hybrid with a *proved* bridge lemma, not
+   an imported certificate.
+2. **A fact bounding how often outages occur.** Per hop, at most n outage episodes start in any
+   window W. This is what lets silence and availability compose along a chain. The key's name and
+   its exact definition of an episode are part of its issue. The proposed episode is a gap between
+   on-time takes longer than the topic's nominal gap, meaning its derived period plus jitter. It
+   pairs with a link's `loss` model stated in time.
+
+## 7. Abstractions fixed now
+
+- **Time:** whole nanoseconds (`ℕ`). The Lean kernel's natural-number arithmetic keeps certificates
+  over large values cheap. POET's unary time was its scaling problem. (To confirm at M0.)
+- **Arrivals:** (period, jitter, minimum distance), which stays closed under propagation. A
+  general curve is used only where a contract states one.
+- **Platform:** fixed-priority OS threads per core.
+- **Executor:** each level is a non-preemptive scheduler on the CPU time the higher threads leave.
+- **Executor dispatch rule — the biggest modelling risk.** A level may work through a snapshot of
+  its ready callbacks per pass, like the ROS 2 executor (Casini et al. 2019), rather than always
+  running the most urgent ready one. If so, the FP non-preemptive analysis is unsound unless the
+  pass is modelled. nano-ros's engine models passes (pass work, one more pass of the level). The
+  Lean model must be pinned to the executor's code before M5 (tracked in nano-ros).
+
+**Research, not engineering** (no known result fits; each is a deliverable in its own right):
+- pass-work tails inside non-preemptive levels;
+- deferred writes under a socket-writing lock, where the holder waits on the network;
+- data age with KEEP_LAST queues and loss;
+- outage composition beyond decision 2;
+- mode transitions with non-preemptive levels;
+- monitors that disturb what they observe.
+
+## 8. Milestones
+
+Ordered by assurance per effort. Each has an issue.
+
+| M | Deliverable | Size |
+| --- | --- | --- |
+| M0 | Semantics core: time, traces σ, the 4.3 definitions as predicates, Fact / Requirement / Design as types. Writing it surfaces ambiguities in 4.3. | M |
+| M1 | C2 honest gap reports, plus the C3 skeleton, over a toy analysis with the same API shape as the real one | S–M |
+| M2 | Theorems 1–4, 6 and 8, plus publish age, the earliest-route lemma and the silence counterexample | M |
+| M3 | Certificate checker v1: chain sums and maxima, and the post-fixed-point check for arrival propagation. The first certified build, conditional on per-path bounds | S–M |
+| M4 | Abstract RTA port: FP fully preemptive with jitter and a blocking input, plus its certificate checker; differential tests against POET | L |
+| M5 | Executor levels: limited-preemptive FP on restricted supply; SRP blocking; deadlock freedom (P1a, P2, P2a) | L |
+| M6 | C1 monitor soundness for `max_outage`, `max_latency`, `min_rate` and supervised bounds; then FTTI (P6) | M |
+| M7 | Resource sufficiency (P3) with backlog certificates; `lossless` | M |
+| M8 | Mode-change transients (P1b), overload and budgets (P7), weakly-hard via TWCA (P1c) | M–L each |
+| M9 | Outage and availability composition (P5a, P5b), after decision 2's key exists | M |
+| M10 | Partitioned multi-core (P15); assume-guarantee across images (P14) | L |
+
+## 9. Citations
+
+All verified (DBLP, DROPS, the publisher or the Prosa repository) during the study, except where
+marked. Anything marked *unverified* must be checked before a proof cites it.
+- Cerqueira, Stutz & Brandenburg: Prosa, ECRTS 2016. The Prosa repository was read for what it covers.
+- Bozhko & Brandenburg: abstract response-time analysis, ECRTS 2020 (LIPIcs 165:22).
+- Maida, Bozhko & Brandenburg: POET, ECRTS 2022 (LIPIcs 231:19).
+- Fradet, Guo, Monin & Quinton: CertiCAN, RTAS 2019.
+- Guo, Lesourd, Liu, Rieg & Shao: RT-CertiKOS with Prosa, CAV 2019.
+- Roux, Quinton & Boyer: response-time analysis and network calculus, ECRTS 2022.
+- Davis, Burns, Bril & Lukkien: CAN schedulability, Real-Time Systems 35(3), 2007.
+- Bril, Lukkien & Verhaegh: limited preemption, Real-Time Systems 42, 2009.
+- Sha, Rajkumar & Lehoczky: PCP, IEEE TC 39(9), 1990.
+- Baker: SRP, Real-Time Systems 3(1), 1991.
+- Burns & Wellings: MrsP, ECRTS 2013.
+- Chen et al.: self-suspension, Real-Time Systems 55(1), 2019.
+- Casini, Blaß, Lütkebohle & Brandenburg: ROS 2 processing chains, ECRTS 2019.
+- Tang et al.: ROS 2 executor analysis, RTSS 2020.
+- Teper et al.: RTSS 2022.
+- Becker et al.: end-to-end timing of cause-effect chains, JSA 80, 2017.
+- Kloda, Bertout & Sorel: ETFA 2018.
+- Dürr et al.: TECS 18(5s), 2019.
+- Günzel et al.: TECS 22(4), 2023, and TECS 24(1), 2024.
+- Bernat, Burns & Llamosí: weakly hard, IEEE TC 50(4), 2001.
+- Hamdaoui & Ramanathan: (m,k)-firm, IEEE TC 44(12), 1995.
+- Xu, Hammadeh, Kröller, Ernst & Quinton: TWCA, ECRTS 2015.
+- Real & Crespo: mode changes, Real-Time Systems 26, 2004.
+- Tindell, Burns & Wellings: RTSS 1992.
+- Vestal: mixed criticality, RTSS 2007.
+- Burns & Davis: ACM CSUR 50(6), 2017.
+- Thiele, Chakraborty & Naedele: real-time calculus, ISCAS 2000.
+- Henia et al.: SymTA/S, IEE Proc. CDT 152(2), 2005.
+- Le Boudec & Thiran: *Network Calculus*, LNCS 2050, 2001.
+- Zhao, Pop & Craciunas: TSN, IEEE Access 6, 2018.
+- Benveniste et al.: contracts for system design, FnT EDA 12(2–3), 2018.
+- Bauer, Leucker & Schallhart: runtime verification, TOSEM 20(4), 2011.
+- Bartocci, Falcone, Francalanza & Reger: runtime verification, LNCS 10457, 2018.
+- Reineke et al.: timing anomalies, WCET 2006.
+- *Unverified:* Redell & Sanfridson, exact best-case response times, ECRTS 2002; ISO 26262-1:2018's
+  FTTI wording (standard not read); Lean 4's GMP-backed `Nat` (confirm at M0).
