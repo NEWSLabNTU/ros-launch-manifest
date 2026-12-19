@@ -6,7 +6,13 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.57 - (unreleased)
+## v0.3.57 - 2026-12-19
+
+GRAMMAR_VERSION 0.3.57 (an unset configuration in
+`external.source_latency` is unknown, not `var-unset`). The workspace
+version moves to 0.33.0: `publish_age::Topic`, `values::ValueRef`,
+`values::Resolution` and the model's `TopicContract` gain fields, and
+`publish_age::Missing` a variant.
 
 An unset launch configuration in an external producer's source latency is
 unknown, not an error (register K38). Until now a `$(var x)` no launch file
