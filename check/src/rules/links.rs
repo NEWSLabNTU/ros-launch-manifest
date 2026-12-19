@@ -28,7 +28,13 @@ fn measured_max_ms(manifest: &Manifest, name: &str, measured: &Measured) -> Opti
         return Some((ms, false));
     }
     let link = manifest.links.get(name)?;
-    let m = link.max_transport.source.as_ref()?.measured.as_ref()?;
+    let m = link
+        .max_transport
+        .as_ref()?
+        .source
+        .as_ref()?
+        .measured
+        .as_ref()?;
     m.terms
         .iter()
         .map(|t| t.max.as_millis_f64())
@@ -46,7 +52,7 @@ pub fn judge_links_on_target(
     let mut out = Vec::new();
     for (name, link) in &manifest.links {
         let path = format!("links.{name}.max_transport");
-        let Some(bound) = link.max_transport.ms() else {
+        let Some(bound) = link.max_transport.as_ref().and_then(|b| b.ms()) else {
             continue;
         };
         match measured_max_ms(manifest, name, measured) {

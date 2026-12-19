@@ -369,3 +369,110 @@ fn a_settle_read_from_the_launch_tree_is_written() {
         res.errors
     );
 }
+
+/// v0.3.53: a link's `max_transport` takes a reference wherever a literal
+/// duration goes. Alone it is unknown (the link stands, with no number);
+/// the launch tree's value is put in place and reaches the subscriber that
+/// names the link. A link with no `max_transport` at all is still refused.
+#[test]
+fn a_link_bound_reads_the_launch_tree() {
+    struct Hop;
+    impl Lookup for Hop {
+        fn param(&self, _: &RefAt, _: &ParamNode, _: &str) -> Read {
+            Read::Unknown
+        }
+        fn var(&self, _: &RefAt, name: &str, _: Option<&str>) -> Read {
+            match name {
+                "hop_same_host" => Read::Value {
+                    raw: 10.0,
+                    at: "command line".into(),
+                    node: None,
+                },
+                _ => Read::Unknown,
+            }
+        }
+    }
+    for written in [
+        "$(var hop_same_host) ms",
+        "{ duration: $(var hop_same_host) ms }",
+    ] {
+        let src = format!(
+            "links:\n  l: {{ max_transport: {written} }}\n\
+             nodes:\n  s:\n    sub:\n      a: {{ link: l }}\n"
+        );
+        let m = parse_manifest_str(&src).unwrap_or_else(|e| panic!("{written}: {e}"));
+        assert!(m.links["l"].max_transport.is_none(), "{written}");
+        assert!(m.nodes["s"].subscribers["a"].max_transport.is_none());
+        let (pr, res) = resolve_manifest_str(&src, &Hop).unwrap();
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        let m = pr.manifest;
+        assert_eq!(m.links["l"].max_transport.ms(), Some(10.0), "{written}");
+        assert_eq!(m.nodes["s"].subscribers["a"].max_transport.ms(), Some(10.0));
+        let r = &m.value_refs[0];
+        assert!(r.path.starts_with("links.l.max_transport"), "{}", r.path);
+        assert!(matches!(&r.resolved.as_ref().unwrap().reads[0].kind,
+            ReadKind::Var { name } if name == "hop_same_host"));
+    }
+    assert!(err("links:\n  l: { clock: synced }\n").contains("required"));
+    // `source:` beside a reference is still refused: the reference is the source.
+    assert!(
+        err("links:\n  l: { max_transport: { duration: $(var h) ms, source: requirement } }\n")
+            .contains("source-on-reference")
+    );
+}
+
+/// v0.3.53: a `let:` entry is evaluated lazily. One the launch tree cannot
+/// answer is an error only where a value reads it, directly or through
+/// another entry; `errors_where` keeps it only when such a value is read.
+#[test]
+fn a_let_is_an_error_only_where_a_value_reads_it() {
+    struct NoNode;
+    impl Lookup for NoNode {
+        fn param(&self, _: &RefAt, _: &ParamNode, _: &str) -> Read {
+            Read::Error {
+                code: "param-node-unknown",
+                message: "the launch tree starts no node /lidar".into(),
+            }
+        }
+        fn var(&self, _: &RefAt, _: &str, _: Option<&str>) -> Read {
+            Read::Unknown
+        }
+    }
+    let lets = "let:\n  scan: 60 s / $(param /lidar rotation_speed)\n  age: $(let scan) + 50ms\n";
+    // Read by nothing: no error, the entries are unknown.
+    let (_, res) = resolve_manifest_str(lets, &NoNode).unwrap();
+    assert!(res.errors.is_empty(), "{:?}", res.errors);
+    assert!(res.unknown.contains(&"let.scan".to_string()));
+    // Read through `age` by one chain: the error is the entry's, and kept
+    // only while that chain is read.
+    let src = format!(
+        "{lets}event_chains:\n  c:\n    trigger: {{ input: [/a] }}\n    output: [/b]\n    \
+         max_latency: $(let age)\n"
+    );
+    let (pr, res) = resolve_manifest_str(&src, &NoNode).unwrap();
+    assert_eq!(res.errors.len(), 1, "{:?}", res.errors);
+    assert_eq!(res.errors[0].path, "let.scan");
+    assert_eq!(res.errors[0].code, "param-node-unknown");
+    assert_eq!(
+        res.let_readers["let.scan"],
+        ["event_chains.c.max_latency".to_string()]
+    );
+    assert_eq!(res.errors_where(&|_| true).len(), 1);
+    assert!(
+        res.errors_where(&|p| !p.starts_with("event_chains.c"))
+            .is_empty()
+    );
+    // A value written for a key this crate does not type reads the error
+    // of the entry it uses.
+    let e = pr
+        .manifest
+        .evaluate_text(
+            "$(let age)",
+            "x",
+            ros_launch_manifest_types::values::TIME,
+            None,
+            &NoNode,
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "param-node-unknown");
+}

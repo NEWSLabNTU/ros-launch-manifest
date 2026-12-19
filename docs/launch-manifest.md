@@ -740,6 +740,11 @@ derivable worst case; its bound is measured, and a link with no
 a subscriber instead is refused since v0.3.17 (the info
 `transport-inline` from v0.3.4, deprecated in v0.3.16); `play_launch
 migrate` writes the link.
+A link whose bound is the deployment's (the same contract launched on a
+single host and across a network) reads it from the launch tree, as any
+duration may (since v0.3.53): `max_transport: $(var hop_same_host) ms`.
+The reference is its provenance, so it takes no `source:`; until a
+consumer evaluates it the link stands with no number.
 No runtime monitor holds a link: the bound is measured and sourced, and
 `play_launch check --against <run>` holds it (`transport-exceeded`, an
 error, when a message in the run took longer). `monitor:` is parsed and
@@ -1945,7 +1950,12 @@ The grammar carries the list; the consumer matches it. In play_launch's
 as a deviation with the reason and counted apart from the warnings; an
 entry matching an error is itself an error, since there is no deviating
 from an error; and an entry that matches nothing is a warning, so a
-deviation cannot outlive its finding.
+deviation cannot outlive its finding. An entry whose `at` lies under an
+item an `if:`/`unless:` drops in the launch configuration being checked
+(`at: event_chains.lidar_to_control_cmd` where that chain's `if:` is
+false) is not judged there: the finding cannot occur where the item is not
+declared, and the entry is judged in the configurations that declare it
+(since v0.3.53).
 
 ### Values read from the launch tree
 
@@ -1989,7 +1999,11 @@ scope instance, before any rule reads the contract, and hands each rule a
 plain number. A contract read alone leaves the value unknown, never zero.
 The resolution rules (`param-unset`, `param-node-unknown`,
 `param-node-missing`, `param-not-number`, `param-dimension`,
-`var-ambiguous`) are the consumer's.
+`var-ambiguous`) are the consumer's. A value under an item an
+`if:`/`unless:` drops is not read, and a `let:` entry is evaluated
+lazily: one the launch tree cannot answer is an error only where a value
+that is read uses it, directly or through another entry (since v0.3.53;
+`Resolution::let_readers`, `Resolution::errors_where`).
 
 ## Vocabulary v2
 

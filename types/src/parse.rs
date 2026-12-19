@@ -610,6 +610,7 @@ fn parse_manifest_yaml(doc: &Yaml, ctx: &str) -> Result<Manifest, ParseError> {
         lets,
         value_refs: Vec::new(),
         deprecated_spellings: Vec::new(),
+        undeclared: Vec::new(),
         version: {
             let v = yaml_u32(doc, "version", ctx)?;
             if v.is_some() {
@@ -866,15 +867,21 @@ fn parse_links(doc: &Yaml, ctx: &str) -> Result<BTreeMap<String, LinkDecl>, Pars
             ));
         }
         reject_unknown_keys(v, lctx, Context::Link)?;
-        let max_transport =
-            yaml_bound(v, "max_transport", lctx, Context::Link)?.ok_or_else(|| {
-                field_err(
-                    lctx,
-                    "max_transport",
-                    "required: the bound on one message's transport across the link, with its \
-                 `source:` (`{ duration: 56ms, source: { measured: ... } }`)",
-                )
-            })?;
+        // A value read from the launch tree (`$(var hop) ms`, v0.3.53) is
+        // unknown until the consumer evaluates it, as every other bound's is:
+        // the link stands, with no number, and the reference is kept.
+        let mt = &v["max_transport"];
+        let reads_tree = ref_text(mt).is_some() || ref_text(&mt["duration"]).is_some();
+        let max_transport = yaml_bound(v, "max_transport", lctx, Context::Link)?;
+        if max_transport.is_none() && !reads_tree {
+            return Err(field_err(
+                lctx,
+                "max_transport",
+                "required: the bound on one message's transport across the link, written \
+                 (`5ms`, `{ duration: 5ms, source: requirement }`) or read from the launch \
+                 tree (`$(var hop_same_host) ms`)",
+            ));
+        }
         if !v["clock"].is_badvalue() {
             note_deprecated(
                 format_path(lctx, "clock"),

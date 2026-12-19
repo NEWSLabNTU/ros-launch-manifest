@@ -109,6 +109,16 @@ pub struct Manifest {
     /// in the new names.
     #[serde(skip)]
     pub deprecated_spellings: Vec<DeprecatedSpelling>,
+    /// The items [`crate::filter_manifest`] removed because their
+    /// `if:`/`unless:` is false (v0.3.53), by the dotted path a diagnostic
+    /// names them with: `nodes.<n>`, `nodes.<n>.paths.<p>`, `topics.<t>`,
+    /// `services.<s>`, `actions.<a>`, `event_chains.<c>`, `includes.<i>`
+    /// (an include's own, under `includes.<i>.`). Such an item is not
+    /// declared in this launch configuration: nothing under it is read,
+    /// and a finding under it cannot occur
+    /// ([`Manifest::undeclared_at`]). Empty before filtering.
+    #[serde(skip)]
+    pub undeclared: Vec<String>,
     // Where each budget comes from (phase 10 B7) is the `source` of its
     // [`crate::Bound`] (phase 90 G2); [`Manifest::budget_sources`] lists
     // them by dotted contract path.
@@ -1834,9 +1844,12 @@ pub struct SrvEndpointProps {
 /// `monitor:` holds it at run time.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LinkDecl {
-    /// The bound on one message's transport across the link, with its
-    /// `source:`. Required.
-    pub max_transport: crate::bound::Bound,
+    /// The bound on one message's transport across the link. Required in
+    /// the contract; `None` when it is read from the launch tree
+    /// (`$(var hop) ms`, v0.3.53) and has no value yet: unknown, as an
+    /// undeclared bound, never zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_transport: Option<crate::bound::Bound>,
     /// Whether the two ends' clocks are synchronised. It decides what can
     /// be measured and monitored: a stamp's age (synced), or only the gap
     /// between arrivals (unsynced, the default).

@@ -1,0 +1,10 @@
+# Register K11 (since v0.3.53): a link's bound read from the launch tree is
+# accepted wherever a written one is. Read alone, with no launch tree, it is
+# unknown: no rule that needs the number judges it, and none reads it as 0.
+links:
+  hop: { max_transport: $(var hop_same_host) ms }
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: { link: hop, max_latency: 5ms } } }
+topics:
+  /t: { type: T, pub: [p/out], sub: [s/in] }

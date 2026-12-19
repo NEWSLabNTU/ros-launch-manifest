@@ -72,7 +72,7 @@ pub(crate) fn apply_links(
 ) -> Result<(), ParseError> {
     let mut visible = outer.clone();
     visible.extend(m.links.iter().map(|(k, v)| (k.clone(), v.clone())));
-    let find = |at: String, name: &str| -> Result<crate::Bound, ParseError> {
+    let find = |at: String, name: &str| -> Result<Option<crate::Bound>, ParseError> {
         visible
             .get(name)
             .map(|l| l.max_transport.clone())
@@ -94,13 +94,13 @@ pub(crate) fn apply_links(
     for (n, node) in &mut m.nodes {
         for (ep, props) in &mut node.subscribers {
             if let Some(name) = &props.link {
-                props.max_transport = Some(find(format!("nodes.{n}.sub.{ep}.link"), name)?);
+                props.max_transport = find(format!("nodes.{n}.sub.{ep}.link"), name)?;
                 props.link_loss = visible.get(name).and_then(|l| l.loss.clone());
             }
         }
         for (ep, props) in &mut node.cli {
             if let Some(name) = &props.link {
-                props.max_transport = Some(find(format!("nodes.{n}.cli.{ep}.link"), name)?);
+                props.max_transport = find(format!("nodes.{n}.cli.{ep}.link"), name)?;
             }
         }
     }

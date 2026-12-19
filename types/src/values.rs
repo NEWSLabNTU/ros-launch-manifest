@@ -784,6 +784,61 @@ pub struct Resolution {
     /// Paths whose value is unknown (no launch tree, or an input that is).
     pub unknown: Vec<String>,
     pub errors: Vec<ValueError>,
+    /// By `let.<name>`: the paths of the values that read the entry,
+    /// directly or through another entry (v0.3.53). An entry is evaluated
+    /// lazily: one that cannot be evaluated is an error only where a value
+    /// that is read uses it, so an entry no value reads has no error, and
+    /// a consumer that drops items by their `if:` reports an entry's error
+    /// only when a kept value reads it ([`Resolution::errors_where`]).
+    pub let_readers: BTreeMap<String, Vec<String>>,
+}
+
+impl Resolution {
+    /// The errors to report when only the values whose path `read`
+    /// accepts are read: the others sit under items a condition dropped
+    /// (`if:`/`unless:`), which declare nothing in this launch
+    /// configuration. A value's error is kept when its path is read; a
+    /// `let:` entry's when a value that reads it is; an entry's error
+    /// that no evaluation could avoid (its dimension) always.
+    pub fn errors_where(&self, read: &dyn Fn(&str) -> bool) -> Vec<&ValueError> {
+        self.errors
+            .iter()
+            .filter(|e| match self.let_readers.get(&e.path) {
+                Some(readers) if e.code != "param-dimension" => readers.iter().any(|p| read(p)),
+                _ if e.path.starts_with("let.") => true,
+                _ => read(&e.path),
+            })
+            .collect()
+    }
+}
+
+/// By `let.<name>`: the value paths that read each entry, directly or
+/// through a later entry. An entry reads only earlier ones, so one pass
+/// from the last entry back closes the relation.
+fn let_readers(lets: &[LetDecl], refs: &[ValueRef]) -> BTreeMap<String, Vec<String>> {
+    let mut readers: BTreeMap<&str, std::collections::BTreeSet<String>> = lets
+        .iter()
+        .map(|l| (l.name.as_str(), std::collections::BTreeSet::new()))
+        .collect();
+    for r in refs {
+        for n in r.expr.lets() {
+            if let Some(s) = readers.get_mut(n) {
+                s.insert(r.path.clone());
+            }
+        }
+    }
+    for l in lets.iter().rev() {
+        let mine = readers.get(l.name.as_str()).cloned().unwrap_or_default();
+        for n in l.expr.lets() {
+            if let Some(s) = readers.get_mut(n) {
+                s.extend(mine.iter().cloned());
+            }
+        }
+    }
+    readers
+        .into_iter()
+        .map(|(n, s)| (format!("let.{n}"), s.into_iter().collect()))
+        .collect()
 }
 
 fn fmt_num(v: f64) -> String {
@@ -1108,9 +1163,13 @@ impl Manifest {
             lets: BTreeMap::new(),
             let_dims: BTreeMap::new(),
         };
-        let mut out = Resolution::default();
+        let mut out = Resolution {
+            let_readers: let_readers(&self.lets, &self.value_refs),
+            ..Resolution::default()
+        };
         for l in &self.lets {
             let path = format!("let.{}", l.name);
+            let read = out.let_readers.get(&path).is_some_and(|r| !r.is_empty());
             *ev.path.borrow_mut() = path.clone();
             match dim_of(&l.expr, &ev.let_dims) {
                 Ok(d) => {
@@ -1121,6 +1180,12 @@ impl Manifest {
                                 .insert(l.name.clone(), Some(Resolved { si, dim: d, reads }));
                         }
                         Ok(None) => {
+                            ev.lets.insert(l.name.clone(), None);
+                            out.unknown.push(path);
+                        }
+                        // Lazy (v0.3.53): an entry no value reads has no
+                        // value, and no error.
+                        Err(_) if !read => {
                             ev.lets.insert(l.name.clone(), None);
                             out.unknown.push(path);
                         }
@@ -1206,17 +1271,31 @@ impl Manifest {
             lets: BTreeMap::new(),
             let_dims: BTreeMap::new(),
         };
+        // An entry is evaluated lazily (v0.3.53): its error is this value's
+        // when the value reads it, directly or through another entry.
+        let mut failed: BTreeMap<String, ValueError> = BTreeMap::new();
         for l in &self.lets {
             *ev.path.borrow_mut() = format!("let.{}", l.name);
             if let Ok(d) = dim_of(&l.expr, &ev.let_dims) {
                 ev.let_dims.insert(l.name.clone(), d);
-                let v = ev
-                    .eval(&l.expr, &None)
-                    .ok()
-                    .flatten()
-                    .map(|(si, reads)| Resolved { si, dim: d, reads });
+                let v = match ev.eval(&l.expr, &None) {
+                    Ok(v) => v.map(|(si, reads)| Resolved { si, dim: d, reads }),
+                    Err((code, m)) => {
+                        failed.insert(
+                            l.name.clone(),
+                            err(code, format!("`let.{}: {}`: {m}", l.name, l.written)),
+                        );
+                        None
+                    }
+                };
+                if let Some(e) = l.expr.lets().iter().find_map(|n| failed.get(*n)).cloned() {
+                    failed.entry(l.name.clone()).or_insert(e);
+                }
                 ev.lets.insert(l.name.clone(), v);
             }
+        }
+        if let Some(e) = expr.lets().iter().find_map(|n| failed.get(*n)) {
+            return Err(e.clone());
         }
         *ev.path.borrow_mut() = key.to_string();
         evaluate_one(&ev, &expr, text, key, want, &node.map(str::to_string))

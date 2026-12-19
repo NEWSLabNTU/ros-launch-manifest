@@ -130,40 +130,78 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
             .map(|(name, _)| name.clone()),
     );
 
-    manifest.nodes.retain(|_, node| {
-        should_include(
-            node.if_condition.as_deref(),
-            node.unless_condition.as_deref(),
+    // What each retain removes is recorded (v0.3.53): an item a condition
+    // drops is not declared in this launch configuration, so a consumer
+    // reads no value under it and judges no deviation that names it.
+    let mut undeclared: Vec<String> = Vec::new();
+    let mut gone = |section: &str, name: &str, keep: bool| {
+        if !keep {
+            undeclared.push(format!("{section}.{name}"));
+        }
+        keep
+    };
+    manifest.nodes.retain(|k, node| {
+        gone(
+            "nodes",
+            k,
+            should_include(
+                node.if_condition.as_deref(),
+                node.unless_condition.as_deref(),
+            ),
         )
     });
-    manifest.topics.retain(|_, topic| {
-        should_include(
-            topic.if_condition.as_deref(),
-            topic.unless_condition.as_deref(),
+    manifest.topics.retain(|k, topic| {
+        gone(
+            "topics",
+            k,
+            should_include(
+                topic.if_condition.as_deref(),
+                topic.unless_condition.as_deref(),
+            ),
         )
     });
-    manifest.services.retain(|_, svc| {
-        should_include(svc.if_condition.as_deref(), svc.unless_condition.as_deref())
-    });
-    manifest.actions.retain(|_, act| {
-        should_include(act.if_condition.as_deref(), act.unless_condition.as_deref())
-    });
-    manifest.paths.retain(|_, path| {
-        should_include(
-            path.if_condition.as_deref(),
-            path.unless_condition.as_deref(),
+    manifest.services.retain(|k, svc| {
+        gone(
+            "services",
+            k,
+            should_include(svc.if_condition.as_deref(), svc.unless_condition.as_deref()),
         )
     });
-    manifest.includes.retain(|_, inc| {
-        should_include(inc.if_condition.as_deref(), inc.unless_condition.as_deref())
+    manifest.actions.retain(|k, act| {
+        gone(
+            "actions",
+            k,
+            should_include(act.if_condition.as_deref(), act.unless_condition.as_deref()),
+        )
     });
-
-    // Filter node-level paths too
-    for node in manifest.nodes.values_mut() {
-        node.paths.retain(|_, path| {
+    manifest.paths.retain(|k, path| {
+        gone(
+            "event_chains",
+            k,
             should_include(
                 path.if_condition.as_deref(),
                 path.unless_condition.as_deref(),
+            ),
+        )
+    });
+    manifest.includes.retain(|k, inc| {
+        gone(
+            "includes",
+            k,
+            should_include(inc.if_condition.as_deref(), inc.unless_condition.as_deref()),
+        )
+    });
+
+    // Filter node-level paths too
+    for (n, node) in manifest.nodes.iter_mut() {
+        node.paths.retain(|k, path| {
+            gone(
+                &format!("nodes.{n}.paths"),
+                k,
+                should_include(
+                    path.if_condition.as_deref(),
+                    path.unless_condition.as_deref(),
+                ),
             )
         });
     }
@@ -208,13 +246,36 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
     // one. Recursion happens AFTER the outer retain, so a dropped include is
     // never walked, and each nested manifest gets its own ref cleanup against
     // its own node set.
-    for inc in manifest.includes.values_mut() {
+    for (name, inc) in manifest.includes.iter_mut() {
         let crate::types::IncludeKind::Inline(inner) = &mut inc.kind;
         filter_manifest(inner);
+        undeclared.extend(
+            inner
+                .undeclared
+                .iter()
+                .map(|p| format!("includes.{name}.{p}")),
+        );
     }
+    manifest.undeclared.extend(undeclared);
 
-    // Clean up dangling endpoint references
+    // Clean up dangling endpoint references. An entity left with no
+    // endpoint because every one was a dropped node's is not declared
+    // either, and is recorded the same way.
+    let before: Vec<String> = section_keys(manifest);
     cleanup_dangling_refs(manifest, &conditional_nodes);
+    let after: std::collections::HashSet<String> = section_keys(manifest).into_iter().collect();
+    manifest
+        .undeclared
+        .extend(before.into_iter().filter(|k| !after.contains(k)));
+}
+
+/// `topics.<t>`, `services.<s>`, `actions.<a>`: the entities the
+/// dangling-ref cleanup may remove.
+fn section_keys(m: &crate::Manifest) -> Vec<String> {
+    let mut out: Vec<String> = m.topics.keys().map(|k| format!("topics.{k}")).collect();
+    out.extend(m.services.keys().map(|k| format!("services.{k}")));
+    out.extend(m.actions.keys().map(|k| format!("actions.{k}")));
+    out
 }
 
 /// Remove refs to filtered-out conditional nodes (inferred as optional).
@@ -275,6 +336,17 @@ fn cleanup_dangling_refs(
     manifest
         .actions
         .retain(|_, a| !a.server.is_empty() || !a.client.is_empty() || a.external.is_some());
+}
+
+impl crate::Manifest {
+    /// Whether the dotted path `at` lies under an item a condition removed
+    /// ([`crate::Manifest::undeclared`]): the item itself or a key below it.
+    pub fn undeclared_at(&self, at: &str) -> bool {
+        self.undeclared.iter().any(|d| {
+            at.strip_prefix(d.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+    }
 }
 
 /// Remove refs whose node was conditional and got filtered out (inferred optional).
@@ -406,6 +478,36 @@ fn parse_value(input: &str, vars: bool) -> Option<(Operand, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v0.3.53: what a condition removes is recorded by the path a
+    /// diagnostic names it with, an include's under `includes.<i>.`.
+    #[test]
+    fn a_dropped_item_is_recorded_undeclared() {
+        let mut m = crate::parse_manifest_str(
+            "nodes:\n  a:\n    if: 'false'\n  b:\n    paths:\n      p: { if: 'false', output: [o] }\n    pub: { o: {} }\n\
+             event_chains:\n  c: { if: 'false', output: [/x] }\n  d: { output: [/x] }\n\
+             includes:\n  i:\n    nodes:\n      n: { unless: 'true' }\n\
+             topics:\n  /only_a: { type: T, pub: [a/o] }\n",
+        )
+        .unwrap();
+        filter_manifest(&mut m);
+        let mut u = m.undeclared.clone();
+        u.sort();
+        assert_eq!(
+            u,
+            [
+                "event_chains.c",
+                "includes.i.nodes.n",
+                "nodes.a",
+                "nodes.b.paths.p",
+                "topics./only_a"
+            ]
+        );
+        assert!(m.undeclared_at("event_chains.c"));
+        assert!(m.undeclared_at("event_chains.c.max_latency"));
+        assert!(!m.undeclared_at("event_chains.cc"));
+        assert!(!m.undeclared_at("event_chains.d"));
+    }
 
     // ── Boolean evaluation ──
 

@@ -5391,7 +5391,10 @@ links:
             let sub = &after.nodes[n].subscribers["objects"];
             let link = sub.link.as_deref().expect("a link");
             assert_eq!(
-                after.links[link].max_transport.ms(),
+                after.links[link]
+                    .max_transport
+                    .as_ref()
+                    .and_then(|b| b.ms()),
                 Some(paid),
                 "{n}: the transport it paid is its link's"
             );

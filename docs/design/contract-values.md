@@ -74,6 +74,13 @@ file itself.
 use earlier entries; a forward reference or a cycle is an error. `$(let …)`
 and `$(var …)` are separate namespaces, so a contract name never shadows a
 launch configuration and a reader always knows which side a value came from.
+
+An entry is evaluated lazily (v0.3.53): it is an error only where a value
+that is read uses it, directly or through a later entry. A contract that
+states a chain for the configurations that launch sensing (`if: $(var
+launch_sensing)`) can name the LiDAR driver's parameter in an entry only
+that chain reads; where sensing is not launched the chain is not declared,
+nothing reads the entry, and the driver's absence is no error.
 `let:` also replaces YAML anchors for a number stated once and used in
 several places.
 
@@ -152,6 +159,8 @@ reader sees an expression.
 | the dimension disagrees with the key | `error[param-dimension]` |
 | a `$(var)` assigned two values in the file | `error[var-ambiguous]`; `@<node>` resolves it |
 | no launch tree at all (a contract checked alone) | the value is UNKNOWN, and the rules that need it report incomplete evidence, never zero |
+| the value sits under an item an `if:`/`unless:` drops | not read: no error (v0.3.53: `Manifest::undeclared`) |
+| a `let:` entry fails and no value that is read uses it | not an error: the entry is lazy (v0.3.53) |
 
 `params:` gains `default:` for the fallback.
 

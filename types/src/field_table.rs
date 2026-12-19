@@ -568,7 +568,7 @@ pub const FIELDS: &[Field] = &[
         "links",
         Context::Manifest,
         Kind::Fact,
-        "Named links (play_launch phase 97): `<name>: { max_transport, clock }`, one transport stated once, with its source. A subscriber names the link its hop crosses (`sub.<ep>.link`). Visible to this manifest and its inline includes.",
+        "Named links (play_launch phase 97): `<name>: { max_transport, clock }`, one transport stated once. A subscriber names the link its hop crosses (`sub.<ep>.link`). Visible to this manifest and its inline includes.",
     ),
     removed(
         "supervision",
@@ -584,13 +584,13 @@ pub const FIELDS: &[Field] = &[
         "deviations",
         Context::Manifest,
         Kind::Meta,
-        "Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; renamed in v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding.",
+        "Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; renamed in v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding. An entry whose `at` lies under an item an `if:`/`unless:` drops in this launch configuration (`event_chains.<c>`, `nodes.<n>`, ...) is not judged there (since v0.3.53): the finding cannot occur where the item is not declared.",
     ),
     live(
         "let",
         Context::Manifest,
         Kind::Meta,
-        "Names for values, stated once and read as `$(let <name>)`: a mapping of name to value, in order, at the contract's root. An entry may read earlier entries (and `$(param)`, `$(var)`); a forward reference or a cycle is an error. Separate from launch configurations: `$(var)` never reads it.",
+        "Names for values, stated once and read as `$(let <name>)`: a mapping of name to value, in order, at the contract's root. An entry may read earlier entries (and `$(param)`, `$(var)`); a forward reference or a cycle is an error. Separate from launch configurations: `$(var)` never reads it. Evaluated lazily (since v0.3.53): an entry the launch tree cannot answer (`param-node-unknown`, `param-unset`, ...) is an error only where a value that is declared in this launch configuration reads it, directly or through another entry; an entry read only under items an `if:`/`unless:` drops is not evaluated.",
     ),
     // ── nodes.<name> ──
     live(
@@ -1960,7 +1960,7 @@ pub const FIELDS: &[Field] = &[
         "max_transport",
         Context::Link,
         Kind::Requirement,
-        "The bound on one message's transport across the link, from the publish to the subscriber's take. Required. It is the designed bound, the same on every target. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case, so each target's platform file states what was measured there, under `measured.links.<n>` (`link-unsourced` otherwise, and `link-measured-exceeds` where the measurement breaks the design; registers K11, K25). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`.",
+        "The bound on one message's transport across the link, from the publish to the subscriber's take. Required. Written (`5ms`, `{ duration, source }`) or, since v0.3.53, read from the launch tree like any other duration (`$(var hop_same_host) ms`, `$(param …)`, `$(let …)`), when the link's bound is the deployment's: its provenance is recorded automatically, so it takes no `source:`, and until a consumer evaluates it the link has no number (unknown, never zero). It is the designed bound, the same on every target. A best-effort link (serial, TCP, DDS between processes or hosts) has no derivable worst case, so each target's platform file states what was measured there, under `measured.links.<n>` (`link-unsourced` otherwise, and `link-measured-exceeds` where the measurement breaks the design; registers K11, K25). `play_launch check --against <run>` holds it: a message in a run over the bound is `transport-exceeded`.",
     ),
     deprecated(
         "clock",
