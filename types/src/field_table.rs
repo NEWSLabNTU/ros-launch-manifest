@@ -705,6 +705,18 @@ pub const FIELDS: &[Field] = &[
         "Subscriber (since v0.3.48, replacing `max_age`): the longest interval, on the receiver's own monotonic clock, with no on-time take (one within `max_latency`). The clock starts when the subscription is CREATED, so a missing first sample counts; the target's platform file may state `discovery: { allowance: <duration> }`, added to that first interval only. It accrues only while the current mode's contract has a path publishing the topic, so a dead or hung publisher still accrues it. A silence bound: a breach is always a finding, and a fault reaction happens only where `fault_reaction` is stated. Refused when every publisher of the topic is `aperiodic`, `once`, or external with no rate (`outage-aperiodic`). The map form takes `param`, a parameter of this node in seconds (`max-outage-param`). Refused under `pub:`/`cli:`.",
     ),
     live(
+        "max_publish_age",
+        Context::Endpoint,
+        Kind::Requirement,
+        "Subscriber (since v0.3.55): how old a sample may already be when it is published, from the instant its data describes (where its `header.stamp` starts) to its publication. It names no source, so a consumer whose input topic differs between deployments (an EKF's IMU) still states it; it is judged once a launch tree binds the subscriber, by walking upstream to where the sample's stamp starts: an origin's `source_latency`, plus each forwarding hop's `max_latency` and the forwarding path's `max_latency` (`publish-age-unbounded` names what is missing, `publish-age-exceeds` a composed bound past it). With `max_latency` and `max_outage` it splits the data age at the take into three disjoint spans, so the age itself is derived and stays no key. Refused under `pub:`/`cli:`.",
+    ),
+    live(
+        "source_latency",
+        Context::Endpoint,
+        Kind::Fact,
+        "Publisher (since v0.3.55): the most time from the instant the published data describes to its publication (a driver's capture to publish). Where an age starts, so it belongs on a publisher whose path stamps its own output (a timer, once or aperiodic path); on one whose paths all copy an input's stamp it is refused (`source-latency-forwarder`). Without it, a timer or once origin's publish age is its path's `max_latency`, and an aperiodic origin's is unbounded. Refused under `sub:`/`cli:`.",
+    ),
+    live(
         "availability",
         Context::Endpoint,
         Kind::Requirement,
@@ -985,7 +997,7 @@ pub const FIELDS: &[Field] = &[
         "external",
         Context::Topic,
         Kind::Meta,
-        "Mark one side of this topic as provided by an external system: `pub | sub | both`, or the map `{ side, on_silence }`.",
+        "Mark one side of this topic as provided by an external system: `pub | sub | both`, or the map `{ side, on_silence, source_latency }`.",
     ),
     // ── services.<name> ──
     live(
@@ -2099,6 +2111,12 @@ pub const FIELDS: &[Field] = &[
         "What the external consumer does when the topic goes quiet: `{ after: <d> }`, it reaches its safe state by itself after `after` of silence. Only with an external `sub` side. Without it, silence on a commanded topic is `final-element-silent`.",
     ),
     live(
+        "source_latency",
+        Context::External,
+        Kind::Fact,
+        "The external producer's source latency (since v0.3.55): the most time from the instant a sample describes to its publication, inside a driver the launch tree does not contain. Where the age of this topic's samples starts. Only with an external `pub` side. Without it, a subscriber's `max_publish_age` on this topic is unbounded (`publish-age-unbounded`).",
+    ),
+    live(
         "after",
         Context::OnSilence,
         Kind::Fact,
@@ -2482,6 +2500,9 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::SrvEndpoint, "created", "0.3.48"),
     (Context::Loss, "max", "0.3.48"),
     (Context::Loss, "in", "0.3.48"),
+    (Context::Endpoint, "max_publish_age", "0.3.55"),
+    (Context::Endpoint, "source_latency", "0.3.55"),
+    (Context::External, "source_latency", "0.3.55"),
     (Context::Miss, "max", "0.3.32"),
     (Context::Miss, "in", "0.3.32"),
     (Context::Miss, "max_consecutive", "0.3.32"),

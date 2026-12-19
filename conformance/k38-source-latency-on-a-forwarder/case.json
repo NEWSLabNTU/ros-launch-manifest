@@ -1,0 +1,3 @@
+{ "register": "K38",
+  "rules": ["source-latency-forwarder"],
+  "expect": [{"rule": "source-latency-forwarder", "path": "nodes.relay.pub.out.source_latency"}] }

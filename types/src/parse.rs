@@ -3211,6 +3211,7 @@ fn parse_endpoints(
                         (props.max_latency.is_some(), "max_latency"),
                         (props.max_outage.is_some(), "max_outage"),
                         (props.availability.is_some(), "availability"),
+                        (props.max_publish_age.is_some(), "max_publish_age"),
                     ] {
                         if set {
                             return Err(field_err(
@@ -3223,6 +3224,17 @@ fn parse_endpoints(
                             ));
                         }
                     }
+                }
+                if key != "pub" && props.source_latency.is_some() {
+                    return Err(field_err(
+                        &path,
+                        "source_latency",
+                        &format!(
+                            "`source_latency` is a fact about a PUBLISHER: how old its data \
+                             already is when it is published; a `{key}:` endpoint cannot \
+                             state it (a subscriber states `max_publish_age`)"
+                        ),
+                    ));
                 }
                 if key != "sub" && props.arrival_curve.is_some() {
                     return Err(field_err(
@@ -3369,6 +3381,8 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         max_rate_hz: yaml_rate_bound(yaml, "max_rate", ctx, Context::Endpoint)?,
         max_latency: yaml_bound(yaml, "max_latency", ctx, Context::Endpoint)?,
         max_outage: yaml_bound(yaml, "max_outage", ctx, Context::Endpoint)?,
+        max_publish_age: yaml_bound(yaml, "max_publish_age", ctx, Context::Endpoint)?,
+        source_latency: yaml_bound(yaml, "source_latency", ctx, Context::Endpoint)?,
         availability: parse_availability(yaml, ctx)?,
         state: yaml_bool(yaml, "sampled", ctx)?,
         required: yaml_bool(yaml, "required", ctx)?,
@@ -3949,9 +3963,10 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
             depends_on: None,
             external: None,
             on_silence: None,
+            source_latency: None,
         });
     }
-    let (external, on_silence) = parse_topic_external(yaml, ctx)?;
+    let (external, on_silence, source_latency) = parse_topic_external(yaml, ctx)?;
     Ok(TopicDecl {
         if_condition: yaml_string(yaml, "if", ctx)?,
         unless_condition: yaml_string(yaml, "unless", ctx)?,
@@ -3965,17 +3980,24 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
         depends_on: yaml_string(yaml, "depends_on", ctx)?,
         external,
         on_silence,
+        source_latency,
     })
 }
 
-/// `topics.<t>.external`: a side, or (v0.3.13) the map `{ side, on_silence }`.
-fn parse_topic_external(
-    yaml: &Yaml,
-    ctx: &str,
-) -> Result<(Option<ExternalSide>, Option<OnSilence>), ParseError> {
+/// What `topics.<t>.external` states: the side, what an external consumer
+/// does on silence, and an external producer's source latency.
+type TopicExternal = (
+    Option<ExternalSide>,
+    Option<OnSilence>,
+    Option<crate::duration::Duration>,
+);
+
+/// `topics.<t>.external`: a side, or (v0.3.13) the map `{ side, on_silence }`
+/// (and, since v0.3.55, `source_latency`).
+fn parse_topic_external(yaml: &Yaml, ctx: &str) -> Result<TopicExternal, ParseError> {
     let section = &yaml["external"];
     let Yaml::Hash(_) = section else {
-        return Ok((parse_external_side(yaml, "external", ctx)?, None));
+        return Ok((parse_external_side(yaml, "external", ctx)?, None, None));
     };
     let ectx = &format_path(ctx, "external");
     reject_unknown_keys(section, ectx, Context::External)?;
@@ -4016,7 +4038,16 @@ fn parse_topic_external(
             "`on_silence` is what an external CONSUMER does -- only with `side: sub` or `both`",
         ));
     }
-    Ok((Some(side), on_silence))
+    let source_latency = yaml_duration(section, "source_latency").map_err(|e| reframe(e, ectx))?;
+    if source_latency.is_some() && side == ExternalSide::Sub {
+        return Err(field_err(
+            ectx,
+            "source_latency",
+            "`source_latency` is how old an external PRODUCER's data is when it is \
+             published -- only with `side: pub` or `both`",
+        ));
+    }
+    Ok((Some(side), on_silence, source_latency))
 }
 
 /// Parse an `ExternalSide` enum from a string-valued YAML field.
@@ -7456,6 +7487,36 @@ nodes:
         assert!(e.contains("side") && e.contains("required"), "{e}");
         let e = err_of(&t("{ side: sub, on_silence: {} }"));
         assert!(e.contains("after") && e.contains("required"), "{e}");
+    }
+
+    /// v0.3.55 (rlm #23): a subscriber's publish age and a publisher's (or
+    /// an external producer's) source latency, each on its own side only.
+    #[test]
+    fn a_publish_age_is_a_subscribers_and_a_source_latency_a_publishers() {
+        let ok = parse_manifest_str(
+            "nodes:\n  n:\n    pub:\n      o: { source_latency: 2ms }\n    sub:\n      \
+             i: { max_publish_age: { duration: 20ms, source: requirement } }\n",
+        )
+        .unwrap();
+        let n = &ok.nodes["n"];
+        assert_eq!(n.subscribers["i"].max_publish_age.ms(), Some(20.0));
+        assert_eq!(n.publishers["o"].source_latency.ms(), Some(2.0));
+        let e = err_of("nodes:\n  n:\n    pub:\n      o: { max_publish_age: 20ms }\n");
+        assert!(e.contains("max_publish_age") && e.contains("`pub:`"), "{e}");
+        let e = err_of("nodes:\n  n:\n    sub:\n      i: { source_latency: 2ms }\n");
+        assert!(e.contains("source_latency") && e.contains("`sub:`"), "{e}");
+        let t = |ext: &str| {
+            format!("topics:\n  /imu:\n    type: sensor_msgs/msg/Imu\n    external: {ext}\n")
+        };
+        let ok = parse_manifest_str(&t("{ side: pub, source_latency: 30ms }")).unwrap();
+        assert_eq!(
+            ok.topics["/imu"].source_latency.map(|d| d.as_millis_f64()),
+            Some(30.0)
+        );
+        let e = err_of(&t("{ side: sub, source_latency: 30ms }"));
+        assert!(e.contains("only with `side: pub`"), "{e}");
+        let e = err_of(&t("{ side: pub, source_latency: 30 }"));
+        assert!(e.contains("no unit"), "{e}");
     }
 
     /// v0.3.13 (phase 101): three communication fault classes.

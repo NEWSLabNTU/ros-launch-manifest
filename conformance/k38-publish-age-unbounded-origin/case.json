@@ -1,0 +1,3 @@
+{ "register": "K38",
+  "rules": ["publish-age-exceeds", "publish-age-unbounded"],
+  "expect": [{"rule": "publish-age-unbounded", "path": "nodes.ekf.sub.imu.max_publish_age"}] }

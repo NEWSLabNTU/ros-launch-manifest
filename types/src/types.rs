@@ -1536,6 +1536,23 @@ pub struct EndpointProps {
     /// [`crate::ParamBinding::Own`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_outage: Option<crate::bound::Bound>,
+    /// Sub endpoint (since v0.3.55): how old a sample may already be when it
+    /// is published, from the instant its data describes to its
+    /// publication. A REQUIREMENT that names no source: it is judged once a
+    /// launch tree binds the subscriber to a topic, by walking upstream to
+    /// where the sample's stamp starts (`publish-age-unbounded`,
+    /// `publish-age-exceeds`). With [`Self::max_latency`] and
+    /// [`Self::max_outage`] it splits the data age at the take into three
+    /// disjoint spans, so the age stays derived.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_publish_age: Option<crate::bound::Bound>,
+    /// Pub endpoint (since v0.3.55): the most time from the instant the
+    /// published data describes to its publication. A FACT about where an
+    /// age starts, so it belongs on a path that stamps its own output (a
+    /// timer, once or aperiodic path); on a publisher whose paths all copy an
+    /// input's stamp it is refused (`source-latency-forwarder`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_latency: Option<crate::bound::Bound>,
     /// Sub endpoint (since v0.3.48): the share of each window `over` during
     /// which [`Self::max_outage`] holds. Requires `max_outage`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1921,6 +1938,13 @@ pub struct TopicDecl {
     /// external subscriber side.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_silence: Option<OnSilence>,
+    /// The external PRODUCER's source latency (since v0.3.55): the most time
+    /// from the instant a sample describes to its publication, inside a
+    /// driver the launch tree does not contain. Written in the map form
+    /// `external: { side: pub, source_latency: 30ms }`; only with an
+    /// external publisher side. Where an age starts on this topic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_latency: Option<crate::duration::Duration>,
 }
 
 /// `topics.<t>.external.on_silence`.

@@ -118,6 +118,8 @@ in `default_rules()`.
 | 26 | `reads-unknown`, `reads-queue-shared` | Error | A `reads:` naming no sampled subscriber of the node; a queue read by two paths (v0.3.50) |
 | 27 | `sampled-triggering`, `sampled-unread` | Warning | A sampled subscription that also triggers a path (the triggered path is a triggering hop, its cache's readers sampled hops); one no path reads, on a node with no timer path (v0.3.50) |
 | 28 | `loop-ends` | Error | An event chain whose input and output topics overlap without being one and the same topic, the only form of a feedback loop (v0.3.52) |
+| 29 | `publish-age-unbounded`, `publish-age-exceeds` | Warning | A subscriber's `max_publish_age`, composed upstream from where each sample's stamp starts over the stated budgets: a fact it needs is not stated, each named by its contract path (unbounded); the composed bound is past the requirement, equal meeting it (exceeds). A publisher declared in another manifest leaves it to the consumer, which judges the merged route with `judge_publish_age` (v0.3.55) |
+| 30 | `source-latency-forwarder` | Error | `source_latency` on a publisher whose producing paths all copy an input's stamp, where no age starts (v0.3.55) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,

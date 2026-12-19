@@ -84,6 +84,8 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 | `max_age` |  | removed | <=0.1.22 | duration \| {duration, param, source} |  |  |  | refused since v0.3.48: `max_latency` and `max_outage`; `migrate` rewrites it (written pl 52, rlm 1, island 8, nros 3 at the last regeneration) |
 | `max_latency` | requirement | live | 0.3.48 | duration \| {duration, source} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
 | `max_outage` | requirement | live | 0.3.48 | duration \| {duration, param, source} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
+| `max_publish_age` | requirement | live | 0.3.55 | duration \| {duration, source} |  |  |  | (hand-added at v0.3.55; counts at the next regeneration) |
+| `source_latency` | fact | live | 0.3.55 | duration \| {duration, source} |  |  |  | (hand-added at v0.3.55; counts at the next regeneration) |
 | `availability` | requirement | live | 0.3.48 | {min, over} |  |  |  | (hand-added at v0.3.48; counts at the next regeneration) |
 | `max_age_ms` |  | removed | <=0.1.22 |  |  |  |  |  |
 | `state` |  | removed | <=0.1.22 |  |  |  | scalar 77 |  |
@@ -540,6 +542,7 @@ Inputs (commit): rlm `560104f10b`, pl `3d5eb50fdd`, nros `a05b60c334`, island `0
 |---|---|---|---|---|---|---|---|---|
 | `side` | meta | live | 0.3.13 |  | ncg 1 | **none** |  |  |
 | `on_silence` | fact | live | 0.3.13 |  | pl 1 | **none** |  |  |
+| `source_latency` | fact | live | 0.3.55 | duration |  |  |  | (hand-added at v0.3.55; counts at the next regeneration) |
 
 ### `topics.<name>.external.on_silence`
 

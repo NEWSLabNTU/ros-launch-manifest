@@ -1,0 +1,15 @@
+# Register K38: the aperiodic driver states no `source_latency`, so the
+# age of the EKF's IMU samples has no bound; the finding names the fact.
+nodes:
+  imu_driver:
+    pub: { data: { aperiodic: true } }
+    paths: { read: { trigger: aperiodic, output: [data] } }
+  relay:
+    sub: { in: { max_latency: 2ms } }
+    pub: { out: {} }
+    paths: { fwd: { trigger: { input: [in] }, output: [out], max_latency: 3ms } }
+  ekf:
+    sub: { imu: { max_publish_age: 7ms, max_latency: 5ms, max_outage: 15ms } }
+topics:
+  /sensing/imu/data: { type: sensor_msgs/msg/Imu, pub: [imu_driver/data], sub: [relay/in] }
+  /sensing/imu/relayed: { type: sensor_msgs/msg/Imu, pub: [relay/out], sub: [ekf/imu] }

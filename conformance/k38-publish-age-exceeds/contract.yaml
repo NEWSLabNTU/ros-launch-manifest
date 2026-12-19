@@ -1,0 +1,14 @@
+# Register K38: the same route composes to 7ms, past the EKF's 6ms.
+nodes:
+  imu_driver:
+    pub: { data: { source_latency: 2ms } }
+    paths: { read: { trigger: aperiodic, output: [data] } }
+  relay:
+    sub: { in: { max_latency: 2ms } }
+    pub: { out: {} }
+    paths: { fwd: { trigger: { input: [in] }, output: [out], max_latency: 3ms } }
+  ekf:
+    sub: { imu: { max_publish_age: 6ms, max_latency: 5ms, max_outage: 15ms } }
+topics:
+  /sensing/imu/data: { type: sensor_msgs/msg/Imu, pub: [imu_driver/data], sub: [relay/in] }
+  /sensing/imu/relayed: { type: sensor_msgs/msg/Imu, pub: [relay/out], sub: [ekf/imu] }

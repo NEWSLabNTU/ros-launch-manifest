@@ -10,7 +10,7 @@ pub mod rates;
 pub mod rules;
 pub use rules::{
     links::judge_links_on_target, measured::judge_measured_on_target,
-    outage_tightness::judge_hop as judge_outage_hop,
+    outage_tightness::judge_hop as judge_outage_hop, publish_age::judge as judge_publish_age,
 };
 
 pub use check::{
