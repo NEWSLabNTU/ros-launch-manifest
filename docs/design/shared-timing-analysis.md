@@ -1,8 +1,9 @@
 # Shared timing analysis: what rlm owns, and what each realizer owns
 
-**Revision proposed (2026-12-19): the analysis engine and the meaning of the run-time checks move to
-play_launch (section 12, questions 10 to 13). That revision needs both realizers' sign-off again; until it
-has it, sections 2 to 9 stand as signed.**
+**Revision (2026-12-19): the analysis engine and the meaning of the run-time checks move to play_launch
+(section 12, questions 10 to 13), signed off by both realizers' users on 2026-12-19, with play_launch's
+condition that the library lives in its ROS-free layer-2 workspace (section 12.1). Section 12 replaces the
+destinations section 2 gave the arithmetic and the view writers.**
 
 **Status (2026-12-12): questions 1 to 9 signed off by both realizers. Joint note between nano-ros and
 play_launch; nothing implemented.**
@@ -11,8 +12,8 @@ that realizer's session. Until both are recorded below, no code moves.
 
 | Realizer | Reviewer | Sign-off |
 | --- | --- | --- |
-| nano-ros (RTOS) | nros 241 | **signed off by the user, 2026-12-11** (questions 1 to 6, at 6f6bce1); **2026-12-12** (questions 7 to 9, at e041510) |
-| play_launch (Linux) | the play_launch session (play 118) | **signed off by the user, 2026-12-12** (questions 1 to 9, at f5de540) |
+| nano-ros (RTOS) | nros 241 | **signed off by the user, 2026-12-11** (questions 1 to 6, at 6f6bce1); **2026-12-12** (questions 7 to 9, at e041510); **2026-12-19** (questions 10 to 13: the user's ruling in the nano-ros session) |
+| play_launch (Linux) | the play_launch session (play 118) | **signed off by the user, 2026-12-12** (questions 1 to 9, at f5de540); **2026-12-19** (questions 10 to 13, with the layer-2 condition) |
 
 Origin:
 - nano-ros RFC-0151 ("the real-time compiler"), section D12, ruled by the user on 2026-12-11;
@@ -339,14 +340,15 @@ of section 6, and section 11.
 | Static contract checks (`rate-hierarchy`, `link-exceeds-latency`, `outage-aperiodic`, ...) | rlm | they read the contract alone |
 | `Diagnostic` and origins, the guarantee vocabulary, the target-fact term list (`Term`, `Premise`) | rlm | the types both realizers exchange |
 | The written semantics and composition theorems, and the mechanised proofs when they start | rlm | the specification every implementation is held to |
-| **The analysis engine:** response-time arithmetic with the interface of section 3, arrival propagation and its fixed point with the response times, merges, chain composition, queue backlog, weakly-hard misses, the platform-independent part of the realized FTTI | **play_launch**, one library crate that both realizers call | one implementation; rlm stays free of algorithms and runtime |
+| **The analysis engine:** response-time arithmetic with the interface of section 3, arrival propagation and its fixed point with the response times, merges, chain composition, queue backlog, weakly-hard misses, the platform-independent part of the realized FTTI | **play_launch**, one library crate that both realizers call, in its ROS-free layer-2 workspace (`src/ros-launch-resolve/`) | one implementation; rlm stays free of algorithms and runtime; nano-ros builds layer 2 without ROS (`just check-layer2-isolation`), so a crate anywhere else in play_launch would pull ROS into its build |
 | **The meaning of each run-time check:** silence (`max_outage`), late take (`max_latency`), rate, route deadline, and the detection-time formula each one implies | **play_launch**, in the same library | both realizers report the same violation at the same detection time |
 | View file formats and writers | **play_launch** | over L2 and the engine's results |
 | Linux: pass manager and driver, L3/L4 (threads, `SCHED_FIFO`, fair server), the Linux task-set builder and terms, `PosixHost`, the monitors in the container | play_launch | as section 2 |
 | RTOS: pass manager and driver, L3/L4 (static executor, levels, kernel servers, tick, interrupts), the RTOS task-set builder and terms (kernel overheads, the executor's pass tail and wakes, the RMW backend's tasks and locks), per-board timing profiles, RMW descriptor facts, probe sidecars | nano-ros | as section 2 |
 | The monitors on the target, in the nano-ros executor | nano-ros | they run `no_std` on the device; they implement play_launch's definition of each check, tested against it |
 
-So the dependency runs one way: play_launch's library depends on rlm's types, and nano-ros's driver depends on
+The library is play_launch's issue 0124, which also records the order of question 13; the other play_launch
+work items are its issues 0125 to 0130. So the dependency runs one way: play_launch's library depends on rlm's types, and nano-ros's driver depends on
 play_launch's library and on rlm. Nothing in rlm depends on either realizer.
 
 ### 12.2 How the code moves
@@ -403,3 +405,7 @@ play_launch's library and on rlm. Nothing in rlm depends on either realizer.
   questions now carry both realizers' sign-off.
 - 2026-12-19: section 12 proposed by nano-ros after the user's ruling that the analysis engine and the
   run-time checks are implemented in play_launch. Questions 10 to 13 need both realizers' sign-off.
+- 2026-12-19: play_launch signed off by the user on questions 10 to 13 (play 118 session), on the
+  condition that the analysis library lives in play_launch's ROS-free layer-2 workspace
+  (`src/ros-launch-resolve/`), recorded in section 12.1. nano-ros's sign-off is the user's ruling of the same
+  day in the nano-ros session. Section 12 is now agreed by both realizers.
