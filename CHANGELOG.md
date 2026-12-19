@@ -6,6 +6,35 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.54 - 2026-12-19
+
+GRAMMAR_VERSION 0.3.54 (`route:` on an event chain). The workspace version
+moves to 0.30.0: `PathDecl` and the model's `PathContract` gain a field,
+`route`, so a consumer that builds one literally adds `route: None`.
+
+- **An event chain states which route it is judged on** (autoware-contract
+  #119, register K37). `route: latest` (the default, the reading before the
+  key) bounds the time until every route from the input has delivered: the
+  longest route, `max` at every join and over the ends. `route: earliest`
+  bounds the first output that reflects the input: `min` where routes are
+  alternatives and over the ends, while a `sync:` path still waits for its
+  slowest input. The route set is the same under both; only the choice
+  among its routes differs. Refused on a node path; any other word is
+  refused naming the two. `PathDecl::route`, `PathDecl::chain_route()`,
+  `ChainRoute` (types and model).
+- **The derivation routes by it.** `derive`'s `critical_path` and
+  `loop_path` take the route, so `resolve_chains` ranks the selected
+  route's paths: an earliest chain shapes only the first route's members
+  for its deadline.
+- **Spec.** contract-semantics 4.3 amends the event chain's `max_latency`
+  (t₁ per `route`) and defines `event_chains.route`; K37 records that the
+  definition said "first output" while the derivation charged the latest
+  route at an unsynchronised fan-in (composition-proofs theorem 3(b), now
+  tight under either reading). contract-theory "Which route: `route:`";
+  the consumer's rule tables name `chain-latest-route` (info: the latest
+  route and its total beside an earliest chain it judges). Conformance
+  cases `k8-route-*`.
+
 ## v0.3.53 - 2026-12-19
 
 GRAMMAR_VERSION 0.3.53 (a link's bound may read the launch tree). The
