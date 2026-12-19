@@ -50,6 +50,7 @@
 
 pub mod graph;
 pub mod levels;
+pub mod publish_age;
 pub mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,6 +61,7 @@ use ros_launch_manifest_sched::{
     MapperNode, MapperPath, ResolvedChain, SegmentNode,
 };
 
+pub use publish_age::{SubscriberPublishAge, publish_age_graph, publish_ages};
 use view::{ModelView, NodeView};
 pub use view::{TopicView, parse_criticality_label};
 
