@@ -1,0 +1,5 @@
+name = "rlm-proofs"
+defaultTargets = ["RlmProofs"]
+
+[[lean_lib]]
+name = "RlmProofs"
