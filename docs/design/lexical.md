@@ -255,7 +255,7 @@ Run as the value is parsed (`check_static`, `parse_lets`), so they are part of w
 - A `$(let)` names an entry of `let:` written before the value; an entry of `let:` reads only the entries above it, never itself.
 - In `let:`, every `$(param)` and `$(var)` has a unit, unless the entry, reading it as a dimensionless number, has a dimension (v0.3.44).
 
-Dimensions and ranges are judged when the consumer evaluates the value against the launch tree, not here: `param-dimension` (`+` and `-` need equal dimensions, the result must be the key's), `value-range` (a time not negative, a rate positive, a count whole and not negative, every value finite), `var-unset`, `var-ambiguous`.
+Dimensions and ranges are judged when the consumer evaluates the value against the launch tree, not here: `param-dimension` (`+` and `-` need equal dimensions, the result must be the key's), `value-range` (a time not negative, a rate positive, a count whole and not negative, every value finite), `var-unset` (except in `topics.<t>.external.source_latency`, where an unset configuration makes the value unknown, since v0.3.57), `var-ambiguous`.
 
 ## 5. Which language reads a scalar
 

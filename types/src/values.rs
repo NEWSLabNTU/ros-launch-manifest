@@ -29,7 +29,15 @@
 //! - **A value outside its key's range** (a negative duration, a rate that
 //!   is not positive, a count that is not a whole number) is
 //!   `error[value-range]`, naming the value and where it came from.
-//! - **A configuration no launch file sets** is `error[var-unset]`.
+//! - **A configuration no launch file sets** is `error[var-unset]`, except
+//!   in `topics.<t>.external.source_latency` (since v0.3.57): a fact about a
+//!   producer outside the launch tree, which a deployment without that
+//!   producer has no number for. There the value is unknown, and the
+//!   configurations are recorded ([`Resolution::unset`], [`ValueRef::unset`])
+//!   so the publish-age walk names them in `publish-age-unbounded`. A
+//!   publisher endpoint's `source_latency` describes the node's own code,
+//!   which the launch tree starts, so an unset configuration there stays an
+//!   error.
 //! - **The dimension check is the consumer's**, not the parser's: its
 //!   message names the value and its source, which only the launch tree
 //!   knows, and a wrong dimension must not drop the whole file the way a
@@ -656,6 +664,21 @@ pub struct ValueRef {
     /// The evaluated value, once a consumer has resolved the contract.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<Resolved>,
+    /// The launch configurations it reads that no launch file sets, once a
+    /// consumer has resolved the contract: only for a value where that makes
+    /// it unknown instead of an error (since v0.3.57,
+    /// [`unset_makes_unknown`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unset: Vec<String>,
+}
+
+/// Whether an unset launch configuration makes the value at `path` unknown
+/// rather than `error[var-unset]` (since v0.3.57): only
+/// `topics.<t>.external.source_latency`, a fact about a producer outside the
+/// launch tree that a deployment without that producer cannot give.
+pub fn unset_makes_unknown(path: &str) -> bool {
+    let p = path.strip_suffix(".duration").unwrap_or(path);
+    p.starts_with("topics.") && p.ends_with(".external.source_latency")
 }
 
 impl ValueRef {
@@ -784,6 +807,10 @@ pub struct Resolution {
     /// Paths whose value is unknown (no launch tree, or an input that is).
     pub unknown: Vec<String>,
     pub errors: Vec<ValueError>,
+    /// By path: the launch configurations no launch file sets that left a
+    /// value unknown instead of an error (since v0.3.57,
+    /// [`unset_makes_unknown`]). Each path is also in [`Self::unknown`].
+    pub unset: BTreeMap<String, Vec<String>>,
     /// By `let.<name>`: the paths of the values that read the entry,
     /// directly or through another entry (v0.3.53). An entry is evaluated
     /// lazily: one that cannot be evaluated is an error only where a value
@@ -794,6 +821,16 @@ pub struct Resolution {
 }
 
 impl Resolution {
+    /// Copy each value's evaluation onto the contract's references: its
+    /// number ([`ValueRef::resolved`]) and the unset configurations that
+    /// left it unknown ([`ValueRef::unset`]).
+    pub fn annotate(&self, refs: &mut [ValueRef]) {
+        for r in refs {
+            r.resolved = self.values.get(&r.path).cloned();
+            r.unset = self.unset.get(&r.path).cloned().unwrap_or_default();
+        }
+    }
+
     /// The errors to report when only the values whose path `read`
     /// accepts are read: the others sit under items a condition dropped
     /// (`if:`/`unless:`), which declare nothing in this launch
@@ -1189,6 +1226,16 @@ impl Manifest {
                             ev.lets.insert(l.name.clone(), None);
                             out.unknown.push(path);
                         }
+                        // v0.3.57: an unset configuration read only by
+                        // values it makes unknown is no error either.
+                        Err(("var-unset", _))
+                            if out.let_readers[&path]
+                                .iter()
+                                .all(|p| unset_makes_unknown(p)) =>
+                        {
+                            ev.lets.insert(l.name.clone(), None);
+                            out.unknown.push(path);
+                        }
                         Err((code, message)) => {
                             ev.lets.insert(l.name.clone(), None);
                             out.errors.push(ValueError {
@@ -1228,7 +1275,23 @@ impl Manifest {
                         message,
                     }),
                 },
-                Ok(None) => out.unknown.push(r.path.clone()),
+                Ok(None) => {
+                    out.unknown.push(r.path.clone());
+                    if unset_makes_unknown(&r.path) {
+                        let unset = self.unset_vars(&ev, &r.expr);
+                        if !unset.is_empty() {
+                            out.unset.insert(r.path.clone(), unset);
+                        }
+                    }
+                }
+                // v0.3.57: a fact about a producer outside the launch tree
+                // that this deployment does not give is unknown, not an
+                // error; the configurations are named where it is judged.
+                Err(("var-unset", _)) if unset_makes_unknown(&r.path) => {
+                    out.unknown.push(r.path.clone());
+                    out.unset
+                        .insert(r.path.clone(), self.unset_vars(&ev, &r.expr));
+                }
                 Err((code, message)) => out.errors.push(ValueError {
                     path: r.path.clone(),
                     code,
@@ -1236,6 +1299,49 @@ impl Manifest {
                 }),
             }
         }
+        out
+    }
+
+    /// The launch configurations `expr` reads, directly or through its
+    /// `let:` entries, that `ev`'s launch tree reports unset, in order.
+    fn unset_vars(&self, ev: &Eval, expr: &Expr) -> Vec<String> {
+        fn walk(m: &Manifest, ev: &Eval, e: &Expr, out: &mut Vec<String>) {
+            match e {
+                Expr::Var {
+                    name, at, written, ..
+                } => {
+                    let unset = matches!(
+                        ev.lookup.var(
+                            &RefAt {
+                                path: &ev.path.borrow(),
+                                written,
+                            },
+                            name,
+                            at.as_deref(),
+                        ),
+                        Read::Error {
+                            code: "var-unset",
+                            ..
+                        }
+                    );
+                    if unset && !out.contains(name) {
+                        out.push(name.clone());
+                    }
+                }
+                Expr::Let(n) => {
+                    if let Some(l) = m.lets.iter().find(|l| &l.name == n) {
+                        walk(m, ev, &l.expr, out);
+                    }
+                }
+                Expr::Bin { lhs, rhs, .. } => {
+                    walk(m, ev, lhs, out);
+                    walk(m, ev, rhs, out);
+                }
+                Expr::Num { .. } | Expr::Param { .. } => {}
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, ev, expr, &mut out);
         out
     }
 
@@ -1331,9 +1437,7 @@ pub fn resolve_manifest_str(
     let resolution = first.resolve_values(lookup);
     let mut manifest =
         crate::parse::parse_manifest_str_with_values(source, Some(&resolution.values))?;
-    for r in &mut manifest.value_refs {
-        r.resolved = resolution.values.get(&r.path).cloned();
-    }
+    resolution.annotate(&mut manifest.value_refs);
     Ok((
         crate::parse::ParseResult {
             manifest,
@@ -1477,6 +1581,56 @@ mod tests {
 
     fn manifest(src: &str) -> Manifest {
         crate::parse_manifest_str(src).unwrap()
+    }
+
+    /// v0.3.57: an unset configuration in an external producer's source
+    /// latency, directly or through a `let:` entry only it reads, is
+    /// unknown with the configuration recorded; anywhere else it is
+    /// `var-unset`.
+    #[test]
+    fn an_unset_configuration_is_unknown_only_in_an_external_source_latency() {
+        let src = "let:\n  cam: $(var cam_ms) ms + 1ms\n  other: $(var other_ms) ms\n\
+                   nodes:\n  d:\n    pub: { o: { source_latency: $(var drv_ms) ms } }\n\
+                   \x20   sub: { i: { max_outage: $(let other) } }\n\
+                   topics:\n  /a:\n    type: std_msgs/msg/Empty\n\
+                   \x20   external: { side: pub, source_latency: $(var cam_ms) ms }\n\
+                   \x20 /b:\n    type: std_msgs/msg/Empty\n\
+                   \x20   external: { side: pub, source_latency: { duration: $(let cam) } }\n";
+        let (pr, res) = resolve_manifest_str(src, &Tree).unwrap();
+        let mut errs: Vec<_> = res
+            .errors
+            .iter()
+            .map(|e| (e.code, e.path.as_str()))
+            .collect();
+        errs.sort();
+        assert_eq!(
+            errs,
+            vec![
+                ("var-unset", "let.other"),
+                ("var-unset", "nodes.d.pub.o.source_latency")
+            ]
+        );
+        assert_eq!(
+            res.unset.get("topics./a.external.source_latency"),
+            Some(&vec!["cam_ms".to_string()])
+        );
+        let b = res
+            .unset
+            .iter()
+            .find(|(p, _)| p.starts_with("topics./b."))
+            .map(|(_, v)| v.clone());
+        assert_eq!(b, Some(vec!["cam_ms".to_string()]));
+        let a = pr
+            .manifest
+            .value_refs
+            .iter()
+            .find(|r| r.path == "topics./a.external.source_latency")
+            .unwrap();
+        assert_eq!(a.unset, vec!["cam_ms".to_string()]);
+        assert!(unset_makes_unknown(
+            "topics./b.external.source_latency.duration"
+        ));
+        assert!(!unset_makes_unknown("nodes.d.pub.o.source_latency"));
     }
 
     /// v0.3.18 (rlm#7): a predicate's value may read a `let:` entry or the

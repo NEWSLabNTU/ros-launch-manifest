@@ -1,0 +1,14 @@
+# Register K38 (since v0.3.57): a publisher's `source_latency` describes the
+# node's own code, which the launch tree starts; an unset configuration there
+# is still `var-unset`, unlike an external producer's.
+nodes:
+  camera_driver:
+    pub: { image: { source_latency: $(var camera_source_latency) ms } }
+    paths: { capture: { trigger: aperiodic, output: [image] } }
+  decompressor:
+    sub: { image: { max_publish_age: 50ms, max_latency: 5ms } }
+topics:
+  /sensing/camera/image:
+    type: sensor_msgs/msg/CompressedImage
+    pub: [camera_driver/image]
+    sub: [decompressor/image]

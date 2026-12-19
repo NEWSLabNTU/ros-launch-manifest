@@ -57,6 +57,52 @@ struct Case {
     /// The verdict the trace must get (`holds`, `violated`, `unverified`).
     #[serde(default)]
     verdict: Option<Verdict>,
+    /// A launch tree (since v0.3.57): the launch configurations its launch
+    /// files set, by name. The contract's values are evaluated against it
+    /// before the rules run: a `$(var)` it does not name is unset, a
+    /// `$(param)` is `param-unset`. The evaluation's errors are findings
+    /// too, by their code and path.
+    #[serde(default)]
+    configurations: Option<std::collections::BTreeMap<String, f64>>,
+}
+
+/// The launch tree of a case's `configurations`.
+struct Configurations<'a>(&'a std::collections::BTreeMap<String, f64>);
+
+impl ros_launch_manifest_types::values::Lookup for Configurations<'_> {
+    fn param(
+        &self,
+        at: &ros_launch_manifest_types::values::RefAt,
+        _: &ros_launch_manifest_types::values::ParamNode,
+        name: &str,
+    ) -> ros_launch_manifest_types::values::Read {
+        ros_launch_manifest_types::values::Read::Error {
+            code: "param-unset",
+            message: format!("`{}`: no launch source sets `{name}`", at.written),
+        }
+    }
+    fn var(
+        &self,
+        at: &ros_launch_manifest_types::values::RefAt,
+        name: &str,
+        _: Option<&str>,
+    ) -> ros_launch_manifest_types::values::Read {
+        use ros_launch_manifest_types::values::Read;
+        match self.0.get(name) {
+            Some(v) => Read::Value {
+                raw: *v,
+                at: "case.json".into(),
+                node: None,
+            },
+            None => Read::Error {
+                code: "var-unset",
+                message: format!(
+                    "`{}`: no launch file sets the configuration `{name}`",
+                    at.written
+                ),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Clone)]
@@ -91,7 +137,16 @@ pub fn run_case(dir: &Path) -> Result<(), String> {
     let case: Case =
         serde_json::from_str(&read("case.json")?).map_err(|e| format!("case.json: {e}"))?;
     let text = read("contract.yaml")?;
-    let parsed = parse_manifest_str(&text);
+    let (parsed, value_errors) = match &case.configurations {
+        Some(c) => {
+            match ros_launch_manifest_types::values::resolve_manifest_str(&text, &Configurations(c))
+            {
+                Ok((p, res)) => (Ok(p.manifest), res.errors),
+                Err(e) => (Err(e), Vec::new()),
+            }
+        }
+        None => (parse_manifest_str(&text), Vec::new()),
+    };
     if let Some(want) = &case.parse_error_contains {
         return match parsed {
             Err(e) if e.to_string().contains(want.as_str()) => Ok(()),
@@ -137,6 +192,10 @@ pub fn run_case(dir: &Path) -> Result<(), String> {
             ));
         }
     }
+    let value_findings = value_errors.into_iter().map(|e| Expected {
+        rule: e.code.to_string(),
+        path: e.path,
+    });
     let mut found: Vec<Expected> = run_checks(&manifest)
         .diagnostics
         .into_iter()
@@ -155,11 +214,12 @@ pub fn run_case(dir: &Path) -> Result<(), String> {
                 })
                 .unwrap_or_default(),
         )
-        .filter(|d| case.rules.contains(&d.rule_id))
         .map(|d| Expected {
             rule: d.rule_id,
             path: d.path,
         })
+        .chain(value_findings)
+        .filter(|d| case.rules.contains(&d.rule))
         .collect();
     found.sort();
     found.dedup();

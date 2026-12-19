@@ -1,0 +1,4 @@
+{ "register": "K38",
+  "configurations": { "camera_source_latency": 60 },
+  "rules": ["var-unset", "publish-age-exceeds", "publish-age-unbounded"],
+  "expect": [{"rule": "publish-age-exceeds", "path": "nodes.decompressor.sub.image.max_publish_age"}] }

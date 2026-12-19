@@ -1,0 +1,13 @@
+# Register K38 (since v0.3.57): the unset configuration is read through a
+# `let:` entry that only the external source latency reads; the entry is no
+# error either, and the publish age is unbounded.
+let:
+  camera_latency: $(var camera_source_latency) ms + 5ms
+nodes:
+  decompressor:
+    sub: { image: { max_publish_age: 50ms, max_latency: 5ms } }
+topics:
+  /sensing/camera/image:
+    type: sensor_msgs/msg/CompressedImage
+    sub: [decompressor/image]
+    external: { side: pub, source_latency: $(let camera_latency) }

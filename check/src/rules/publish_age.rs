@@ -26,7 +26,10 @@ use super::{ValidationRule, endpoint_topic::topic_for_sub};
 use crate::{CheckContext, graph::DataflowGraph};
 use ros_launch_manifest_types::{
     EffectiveTrigger, ExternalSide, Manifest, NodeDecl, OptBound,
-    publish_age::{Graph, Input, Missing, Producer, Producing, PublishAge, Publisher, Topic},
+    publish_age::{
+        Graph, Input, Missing, Producer, Producing, PublishAge, Publisher, Topic,
+        unset_configurations,
+    },
 };
 
 pub use ros_launch_manifest_types::publish_age::judge;
@@ -73,6 +76,15 @@ pub fn graph_of(manifest: &Manifest) -> Graph {
             .iter()
             .any(|r| r.path == path || r.path.strip_suffix(".duration") == Some(path))
     };
+    // Since v0.3.57: the configurations no launch file sets that left it so.
+    let unset = |path: &str| {
+        manifest
+            .value_refs
+            .iter()
+            .filter(|r| r.path == path || r.path.strip_suffix(".duration") == Some(path))
+            .flat_map(|r| r.unset.iter().cloned())
+            .collect::<Vec<_>>()
+    };
     for (n, node) in &manifest.nodes {
         for (e, props) in &node.publishers {
             let producers = node
@@ -109,6 +121,9 @@ pub fn graph_of(manifest: &Manifest) -> Graph {
                 external_source_latency_unknown: read(&format!(
                     "topics.{t}.external.source_latency"
                 )),
+                external_source_latency_unset: unset(&format!(
+                    "topics.{t}.external.source_latency"
+                )),
             },
         );
     }
@@ -122,6 +137,10 @@ fn contract_path(m: &Missing) -> String {
         Missing::PathLatency(p) | Missing::HopLatency(p) => format!("`{p}.max_latency`"),
         Missing::Trigger(p) => format!("`{p}.trigger`"),
         Missing::ExternalSourceLatency(t) => format!("`topics.{t}.external.source_latency`"),
+        Missing::ExternalSourceLatencyUnset(t, names) => format!(
+            "`topics.{t}.external.source_latency` (it reads {}, which no launch file sets)",
+            unset_configurations(names)
+        ),
         Missing::Cycle(t) => format!(
             "an origin on the cycle through topic '{t}' (every path on it copies its input's \
              stamp)"
@@ -282,6 +301,64 @@ mod tests {
             f[0].1
                 .contains("`nodes.imu_driver.pub.data.source_latency`"),
             "{f:?}"
+        );
+    }
+
+    /// v0.3.57: an external source latency left unknown by an unset launch
+    /// configuration is a missing fact, and the finding names the
+    /// configuration.
+    #[test]
+    fn an_unset_external_source_latency_names_its_configuration() {
+        struct Unset;
+        impl ros_launch_manifest_types::values::Lookup for Unset {
+            fn param(
+                &self,
+                _: &ros_launch_manifest_types::values::RefAt,
+                _: &ros_launch_manifest_types::values::ParamNode,
+                _: &str,
+            ) -> ros_launch_manifest_types::values::Read {
+                ros_launch_manifest_types::values::Read::Unknown
+            }
+            fn var(
+                &self,
+                _: &ros_launch_manifest_types::values::RefAt,
+                name: &str,
+                _: Option<&str>,
+            ) -> ros_launch_manifest_types::values::Read {
+                ros_launch_manifest_types::values::Read::Error {
+                    code: "var-unset",
+                    message: name.to_string(),
+                }
+            }
+        }
+        let src = "nodes:\n  dec:\n    sub: { img: { max_publish_age: 50ms, max_latency: 5ms } }\n\
+                   topics:\n  /img:\n    type: sensor_msgs/msg/Image\n    sub: [dec/img]\n\
+                   \x20   external: { side: pub, source_latency: $(var camera_source_latency) ms }\n";
+        let (pr, res) =
+            ros_launch_manifest_types::values::resolve_manifest_str(src, &Unset).unwrap();
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        let f: Vec<_> = run_checks(&pr.manifest)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.rule_id.starts_with("publish-age"))
+            .collect();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].rule_id, "publish-age-unbounded");
+        assert!(
+            f[0].message.contains(
+                "`topics./img.external.source_latency` (it reads the launch configuration \
+                 `camera_source_latency`, which no launch file sets)"
+            ),
+            "{}",
+            f[0].message
+        );
+        // Read alone, with no launch tree, it stays unknown: no finding.
+        let m = parse_manifest_str(src).unwrap();
+        assert!(
+            !run_checks(&m)
+                .diagnostics
+                .iter()
+                .any(|d| d.rule_id.starts_with("publish-age"))
         );
     }
 

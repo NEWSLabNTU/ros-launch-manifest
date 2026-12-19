@@ -1,0 +1,10 @@
+# Register K38 (since v0.3.57): the same contract where the deployment sets
+# the configuration: 60ms of source latency is past the 50ms requirement.
+nodes:
+  decompressor:
+    sub: { image: { max_publish_age: 50ms, max_latency: 5ms } }
+topics:
+  /sensing/camera/image:
+    type: sensor_msgs/msg/CompressedImage
+    sub: [decompressor/image]
+    external: { side: pub, source_latency: $(var camera_source_latency) ms }

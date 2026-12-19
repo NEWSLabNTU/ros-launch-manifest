@@ -74,6 +74,10 @@ pub fn describe_missing(m: &Missing) -> String {
         Missing::ExternalSourceLatency(t) => {
             format!("`external.source_latency` of topic '{t}'")
         }
+        Missing::ExternalSourceLatencyUnset(t, names) => format!(
+            "`external.source_latency` of topic '{t}' (it reads {}, which no launch file sets)",
+            ros_launch_manifest_types::publish_age::unset_configurations(names)
+        ),
         Missing::Cycle(t) => format!(
             "an origin on the cycle through topic '{t}' (every path on it copies its input's \
              stamp)"
@@ -188,6 +192,12 @@ pub fn publish_age_graph(model: &SystemModel) -> Graph {
                     .topics
                     .get(t)
                     .is_some_and(|c| c.source_latency_unknown),
+                external_source_latency_unset: model
+                    .contracts
+                    .topics
+                    .get(t)
+                    .map(|c| c.source_latency_unset.clone())
+                    .unwrap_or_default(),
             },
         );
     }
@@ -366,6 +376,25 @@ mod tests {
             },
         );
         assert_eq!(publish_ages(&m)[0].age, PublishAge::Unknown);
+        // v0.3.57: unknown because the deployment sets no configuration
+        // for it: unbounded, the finding naming the configuration.
+        m.contracts.topics.insert(
+            s("/sensing/imu/imu_raw"),
+            TopicContract {
+                source_latency_unknown: true,
+                source_latency_unset: vec![s("imu_latency")],
+                ..Default::default()
+            },
+        );
+        let (rule, msg) = publish_ages(&m)[0].finding().unwrap();
+        assert_eq!(rule, "publish-age-unbounded");
+        assert!(
+            msg.contains(
+                "`external.source_latency` of topic '/sensing/imu/imu_raw' (it reads the launch \
+                 configuration `imu_latency`, which no launch file sets)"
+            ),
+            "{msg}"
+        );
     }
 
     /// The same tree with a driver that states no `source_latency`:

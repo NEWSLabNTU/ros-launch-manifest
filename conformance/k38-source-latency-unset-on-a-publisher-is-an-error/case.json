@@ -1,0 +1,4 @@
+{ "register": "K38",
+  "configurations": {},
+  "rules": ["var-unset", "publish-age-exceeds", "publish-age-unbounded"],
+  "expect": [{"rule": "var-unset", "path": "nodes.camera_driver.pub.image.source_latency"}] }

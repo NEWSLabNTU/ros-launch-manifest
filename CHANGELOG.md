@@ -6,6 +6,50 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.57 - (unreleased)
+
+An unset launch configuration in an external producer's source latency is
+unknown, not an error (register K38). Until now a `$(var x)` no launch file
+sets was `error[var-unset]` wherever it was read. For
+`topics.<t>.external.source_latency`, a fact about a producer outside the
+launch tree, that broke the check of every deployment without that producer
+(a sensor kit with no traffic-light camera has no exposure-to-publication
+time to give): the honest outcome is that the publish age is unbounded, not
+a broken check.
+- `values::unset_makes_unknown(path)`: true only for
+  `topics.<t>.external.source_latency` (and its map form's `.duration`).
+  There `Manifest::resolve_values` reads `var-unset` as an unknown value,
+  also through a `let:` entry that only such values read, and records the
+  unset configurations in `Resolution::unset` (by path);
+  `Resolution::annotate` copies them, with the number, onto
+  `ValueRef::unset` / `ValueRef::resolved` (`resolve_manifest_str` calls
+  it; a realizer that evaluates per scope should too). Everywhere else
+  `var-unset` stays an error.
+- The walk: `publish_age::Topic::external_source_latency_unset` and
+  `Missing::ExternalSourceLatencyUnset(topic, configurations)` make the
+  topic's publish age unbounded, so a subscriber's `max_publish_age` gets
+  `publish-age-unbounded` (a warning) naming the configuration:
+  "`topics.<t>.external.source_latency` (it reads the launch configuration
+  `camera_source_latency`, which no launch file sets)". A reference with no
+  value for another reason (no launch tree) stays `PublishAge::Unknown`, as
+  in v0.3.56. `check` fills it from `ValueRef::unset`,
+  `derive::publish_age_graph` from the model's new
+  `TopicContract::source_latency_unset`.
+- A publisher endpoint's `source_latency` keeps `var-unset` an error. It
+  describes the node's own code, which the launch tree starts: the producer
+  is in this deployment, so the number exists and an unset configuration is
+  a mistake of the deployment, not an absent sensor. A driver the deployment
+  does not run is not in the launch tree, so its endpoint's value is never
+  evaluated.
+- The conformance runner takes `configurations` in `case.json`: a launch
+  tree setting those launch configurations, the contract evaluated against
+  it, and the evaluation's errors compared as findings.
+
+Conformance: `k38-external-source-latency-unset-is-unbounded`,
+`k38-external-source-latency-unset-through-let`,
+`k38-external-source-latency-set-is-judged`,
+`k38-source-latency-unset-on-a-publisher-is-an-error`.
+
 ## v0.3.56 - 2026-12-19
 
 GRAMMAR_VERSION 0.3.56 (`external.source_latency` read from the launch

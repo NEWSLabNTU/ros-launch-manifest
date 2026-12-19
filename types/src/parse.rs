@@ -106,6 +106,7 @@ fn read_reference(text: &str, path: &str, want: rlx::dim::Dim) -> Result<Option<
             want,
             node,
             resolved: None,
+            unset: Vec::new(),
         });
         p.values.as_ref().and_then(|v| v.get(path)).map(|r| r.si)
     }))

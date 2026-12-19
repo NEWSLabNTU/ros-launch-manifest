@@ -2623,6 +2623,13 @@ pub struct TopicContract {
     /// fact left unstated.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub source_latency_unknown: bool,
+    /// The launch configurations `external.source_latency` reads that no
+    /// launch file sets, in the declaring scopes where that left it without
+    /// a value (since v0.3.57): the deployment has no such producer to give
+    /// a number for, so the publish age is unbounded until they are set,
+    /// and `publish-age-unbounded` names them. Never an error.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_latency_unset: Vec<String>,
     /// Where each number of this entry read from the launch tree came from
     /// (play_launch phase 94), keyed by the model field it fills
     /// (`max_outage_ms`, `qos.lease_duration_ms`, `rate_hz`). The number is in

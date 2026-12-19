@@ -94,6 +94,11 @@ pub struct Topic {
     /// tree (since v0.3.56) and has no value here: unknown, neither 0 nor
     /// missing.
     pub external_source_latency_unknown: bool,
+    /// The launch configurations, set by no launch file, that the external
+    /// producer's `source_latency` reads (since v0.3.57): a deployment
+    /// without that producer gives no number, so the age is unbounded until
+    /// they are set, and the finding names them.
+    pub external_source_latency_unset: Vec<String>,
 }
 
 /// The input of the walk.
@@ -116,6 +121,10 @@ pub enum Missing {
     HopLatency(String),
     /// An external producer's `source_latency` (by the topic).
     ExternalSourceLatency(String),
+    /// An external producer's `source_latency` read from launch
+    /// configurations no launch file sets (since v0.3.57): by the topic,
+    /// then the configurations.
+    ExternalSourceLatencyUnset(String, Vec<String>),
     /// An origin on a cycle through this topic: every path on it copies
     /// its input's stamp.
     Cycle(String),
@@ -250,6 +259,12 @@ impl Walk<'_> {
                     topic.external_source_latency_unknown,
                 ) {
                     (Some(ms), _) => PublishAge::Bounded(ms),
+                    (None, _) if !topic.external_source_latency_unset.is_empty() => {
+                        PublishAge::missing(Missing::ExternalSourceLatencyUnset(
+                            name.to_string(),
+                            topic.external_source_latency_unset.clone(),
+                        ))
+                    }
                     (None, true) => PublishAge::Unknown,
                     (None, false) => {
                         PublishAge::missing(Missing::ExternalSourceLatency(name.to_string()))
@@ -316,6 +331,18 @@ impl Walk<'_> {
         }
         PublishAge::worst_of(ages).expect("a producing path")
     }
+}
+
+/// The configurations of [`Missing::ExternalSourceLatencyUnset`] for a
+/// message: `the launch configuration \`a\``, `the launch configurations
+/// \`a\`, \`b\``.
+pub fn unset_configurations(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    format!(
+        "the launch configuration{} {}",
+        if names.len() == 1 { "" } else { "s" },
+        quoted.join(", ")
+    )
 }
 
 impl Producing {
@@ -418,6 +445,23 @@ mod tests {
         assert_eq!(g.publish_age("/imu"), PublishAge::Unknown);
         g.topics.get_mut("/imu").unwrap().external_source_latency_ms = Some(4.0);
         assert_eq!(g.publish_age("/imu"), PublishAge::Bounded(4.0));
+        // v0.3.57: unknown because a configuration is unset: unbounded,
+        // naming it.
+        let t = g.topics.get_mut("/imu").unwrap();
+        t.external_source_latency_ms = None;
+        t.external_source_latency_unset = vec!["camera_latency".into()];
+        assert_eq!(
+            g.publish_age("/imu"),
+            PublishAge::Unbounded(BTreeSet::from([Missing::ExternalSourceLatencyUnset(
+                "/imu".into(),
+                vec!["camera_latency".into()]
+            )]))
+        );
+        g.topics
+            .get_mut("/imu")
+            .unwrap()
+            .external_source_latency_unset = Vec::new();
+        g.topics.get_mut("/imu").unwrap().external_source_latency_ms = Some(4.0);
         g.topics
             .get_mut("/imu")
             .unwrap()

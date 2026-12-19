@@ -20,4 +20,8 @@ case's `target` (its `measured:` folded in) and judges the trace with
 `judge_trace`, the definition written as code. A realizer runs its own
 monitor on the same traces through `trace_cases()` and maps what the monitor
 reports onto the three verdicts. A static case may also list `deprecated`,
-the contract paths that must read with a deprecation.
+the contract paths that must read with a deprecation, and (since v0.3.57)
+`configurations`, a launch tree setting these launch configurations: the
+contract's values are evaluated against it before the rules run (a `$(var)`
+it does not name is unset, every `$(param)` is `param-unset`), and the
+evaluation's errors are findings by their code and path.
