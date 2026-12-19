@@ -171,11 +171,29 @@ that the theory does not yet exist or that the model has to change.
   general curve is used only where a contract states one.
 - **Platform:** fixed-priority OS threads per core.
 - **Executor:** each level is a non-preemptive scheduler on the CPU time the higher threads leave.
-- **Executor dispatch rule — the biggest modelling risk.** A level may work through a snapshot of
-  its ready callbacks per pass, like the ROS 2 executor (Casini et al. 2019), rather than always
-  running the most urgent ready one. If so, the FP non-preemptive analysis is unsound unless the
-  pass is modelled. nano-ros's engine models passes (pass work, one more pass of the level). The
-  Lean model must be pinned to the executor's code before M5 (tracked in nano-ros).
+- **Executor dispatch rule (settled 2026-12-19, nano-ros #7191).** This was the biggest modelling
+  risk, and the code answers it. A level scans readiness once at the start of a pass, then
+  repeatedly runs the most urgent queued job: priority bucket, then EDF, then rank, then
+  registration order. After each callback it merges what became ready while that callback ran. So
+  the model is priority dispatch with a re-pick after each callback, not a snapshot. An arrival
+  waits one more pass of its level in exactly four cases:
+  - a slot already run in this pass (each entry runs at most once per pass);
+  - logical-execution-time semantics, or a trigger narrower than "any";
+  - a slot whose backend cannot attribute an arrival (XRCE, uORB, unless re-probing is on);
+  - a gated slot (a sporadic budget, or a time-triggered window).
+
+  The analysis charges that pass before the job starts, beside its blocking term. Sources:
+  nano-ros RFC-0150 "Executor read points" and RFC-0108 D2; the executor's phase-509 P3 tests pin
+  the rule. M5 models exactly this.
+- **Counting windows (nano-ros #7192, #7177, #7154).** Two counts of a stream's releases, used for
+  different questions:
+  - half-open, η(Δ) = ⌈(Δ + J)/T⌉, for interference and busy periods;
+  - closed, ⌊(t + J)/T⌋ + 1, for start times and occupancy at an instant.
+
+  η may stand in for occupancy only beside a proof that the item leaves before the window ends.
+  For a queue drained by a callback's take, this holds when C ≥ 1: for integers,
+  ⌈(x + 1)/T⌉ = ⌊x/T⌋ + 1. So an execution time of 0 is refused. The deferral queue uses the
+  closed count, which over-counts by at most one. M4 and M7 state each count's window explicitly.
 
 **Research, not engineering** (no known result fits; each is a deliverable in its own right):
 - pass-work tails inside non-preemptive levels;
