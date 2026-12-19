@@ -1,0 +1,54 @@
+name: proofs
+
+# The Lean proofs (proofs/, docs/design/proof-plan.md). Runs only when the
+# proofs, the semantics they formalise, or this file change, so crate-only
+# changes do not pay for the toolchain. Not a required check yet.
+on:
+  pull_request:
+    paths:
+      - "proofs/**"
+      - "docs/design/contract-semantics.md"
+      - ".github/workflows/proofs.yml"
+  push:
+    branches: [main]
+    paths:
+      - "proofs/**"
+      - "docs/design/contract-semantics.md"
+      - ".github/workflows/proofs.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proofs
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the toolchain and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            proofs/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('proofs/lean-toolchain') }}-${{ hashFiles('proofs/lakefile.toml', 'proofs/lake-manifest.json') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('proofs/lean-toolchain') }}-
+
+      # elan reads the version from proofs/lean-toolchain: no `stable` alias.
+      - name: Install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain none --no-modify-path
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: lake build
+
+      - name: No declaration depends on sorryAx
+        run: lake env lean AxiomCheck.lean
