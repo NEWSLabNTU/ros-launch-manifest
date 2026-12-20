@@ -499,7 +499,7 @@ pub const FIELDS: &[Field] = &[
         "event_chains",
         Context::Manifest,
         Kind::Meta,
-        "Event chains: end-to-end requirements naming two topics and a bound (AUTOSAR TIMEX's `TimingDescriptionEventChain`: a latency from stimulus to response). The route between the ends is derived from the nodes' paths, never written. `paths:` before v0.3.20, the word a node's internal paths keep.",
+        "Event chains: end-to-end requirements naming two topics and a bound (AUTOSAR TIMEX's `TimingDescriptionEventChain`: a latency from stimulus to response). The route between the ends is derived from the nodes' paths, never written. Since v0.3.59 the input (`trigger: { input: [...] }`) may name a service instead of a topic: the stimulus is a request's arrival at the service's server, and the route continues from the server paths the request triggers (a path whose `trigger.input` names the `srv:` endpoint), else from the server node's timer paths, which take a latched request at their next tick; the client's request leg is before the stimulus and is not charged. `paths:` before v0.3.20, the word a node's internal paths keep.",
     ),
     safety(live(
         "hazards",
@@ -663,6 +663,18 @@ pub const FIELDS: &[Field] = &[
         "Parameters this node declares, keyed by name, each `{ type: <ROS 2 type> }`. Names and types only: a string or array capacity is a board fact, not a contract one. `params: {}` means the node declares no parameters; a missing `params:` means not stated. The two stay distinct in the model: `{}` becomes an empty `contracts.node_params` entry, a missing key none.",
     ),
     // ── pub/sub/cli.<endpoint> ──
+    live(
+        "if",
+        Context::Endpoint,
+        Kind::Meta,
+        "Declare this endpoint only when the condition holds (since v0.3.59): the code creates it only under some launch arguments (a subscription made only when a feature is on). Evaluated like a node's `if:`; an endpoint it drops is not declared in that launch configuration: the topic, service or action entries that name it lose the reference (an entry left with no endpoint and no `external:` side is dropped too), nothing under it is read and no deviation under it is judged. A path that names a dropped endpoint (`output`, `trigger.input`, `reads`) carries the same condition, or the endpoint is reported unknown as a misspelling would be.",
+    ),
+    live(
+        "unless",
+        Context::Endpoint,
+        Kind::Meta,
+        "Declare this endpoint unless the condition holds (since v0.3.59); see `if`.",
+    ),
     removed(
         "min_rate_hz",
         Context::Endpoint,
@@ -871,6 +883,18 @@ pub const FIELDS: &[Field] = &[
         "Removed in phase 68 — see `jitter`.",
     ),
     // ── srv.<endpoint> ──
+    live(
+        "if",
+        Context::SrvEndpoint,
+        Kind::Meta,
+        "Declare this server only when the condition holds (since v0.3.59); as a `pub`/`sub`/`cli` endpoint's `if:`.",
+    ),
+    live(
+        "unless",
+        Context::SrvEndpoint,
+        Kind::Meta,
+        "Declare this server unless the condition holds (since v0.3.59).",
+    ),
     live(
         "max_response",
         Context::SrvEndpoint,
@@ -1180,6 +1204,12 @@ pub const FIELDS: &[Field] = &[
         Context::Path,
         Kind::Requirement,
         "Permitted variation in this path's latency.",
+    ),
+    live(
+        "in_mode",
+        Context::Path,
+        Kind::Fact,
+        "Node-internal modes (since v0.3.59), a mapping of mode name to value (`in_mode: { gate_mode: EXTERNAL }`). On a node path, a FACT: the path runs only while each named mode of its node has the value (a command gate's external path publishes nothing in AUTO). On an event chain, the modes its bounds are judged at: a node path whose `in_mode` gives a mode the chain names another value is not on the chain's routes, for `max_latency`, `max_jitter`, `chain-latency`, `chain-sampling-feasibility` and `jitter-feasibility`; a mode the chain does not name excludes nothing, so without the key every mode's routes are judged (the reading before it). Judge another mode's routes with a second chain that names it. A mode is named by the author and matched by name and value as written; it is not a system mode (`modes:`), and a launch condition (`if:`) is not a run-time mode. Hazard reaction routes and the scheduling derivation take every mode's paths.",
     ),
     live(
         "route",
@@ -2513,6 +2543,11 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Endpoint, "sampled", "0.3.32"),
     (Context::Path, "reads", "0.3.50"),
     (Context::Path, "route", "0.3.54"),
+    (Context::Path, "in_mode", "0.3.59"),
+    (Context::Endpoint, "if", "0.3.59"),
+    (Context::Endpoint, "unless", "0.3.59"),
+    (Context::SrvEndpoint, "if", "0.3.59"),
+    (Context::SrvEndpoint, "unless", "0.3.59"),
     (Context::Endpoint, "fault_reaction", "0.3.32"),
     (Context::SrvEndpoint, "arrival_curve", "0.3.32"),
     (Context::ArrivalCurve, "min_interarrival", "0.3.32"),

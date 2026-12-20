@@ -3379,6 +3379,8 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
     let on_rejected = parse_call_reaction(yaml, "on_rejected", ctx)?;
     let (count, created) = parse_creation(yaml, ctx)?;
     let props = EndpointProps {
+        if_condition: yaml_string(yaml, "if", ctx)?,
+        unless_condition: yaml_string(yaml, "unless", ctx)?,
         min_rate_hz: yaml_rate_bound(yaml, "min_rate", ctx, Context::Endpoint)?,
         max_rate_hz: yaml_rate_bound(yaml, "max_rate", ctx, Context::Endpoint)?,
         max_latency: yaml_bound(yaml, "max_latency", ctx, Context::Endpoint)?,
@@ -3908,7 +3910,17 @@ fn parse_srv_endpoints(
                 } else {
                     parse_creation(v, &sctx)?
                 };
+                let (if_condition, unless_condition) = if v.is_null() || v.is_badvalue() {
+                    (None, None)
+                } else {
+                    (
+                        yaml_string(v, "if", &sctx)?,
+                        yaml_string(v, "unless", &sctx)?,
+                    )
+                };
                 let props = SrvEndpointProps {
+                    if_condition,
+                    unless_condition,
                     max_response: if v.is_null() || v.is_badvalue() {
                         None
                     } else {
@@ -4425,6 +4437,7 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
         timer_rate_unread,
         reads: yaml_string_list(yaml, "reads", ctx)?,
         route: parse_chain_route(yaml, ctx)?,
+        in_mode: parse_in_mode(yaml, ctx)?,
     };
 
     // Vocabulary v2 §2: sync only meaningful with an input trigger with
@@ -4444,6 +4457,60 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
     }
 
     Ok(path)
+}
+
+/// `in_mode:` of a node path or an event chain (since v0.3.59): a mapping
+/// of node-internal mode name to the value, each a scalar (written as text).
+fn parse_in_mode(yaml: &Yaml, ctx: &str) -> Result<BTreeMap<String, String>, ParseError> {
+    let mut out = BTreeMap::new();
+    let section = &yaml["in_mode"];
+    match section {
+        Yaml::BadValue | Yaml::Null => {}
+        Yaml::Hash(h) => {
+            if h.is_empty() {
+                return Err(field_err(
+                    ctx,
+                    "in_mode",
+                    "`in_mode: {}` names no mode; leave the key out for a path that runs in \
+                     every mode, or a chain judged over every mode's routes",
+                ));
+            }
+            for (k, v) in h {
+                let mode = yaml_str_owned(k);
+                let value = match v {
+                    Yaml::String(s) => s.clone(),
+                    Yaml::Integer(i) => i.to_string(),
+                    Yaml::Real(r) => r.clone(),
+                    Yaml::Boolean(b) => b.to_string(),
+                    other => {
+                        return Err(type_err(
+                            &format_path(ctx, "in_mode"),
+                            &mode,
+                            "the mode's value, a scalar",
+                            other,
+                        ));
+                    }
+                };
+                if mode.is_empty() || value.is_empty() {
+                    return Err(field_err(
+                        ctx,
+                        "in_mode",
+                        "a mode and its value are non-empty names (`in_mode: { gate_mode: AUTO }`)",
+                    ));
+                }
+                out.insert(mode, value);
+            }
+        }
+        other => {
+            return Err(type_err(
+                ctx,
+                "in_mode",
+                "a mapping of mode to value",
+                other,
+            ));
+        }
+    }
+    Ok(out)
 }
 
 /// `route:` of an event chain (since v0.3.54): `earliest` or `latest`.
@@ -6718,6 +6785,52 @@ includes:
                 .nodes
                 .contains_key("emergency_stop")
         );
+    }
+
+    /// autoware-contract #122 (since v0.3.59): `in_mode` on a node path and
+    /// on an event chain; a path is off a chain's routes exactly when the
+    /// chain fixes one of its modes at another value.
+    #[test]
+    fn in_mode_ties_a_path_to_a_node_internal_mode() {
+        let yaml = r#"
+nodes:
+  gate:
+    sub: [auto_cmd, external_cmd]
+    pub: [cmd]
+    paths:
+      forward_auto:
+        trigger: { input: [auto_cmd] }
+        output: [cmd]
+        in_mode: { gate_mode: AUTO }
+      forward_external:
+        trigger: { input: [external_cmd] }
+        output: [cmd]
+        in_mode: { gate_mode: EXTERNAL, engaged: true }
+      status:
+        trigger: { timer: { period: 100ms } }
+        output: [cmd]
+event_chains:
+  auto_to_cmd:
+    trigger: { input: [/auto] }
+    output: [/cmd]
+    max_latency: 40ms
+    in_mode: { gate_mode: AUTO }
+"#;
+        let m = parse_manifest_str(yaml).unwrap();
+        let chain = &m.paths["auto_to_cmd"].in_mode;
+        let gate = &m.nodes["gate"].paths;
+        assert_eq!(gate["forward_external"].in_mode["engaged"], "true");
+        assert!(gate["forward_auto"].runs_in(chain));
+        assert!(!gate["forward_external"].runs_in(chain));
+        assert!(gate["status"].runs_in(chain));
+        // A chain that fixes no mode keeps every path.
+        assert!(gate["forward_external"].runs_in(&BTreeMap::new()));
+        let err = parse_manifest_str(
+            "nodes:\n  a:\n    pub: [o]\n    paths:\n      p:\n        trigger: { timer: { period: 1s } }\n        output: [o]\n        in_mode: {}\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("names no mode"), "{err}");
     }
 
     #[test]

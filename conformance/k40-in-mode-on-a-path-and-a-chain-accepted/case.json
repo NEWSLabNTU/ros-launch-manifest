@@ -1,0 +1,3 @@
+{ "register": "K40",
+  "rules": ["chain-latency"],
+  "expect": [] }

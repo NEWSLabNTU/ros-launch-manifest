@@ -1516,6 +1516,14 @@ impl std::str::FromStr for ParamType {
 /// Publisher/subscriber endpoint properties (all optional).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct EndpointProps {
+    /// Declare this endpoint only when the condition holds (since v0.3.59,
+    /// autoware-contract #85): the code creates it only under some launch
+    /// arguments. Evaluated and cleared by [`crate::filter_manifest`].
+    #[serde(rename = "if", skip_serializing_if = "Option::is_none")]
+    pub if_condition: Option<String>,
+    /// Declare this endpoint unless the condition holds (since v0.3.59).
+    #[serde(rename = "unless", skip_serializing_if = "Option::is_none")]
+    pub unless_condition: Option<String>,
     /// A rate bound: the publisher's promise, or the subscriber's need.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_rate_hz: Option<crate::bound::Bound>,
@@ -1841,6 +1849,12 @@ pub enum Buffer {
 /// Service endpoint properties.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SrvEndpointProps {
+    /// Declare this server only when the condition holds (since v0.3.59).
+    #[serde(rename = "if", skip_serializing_if = "Option::is_none")]
+    pub if_condition: Option<String>,
+    /// Declare this server unless the condition holds (since v0.3.59).
+    #[serde(rename = "unless", skip_serializing_if = "Option::is_none")]
+    pub unless_condition: Option<String>,
     /// Max time from request to response (runtime monitoring only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_response: Option<crate::bound::Bound>,
@@ -2264,6 +2278,15 @@ pub struct PathDecl {
     /// callback and has one route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<ChainRoute>,
+    /// Node-internal modes (since v0.3.59, autoware-contract #122), by mode
+    /// name: on a node path, the value each mode has while the path runs (a
+    /// gate whose external path publishes only in EXTERNAL gate mode); on an
+    /// event chain, the value each mode is judged at, so a node path whose
+    /// `in_mode` gives a named mode another value is not on the chain's
+    /// routes ([`Self::runs_in`]). Empty: the path runs in every mode, and
+    /// the chain is judged over the routes of every mode.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub in_mode: BTreeMap<String, String>,
 }
 
 /// Which route of an event chain its `max_latency`, `max_jitter` and the
@@ -2301,6 +2324,16 @@ impl ChainRoute {
 }
 
 impl PathDecl {
+    /// Whether this node path is on the routes of a chain judged at
+    /// `chain_modes` (an event chain's `in_mode`, since v0.3.59): false
+    /// exactly when the path runs only at a value of a mode the chain fixes
+    /// at another. A mode the chain does not fix excludes nothing.
+    pub fn runs_in(&self, chain_modes: &BTreeMap<String, String>) -> bool {
+        self.in_mode
+            .iter()
+            .all(|(mode, value)| chain_modes.get(mode).is_none_or(|v| v == value))
+    }
+
     /// The route an event chain is judged on: [`ChainRoute::Latest`] unless
     /// `route:` says otherwise.
     pub fn chain_route(&self) -> ChainRoute {

@@ -206,6 +206,80 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
         });
     }
 
+    // Endpoints (since v0.3.59, autoware-contract #85): one the code creates
+    // only under some launch arguments is not declared where its condition
+    // is false. The `node/endpoint` references to it go with it (below).
+    let mut dropped_endpoints: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (n, node) in manifest.nodes.iter_mut() {
+        for (kind, eps) in [
+            ("pub", &mut node.publishers),
+            ("sub", &mut node.subscribers),
+            ("cli", &mut node.cli),
+        ] {
+            eps.retain(|e, p| {
+                let keep = should_include(p.if_condition.as_deref(), p.unless_condition.as_deref());
+                if !keep {
+                    dropped_endpoints.insert(format!("{n}/{e}"));
+                }
+                gone(&format!("nodes.{n}.{kind}"), e, keep)
+            });
+            for p in eps.values_mut() {
+                p.if_condition = None;
+                p.unless_condition = None;
+            }
+        }
+        node.srv.retain(|e, p| {
+            let keep = should_include(p.if_condition.as_deref(), p.unless_condition.as_deref());
+            if !keep {
+                dropped_endpoints.insert(format!("{n}/{e}"));
+            }
+            gone(&format!("nodes.{n}.srv"), e, keep)
+        });
+        for p in node.srv.values_mut() {
+            p.if_condition = None;
+            p.unless_condition = None;
+        }
+    }
+    if !dropped_endpoints.is_empty() {
+        let drop = |v: &mut Vec<String>| {
+            let before = v.len();
+            v.retain(|r| !dropped_endpoints.contains(r));
+            before != v.len()
+        };
+        // An entity left with no endpoint by the drop, and no external side,
+        // is not declared either (an entity written bare stays, as below).
+        let mut emptied: Vec<String> = Vec::new();
+        for (k, t) in manifest.topics.iter_mut() {
+            let hit = drop(&mut t.publishers) | drop(&mut t.subscribers);
+            if hit && t.publishers.is_empty() && t.subscribers.is_empty() && t.external.is_none() {
+                emptied.push(k.clone());
+            }
+        }
+        manifest
+            .topics
+            .retain(|k, _| gone("topics", k, !emptied.contains(k)));
+        emptied.clear();
+        for (k, s) in manifest.services.iter_mut() {
+            let hit = drop(&mut s.server) | drop(&mut s.client);
+            if hit && s.server.is_empty() && s.client.is_empty() && s.external.is_none() {
+                emptied.push(k.clone());
+            }
+        }
+        manifest
+            .services
+            .retain(|k, _| gone("services", k, !emptied.contains(k)));
+        emptied.clear();
+        for (k, a) in manifest.actions.iter_mut() {
+            let hit = drop(&mut a.server) | drop(&mut a.client);
+            if hit && a.server.is_empty() && a.client.is_empty() && a.external.is_none() {
+                emptied.push(k.clone());
+            }
+        }
+        manifest
+            .actions
+            .retain(|k, _| gone("actions", k, !emptied.contains(k)));
+    }
+
     // Clear conditions on surviving entities — they've been evaluated
     for node in manifest.nodes.values_mut() {
         node.if_condition = None;
@@ -1057,5 +1131,81 @@ topics:
             vec!["percption/points_in".to_string()],
             "a ref to no known owner is kept for the checker to error on"
         );
+    }
+
+    /// autoware-contract #85 (since v0.3.59): an endpoint the code creates
+    /// only under some launch arguments carries the condition; where it is
+    /// false the endpoint, the references to it and an entity left empty go.
+    #[test]
+    fn a_false_endpoint_condition_drops_the_endpoint_and_its_refs() {
+        let yaml = r#"
+nodes:
+  tracker:
+    sub:
+      detection01: {}
+      detection03: { if: "false" }
+    srv:
+      reset: { unless: "true" }
+topics:
+  /in01:
+    type: std_msgs/msg/Empty
+    sub: [tracker/detection01]
+    external: pub
+  /in03:
+    type: std_msgs/msg/Empty
+    sub: [tracker/detection03]
+  /shared:
+    type: std_msgs/msg/Empty
+    sub: [tracker/detection03, tracker/detection01]
+services:
+  /reset:
+    type: std_srvs/srv/Trigger
+    server: [tracker/reset]
+"#;
+        let mut m = crate::parse_manifest_str(yaml).unwrap();
+        filter_manifest(&mut m);
+        let t = &m.nodes["tracker"];
+        assert!(t.subscribers.contains_key("detection01"));
+        assert!(!t.subscribers.contains_key("detection03"));
+        assert!(t.srv.is_empty());
+        assert!(!m.topics.contains_key("/in03"), "emptied by the drop");
+        assert_eq!(
+            m.topics["/shared"].subscribers,
+            vec!["tracker/detection01".to_string()]
+        );
+        assert!(!m.services.contains_key("/reset"));
+        for p in [
+            "nodes.tracker.sub.detection03",
+            "nodes.tracker.srv.reset",
+            "topics./in03",
+            "services./reset",
+        ] {
+            assert!(
+                m.undeclared.iter().any(|u| u == p),
+                "{p}: {:?}",
+                m.undeclared
+            );
+        }
+        assert!(t.subscribers["detection01"].if_condition.is_none());
+    }
+
+    #[test]
+    fn a_true_endpoint_condition_keeps_it_and_clears_it() {
+        let yaml = r#"
+nodes:
+  tracker:
+    sub:
+      detection03: { if: "true", max_latency: 5ms }
+topics:
+  /in03:
+    type: std_msgs/msg/Empty
+    sub: [tracker/detection03]
+    external: pub
+"#;
+        let mut m = crate::parse_manifest_str(yaml).unwrap();
+        filter_manifest(&mut m);
+        let ep = &m.nodes["tracker"].subscribers["detection03"];
+        assert!(ep.if_condition.is_none());
+        assert_eq!(m.topics["/in03"].subscribers.len(), 1);
     }
 }

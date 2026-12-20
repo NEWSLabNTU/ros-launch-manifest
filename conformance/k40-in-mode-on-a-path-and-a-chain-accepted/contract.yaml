@@ -1,0 +1,36 @@
+# Register K40 (since v0.3.59): a node path runs only in one value of a
+# node-internal mode; an event chain is judged at a value of it.
+nodes:
+  gate:
+    sub: [auto_cmd, external_cmd]
+    pub: [cmd]
+    paths:
+      forward_auto:
+        trigger: { input: [auto_cmd] }
+        output: [cmd]
+        max_latency: 2ms
+        in_mode: { gate_mode: AUTO }
+      forward_external:
+        trigger: { input: [external_cmd] }
+        output: [cmd]
+        max_latency: 2ms
+        in_mode: { gate_mode: EXTERNAL }
+topics:
+  /auto:
+    type: std_msgs/msg/Empty
+    sub: [gate/auto_cmd]
+    external: pub
+  /external:
+    type: std_msgs/msg/Empty
+    sub: [gate/external_cmd]
+    external: pub
+  /cmd:
+    type: std_msgs/msg/Empty
+    pub: [gate/cmd]
+    external: sub
+event_chains:
+  auto_to_cmd:
+    trigger: { input: [/auto] }
+    output: [/cmd]
+    max_latency: 40ms
+    in_mode: { gate_mode: AUTO }

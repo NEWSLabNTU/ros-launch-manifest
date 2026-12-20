@@ -1,0 +1,13 @@
+# Register K40 (since v0.3.59): `in_mode: {}` names no mode; a path that
+# runs in every mode, and a chain judged over every mode's routes, leave the
+# key out.
+nodes:
+  gate:
+    sub: [external_cmd]
+    pub: [cmd]
+    paths:
+      forward_external:
+        trigger: { input: [external_cmd] }
+        output: [cmd]
+        max_latency: 2ms
+        in_mode: {}

@@ -1432,7 +1432,13 @@ args:
 | `choices: [...]` | Only listed values accepted | Free string |
 
 `$(var name)` substitutions work in any string field. Resolved before
-condition evaluation and static checks.
+condition evaluation and static checks. Since v0.3.59 that includes the
+keys of `topics:`, `services:` and `actions:`, an entity's name, which a
+launch file builds from its arguments like any other string
+(`/sensing/camera/$(var camera)/camera_info`), and a deviation's `at:`,
+which names such a key. Two keys that substitute to one name are an error
+naming the key that substituted. Node keys are local identifiers and are
+not substituted.
 
 Typed args (`bool`, `choices`) enable satisfiability checking — the
 checker can verify all valid arg combinations produce sound manifests.
@@ -1456,6 +1462,30 @@ string equality.
 
 After filtering, refs to conditional nodes that were removed are
 silently dropped. Refs to unconditional nodes are always required.
+
+An endpoint takes `if:`/`unless:` too (since v0.3.59), for an endpoint
+the code creates only under some launch arguments while the node itself
+always runs:
+
+```yaml
+nodes:
+  tracker:
+    sub:
+      detection01: {}
+      detection03: { if: $(var detection03_enabled) }   # created only when enabled
+topics:
+  /perception/detection03:
+    type: autoware_perception_msgs/msg/DetectedObjects
+    sub: [tracker/detection03]
+    external: pub
+```
+
+Where the condition is false the endpoint is not declared: the topic,
+service and action entries that name it lose the reference, an entry left
+with no endpoint and no `external:` side goes too, and no deviation under
+it is judged. A path that names the endpoint (`output`, `trigger.input`,
+`reads`) carries the same condition, or the endpoint is reported unknown
+as a misspelling would be.
 
 ### Scopes
 
@@ -2261,6 +2291,54 @@ event_chains:
     route: earliest          # the first trajectory that obeys the limit
     max_latency: 100ms
 ```
+
+**Which mode** (`in_mode:`, since v0.3.59). A node may run a path only
+in one of its own internal modes: a command gate forwards the autonomous
+command in AUTO and the operator's in EXTERNAL, and in AUTO its external
+path publishes nothing. `in_mode:` on a node path states that fact, a
+mapping of mode name to value; on an event chain it states the modes the
+chain is judged at. A path whose `in_mode` gives a mode the chain names
+another value is not on the chain's routes (for `max_latency`,
+`max_jitter` and the three rules above); a mode the chain does not name
+excludes nothing, so a chain without the key is judged over every mode's
+routes, the reading before it. Another mode's routes are judged by a
+second chain that names it. The names are the author's, matched as
+written; a node-internal mode is neither a system mode (`modes:`) nor a
+launch condition (`if:`). Hazard reaction routes and the scheduling
+derivation still take every mode's paths:
+
+```yaml
+nodes:
+  vehicle_cmd_gate:
+    sub: [auto_control_cmd, external_control_cmd]
+    pub: [control_cmd]
+    paths:
+      forward_auto:
+        trigger: { input: [auto_control_cmd] }
+        output: [control_cmd]
+        max_latency: 2ms
+      forward_external:
+        trigger: { input: [external_control_cmd] }
+        output: [control_cmd]
+        max_latency: 2ms
+        in_mode: { gate_mode: EXTERNAL }   # publishes nothing in AUTO
+event_chains:
+  odometry_to_command:
+    trigger: { input: [/localization/kinematic_state] }
+    output: [/control/command/control_cmd]
+    max_latency: 40ms
+    in_mode: { gate_mode: AUTO }          # judged as the vehicle drives itself
+```
+
+**A chain that starts at a service request** (since v0.3.59). An event
+chain's input may name a service instead of a topic: the stimulus is a
+request's arrival at the server, and the route continues from the server
+paths the request triggers (a path whose `trigger.input` names the `srv:`
+endpoint), else from the server node's timer paths, which take a latched
+request at their next tick. The client's request leg comes before the
+stimulus and is not charged. A request whose only effect is a message on a
+topic every node publishes (`/diagnostics`) has no topic that can stand
+in for it, and before v0.3.59 such a chain had no route.
 
 **`chains:`/`segments:` were removed** (phase 68 W4). A written route
 was a second copy of the graph, and the `chain-link` rule existed

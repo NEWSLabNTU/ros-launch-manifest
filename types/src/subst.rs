@@ -21,6 +21,17 @@ pub enum SubstError {
     },
     #[error("malformed substitution: {expr}")]
     Malformed { expr: String },
+    /// Two keys of one section name the same entity once their `$(var …)`
+    /// are substituted (since v0.3.59): `topics./a/$(var x)` with `x` = `b`
+    /// beside `topics./a/b`.
+    #[error(
+        "at '{path}': the key `{written}` substitutes to '{key}', which another key of the section already names"
+    )]
+    DuplicateKey {
+        path: String,
+        written: String,
+        key: String,
+    },
     /// A QoS enum's `$(var <arg>)` evaluated to a value outside the field's
     /// ROS 2 set (issue #0083). `path` is the key's dotted contract path.
     #[error(
@@ -39,7 +50,9 @@ impl SubstError {
     /// The dotted contract path the error is at, when it names one.
     pub fn path(&self) -> Option<&str> {
         match self {
-            SubstError::InvalidQosValue { path, .. } => Some(path),
+            SubstError::InvalidQosValue { path, .. } | SubstError::DuplicateKey { path, .. } => {
+                Some(path)
+            }
             _ => None,
         }
     }
@@ -192,15 +205,71 @@ pub fn substitute_opt(
     }
 }
 
+/// Re-key one section whose keys may hold `$(var …)` (since v0.3.59,
+/// autoware-contract #83): a topic, service or action key is the entity's
+/// name, which a launch file builds from its arguments as often as any other
+/// string (`/sensing/camera/$(var camera)/camera_info`). Each renamed key's
+/// recorded value paths (`<section>.<key>.…`) follow it. Two keys that
+/// substitute to one name are an error: the section would silently keep one.
+fn substitute_keys<T>(
+    section: &str,
+    map: &mut BTreeMap<String, T>,
+    value_refs: &mut [crate::values::ValueRef],
+    args: &HashMap<String, String>,
+) -> Result<(), SubstError> {
+    if !map.keys().any(|k| k.contains("$(")) {
+        return Ok(());
+    }
+    let old = std::mem::take(map);
+    let mut origin: HashMap<String, String> = HashMap::new();
+    for (written, v) in old {
+        let key = substitute_str(&written, args)?;
+        if let Some(earlier) = origin.get(&key) {
+            // Name the key that substituted: the literal one is the name.
+            let written = if written.contains("$(") {
+                written
+            } else {
+                earlier.clone()
+            };
+            return Err(SubstError::DuplicateKey {
+                path: format!("{section}.{written}"),
+                written,
+                key,
+            });
+        }
+        origin.insert(key.clone(), written.clone());
+        if key != written {
+            let from = format!("{section}.{written}.");
+            let to = format!("{section}.{key}.");
+            for r in value_refs.iter_mut() {
+                if let Some(rest) = r.path.strip_prefix(&from) {
+                    r.path = format!("{to}{rest}");
+                }
+            }
+        }
+        map.insert(key, v);
+    }
+    Ok(())
+}
+
 /// Substitute all `$(var ...)` references in a manifest's string fields.
 ///
 /// This walks all topics, services, imports, exports, and endpoint references.
-/// Does NOT modify node/topic keys (they are manifest-local identifiers).
+/// Since v0.3.59 it also substitutes the keys of `topics:`, `services:` and
+/// `actions:` (an entity's name, [`substitute_keys`]) and the `at:` of
+/// each deviation, which names such a key. Node keys are manifest-local
+/// identifiers and are not substituted.
 pub fn substitute_manifest(
     manifest: &crate::Manifest,
     args: &HashMap<String, String>,
 ) -> Result<crate::Manifest, SubstError> {
     let mut m = manifest.clone();
+    substitute_keys("topics", &mut m.topics, &mut m.value_refs, args)?;
+    substitute_keys("services", &mut m.services, &mut m.value_refs, args)?;
+    substitute_keys("actions", &mut m.actions, &mut m.value_refs, args)?;
+    for a in m.acknowledged.iter_mut() {
+        a.at = substitute_str(&a.at, args)?;
+    }
 
     // Nodes: conditions
     for (node_name, node) in m.nodes.iter_mut() {
@@ -215,7 +284,13 @@ pub fn substitute_manifest(
                     &format!("nodes.{node_name}.{kind}.{e}.qos"),
                     args,
                 )?;
+                props.if_condition = substitute_opt(&props.if_condition, args)?;
+                props.unless_condition = substitute_opt(&props.unless_condition, args)?;
             }
+        }
+        for props in node.srv.values_mut() {
+            props.if_condition = substitute_opt(&props.if_condition, args)?;
+            props.unless_condition = substitute_opt(&props.unless_condition, args)?;
         }
         node.if_condition = substitute_opt(&node.if_condition, args)?;
         node.unless_condition = substitute_opt(&node.unless_condition, args)?;
@@ -392,6 +467,74 @@ mod tests {
         let caller_args = HashMap::from([("mode".into(), "gnss".into())]);
         let err = resolve_args(&manifest_args, &caller_args).unwrap_err();
         assert!(matches!(err, SubstError::InvalidArgValue { .. }));
+    }
+
+    /// autoware-contract #83 (since v0.3.59): a topic, service or action key
+    /// is the entity's name and takes `$(var …)` like any other string; the
+    /// renamed key keeps its value paths and its deviations.
+    #[test]
+    fn a_key_takes_a_var() {
+        let yaml = r#"
+args:
+  camera: {}
+nodes:
+  fusion:
+    sub: { info: { max_outage: $(var camera_ms) ms } }
+    srv: { reset: {} }
+topics:
+  /sensing/camera/$(var camera)/camera_info:
+    type: sensor_msgs/msg/CameraInfo
+    sub: [fusion/info]
+    external: { side: pub, source_latency: $(var camera_ms) ms }
+services:
+  /sensing/camera/$(var camera)/reset:
+    type: std_srvs/srv/Trigger
+    server: [fusion/reset]
+deviations:
+  - rule: dangling-entity
+    at: topics./sensing/camera/$(var camera)/camera_info
+    reason: why
+"#;
+        let m = crate::parse_manifest_str(yaml).unwrap();
+        let args = HashMap::from([
+            ("camera".to_string(), "traffic_light".to_string()),
+            ("camera_ms".to_string(), "50".to_string()),
+        ]);
+        let s = substitute_manifest(&m, &args).unwrap();
+        let key = "/sensing/camera/traffic_light/camera_info";
+        assert!(s.topics.contains_key(key), "{:?}", s.topics.keys());
+        assert!(
+            s.services
+                .contains_key("/sensing/camera/traffic_light/reset")
+        );
+        assert_eq!(s.acknowledged[0].at, format!("topics.{key}"));
+        assert!(
+            s.value_refs
+                .iter()
+                .any(|r| r.path == format!("topics.{key}.external.source_latency")),
+            "{:?}",
+            s.value_refs.iter().map(|r| &r.path).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn two_keys_that_substitute_to_one_name_are_refused() {
+        let yaml = r#"
+args:
+  camera: {}
+topics:
+  /c/$(var camera):
+    type: std_msgs/msg/Empty
+    external: pub
+  /c/front:
+    type: std_msgs/msg/Empty
+    external: pub
+"#;
+        let m = crate::parse_manifest_str(yaml).unwrap();
+        let args = HashMap::from([("camera".to_string(), "front".to_string())]);
+        let e = substitute_manifest(&m, &args).unwrap_err();
+        assert!(matches!(e, SubstError::DuplicateKey { .. }), "{e}");
+        assert_eq!(e.path(), Some("topics./c/$(var camera)"));
     }
 
     #[test]

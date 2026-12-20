@@ -6,6 +6,55 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.59 - (unreleased)
+
+Four statements an Autoware 2.1.0 contract could not make
+(autoware-contract #83, #85, #121, #122).
+
+- **A topic, service or action key takes `$(var …)`** (#83). The key is the
+  entity's name, which a launch file builds from its arguments as often as
+  any other string (`/sensing/camera/$(var camera)/camera_info`); it was
+  read literally, so the topic dangled under its unsubstituted name.
+  `substitute_manifest` now substitutes the keys of `topics:`, `services:`
+  and `actions:` (the values recorded under a renamed key follow it) and
+  each deviation's `at:`. Two keys that substitute to one name are
+  `SubstError::DuplicateKey`, naming the key that substituted. Node keys
+  stay local identifiers.
+- **`if:` / `unless:` on an endpoint** (#85, design issue 61): an endpoint
+  the code creates only under some launch arguments while its node always
+  runs (a tracker input left `none`, a subscription made only when a
+  feature is on). `EndpointProps` and `SrvEndpointProps` gain
+  `if_condition` / `unless_condition`. Where the condition is false,
+  `filter_manifest` drops the endpoint, every `node/endpoint` reference to
+  it, and an entity left with no endpoint and no `external:` side; each is
+  recorded in `Manifest::undeclared`, so no deviation under it is judged. A
+  path that names a dropped endpoint carries the same condition.
+- **`in_mode:` on a node path and an event chain** (#122, register K40). A
+  node may run a path only in one of its internal modes: Autoware's command
+  gate forwards the operator's command only in EXTERNAL gate mode, and a
+  chain stated for autonomous driving was judged on that route (992 ms
+  through the operator command's 990 ms outage, against 40 ms). On a node
+  path, `in_mode: { <mode>: <value> }` is a fact: the path runs only while
+  each named mode has the value. On an event chain it names the modes the
+  chain is judged at: a node path whose `in_mode` gives one of them another
+  value is not on the chain's routes. A mode the chain does not name
+  excludes nothing, so a chain without the key keeps every mode's routes.
+  `PathDecl::in_mode` and `PathDecl::runs_in` are new; `in_mode: {}` is
+  refused. Hazard reaction routes and the scheduling derivation (`derive`)
+  still take every mode's paths, an over-approximation recorded in
+  contract-semantics 4.3.
+- **An event chain may start at a service request** (#121, register K41).
+  Its input may name a service: the stimulus is the server's take of a
+  request, and the route continues from the server paths the request
+  triggers, else the server node's timer paths. The definition only; the
+  route is the consumer's (play_launch starts its chain walk at the
+  server).
+
+Docs: launch-manifest.md (Args, Conditions, "Which mode", "A chain that
+starts at a service request"), contract-semantics 4.3 and the register (K40,
+K41), the regenerated format reference. Conformance:
+`k40-in-mode-empty-refused`, `k40-in-mode-on-a-path-and-a-chain-accepted`.
+
 ## v0.3.58 - 2026-12-20
 
 GRAMMAR_VERSION 0.3.58 (`max(…)` and `min(…)` in a value). The workspace
