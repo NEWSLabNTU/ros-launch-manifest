@@ -239,6 +239,29 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
             p.if_condition = None;
             p.unless_condition = None;
         }
+        // The node's own paths lose the dropped endpoints (since v0.3.60): a
+        // path reads, outputs and is triggered only by what the node creates.
+        // A path whose every trigger input is gone can never run, so it is
+        // not declared either; a path that loses only some keeps the rest.
+        let prefix = format!("{n}/");
+        let mine: std::collections::HashSet<&str> = dropped_endpoints
+            .iter()
+            .filter_map(|d| d.strip_prefix(&prefix))
+            .filter(|e| !e.contains('/'))
+            .collect();
+        if !mine.is_empty() {
+            node.paths.retain(|k, path| {
+                path.reads.retain(|e| !mine.contains(e.as_str()));
+                path.output.retain(|e| !mine.contains(e.as_str()));
+                let mut keep = true;
+                if let Some(crate::Trigger::Input(eps)) = path.trigger.as_mut() {
+                    let before = eps.len();
+                    eps.retain(|e| !mine.contains(e.as_str()));
+                    keep = before == 0 || !eps.is_empty();
+                }
+                gone(&format!("nodes.{n}.paths"), k, keep)
+            });
+        }
     }
     if !dropped_endpoints.is_empty() {
         let drop = |v: &mut Vec<String>| {
@@ -1187,6 +1210,45 @@ services:
             );
         }
         assert!(t.subscribers["detection01"].if_condition.is_none());
+    }
+
+    #[test]
+    fn a_dropped_endpoint_leaves_the_node_paths_that_name_it() {
+        let yaml = r#"
+nodes:
+  init:
+    srv:
+      initialize: {}
+    sub:
+      gnss: { if: "false", sampled: true }
+      twist: { sampled: true }
+      only: { if: "false" }
+    pub:
+      state: {}
+      debug: { unless: "true" }
+    paths:
+      on_initialize:
+        trigger: { input: [initialize] }
+        reads: [gnss, twist]
+        output: [state, debug]
+      on_only:
+        trigger: { input: [only] }
+        output: [state]
+      on_either:
+        trigger: { input: [only, initialize] }
+        output: [state]
+"#;
+        let mut m = crate::parse_manifest_str(yaml).unwrap();
+        filter_manifest(&mut m);
+        let paths = &m.nodes["init"].paths;
+        assert_eq!(paths["on_initialize"].reads, vec!["twist".to_string()]);
+        assert_eq!(paths["on_initialize"].output, vec!["state".to_string()]);
+        assert!(!paths.contains_key("on_only"), "its only trigger is gone");
+        assert_eq!(
+            paths["on_either"].trigger,
+            Some(crate::Trigger::Input(vec!["initialize".to_string()]))
+        );
+        assert!(m.undeclared.iter().any(|u| u == "nodes.init.paths.on_only"));
     }
 
     #[test]

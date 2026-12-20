@@ -1483,9 +1483,28 @@ topics:
 Where the condition is false the endpoint is not declared: the topic,
 service and action entries that name it lose the reference, an entry left
 with no endpoint and no `external:` side goes too, and no deviation under
-it is judged. A path that names the endpoint (`output`, `trigger.input`,
-`reads`) carries the same condition, or the endpoint is reported unknown
-as a misspelling would be.
+it is judged. The node's own paths lose it too (since v0.3.60): it leaves
+their `reads`, `output` and `trigger.input`, so a path that reads two
+optional subscriptions is written once, not once per combination of
+conditions. A path whose every trigger input is dropped can never run and
+is not declared either. Before v0.3.60 such a path had to carry the
+endpoint's condition itself, or the endpoint was reported unknown; a name
+no endpoint declares, under any condition, still is.
+
+```yaml
+nodes:
+  pose_initializer:
+    srv:
+      initialize: {}
+    sub:
+      gnss_pose_cov: { if: $(var gnss_enabled), sampled: true }
+      stop_check_twist: { if: $(var stop_check_enabled), sampled: true }
+    paths:
+      on_initialize:                 # reads what exists in this launch
+        trigger: { input: [initialize] }
+        reads: [gnss_pose_cov, stop_check_twist]
+        output: [state]
+```
 
 ### Scopes
 

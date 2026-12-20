@@ -667,7 +667,7 @@ pub const FIELDS: &[Field] = &[
         "if",
         Context::Endpoint,
         Kind::Meta,
-        "Declare this endpoint only when the condition holds (since v0.3.59): the code creates it only under some launch arguments (a subscription made only when a feature is on). Evaluated like a node's `if:`; an endpoint it drops is not declared in that launch configuration: the topic, service or action entries that name it lose the reference (an entry left with no endpoint and no `external:` side is dropped too), nothing under it is read and no deviation under it is judged. A path that names a dropped endpoint (`output`, `trigger.input`, `reads`) carries the same condition, or the endpoint is reported unknown as a misspelling would be.",
+        "Declare this endpoint only when the condition holds (since v0.3.59): the code creates it only under some launch arguments (a subscription made only when a feature is on). Evaluated like a node's `if:`; an endpoint it drops is not declared in that launch configuration: the topic, service or action entries that name it lose the reference (an entry left with no endpoint and no `external:` side is dropped too), nothing under it is read and no deviation under it is judged. Since v0.3.60 the node's own paths lose it too: it leaves their `reads` and `output`, and their `trigger.input`; a path whose every trigger input is dropped can never run and is not declared either (recorded as dropped, like the endpoint). A name that no endpoint declares, under any condition, is still reported unknown.",
     ),
     live(
         "unless",
