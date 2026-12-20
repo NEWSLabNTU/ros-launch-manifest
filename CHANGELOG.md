@@ -6,6 +6,52 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.61 - 2026-12-20
+
+GRAMMAR_VERSION 0.3.61 (a fault reaction may read its input; an exact join
+is not judged by a window; node keys take `$(var …)`; `args.<n>` is
+closed). The workspace version moves to 0.36.0:
+`consequence::ReactionStart` gains a variant.
+
+- **A fault reaction may be a path that reads the input**
+  (autoware-contract #123, register K42). A node may check a polled input
+  when another input releases it: Autoware's distortion corrector drains
+  its twist and IMU queues in the cloud callback. That callback could not
+  be named as the reaction (it is neither triggered by the subscription nor
+  a timer), and a second path reading the queue is `reads-queue-shared`, so
+  the contract had to make the queues trigger a path of their own
+  (`sampled-triggering`). An input-triggered path whose `reads:` names the
+  subscription is now a reaction: `consequence::reaction_start` returns
+  `ReactionStart::Read`, and `reaction_hop_reading_ms` adds the read wait
+  of design issue 65 (the triggering input's `max_outage`, else its period
+  plus jitter), which the consumer computes from the topics' rates.
+  `reaction_hop_ms` returns `None` for such a path. No conformance case:
+  the rules that judge a reaction are the consumers'.
+- **An exact join is not judged by a window** (autoware-contract #124,
+  register K43). `sync-feasibility` compared an exact join's 0 ms window
+  with the slowest input's period, so Autoware's laserscan-based grid, which
+  joins a scan with the cloud it was cut from, was reported as a window
+  that can never span a 10 Hz input, while it matches every period by
+  construction. An exact join is feasible iff its inputs carry one source
+  message's stamp; whether they do is a fact of the whole graph, so rlm's
+  per-manifest rule leaves it to the consumer that holds the launch tree.
+  The window test stays the approximate and timeout policies'. Cases
+  `k43-exact-join-of-one-source-accepted`,
+  `k43-approximate-join-window-too-narrow`.
+- **Node keys take `$(var …)`** (autoware-contract #29, design issue 62
+  decided A, register K45). A launch file included N times names its node
+  from an argument (`topic_state_monitor_$(var node_name_suffix)`), and its
+  one contract, bound to every include, could not: the 14 Autoware topic
+  monitors were declared in the parent's contract with absolute keys.
+  `substitute_manifest` re-keys `nodes:` as it does `topics:` since
+  v0.3.59; a value's `node` follows its key, and two keys that substitute
+  to one name are `SubstError::DuplicateKey`. A consumer that looks a node
+  key up before substitution substitutes it with the scope's arguments.
+- **`args.<n>` is closed** (autoware-contract #34, register K44).
+  `default:` was accepted in silence and applied nowhere; it is refused,
+  naming the launch file's argument as the value. Case
+  `k44-args-default-refused`.
+
 ## v0.3.60 - 2026-12-20
 
 GRAMMAR_VERSION 0.3.60 (a dropped endpoint leaves its node's paths). The
