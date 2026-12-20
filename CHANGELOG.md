@@ -6,6 +6,26 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.60 - 2026-12-20
+
+GRAMMAR_VERSION 0.3.60 (a dropped endpoint leaves its node's paths). The
+workspace version stays 0.35.0: no type changes.
+
+- **A dropped endpoint leaves the node's own paths** (autoware-contract
+  #85). In v0.3.59 a path that named an endpoint dropped by its `if:` had
+  to carry the same condition, or the endpoint was reported unknown
+  (`reads-unknown`). A path that reads two optional subscriptions (the
+  Autoware pose initializer reads the GNSS pose and the stop-check twist,
+  each created only when its module is enabled) then had to be written once
+  per combination of conditions. `filter_manifest` now removes the dropped
+  endpoint from the node's paths' `reads`, `output` and `trigger.input`;
+  a path whose every trigger input is dropped can never run and is dropped
+  too, recorded in `undeclared` like the endpoint. A name no endpoint
+  declares, under any condition, is still reported unknown. Test
+  `a_dropped_endpoint_leaves_the_node_paths_that_name_it`; no conformance
+  case, since the conformance runner judges one contract without a launch
+  tree's conditions (`filter_manifest` is the launch tree's step).
+
 ## v0.3.59 - 2026-12-20
 
 GRAMMAR_VERSION 0.3.59 (topic, service and action keys take `$(var …)`;
