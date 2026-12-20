@@ -6,7 +6,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.58 - (unreleased)
+## v0.3.58 - 2026-12-20
+
+GRAMMAR_VERSION 0.3.58 (`max(…)` and `min(…)` in a value). The workspace
+version moves to 0.34.0: `values::Expr` gains the variant `Call`, and
+`values::Func` is new.
 
 `max(…)` and `min(…)` in a value. A subscriber reached by two routes (an
 Autoware controller takes the trajectory from lane driving or from parking)
