@@ -10,8 +10,10 @@
 #
 # Each column has a `status`:
 #
-#   done     the column's mechanism covers the property as stated
-#   partial  it covers part of it; `note` says which part is missing
+#   done     the column's mechanism covers the property as stated, on every
+#            runtime the property applies to
+#   partial  it covers part of it; `note` says which part is missing, and
+#            names the runtime that lacks it when only one does
 #   planned  nothing covers it yet
 #   n/a      the property is not of a kind this mechanism can address
 #
@@ -33,9 +35,8 @@
 # their own pointers against the ledger of the rlm tag they pin, so a cell
 # here can only claim what that repository's own check will find.
 #
-# Where nano-ros and play_launch differ: nano-ros is the RTOS runtime and
-# compiler, play_launch the Linux runtime. A note names the side a partial
-# cell covers when only one does.
+# nano-ros is the RTOS runtime and compiler, play_launch the Linux runtime.
+# A cell one of them covers and the other does not is partial.
 
 [[property]]
 id = "P1"
@@ -58,10 +59,9 @@ evidence = [
 ]
 [property.monitor]
 status = "partial"
-note = "Each job's response is judged against its deadline. Where no ready stamp exists, the response is measured from dispatch start, which is a lower bound, so such a miss can go unreported."
+note = "nano-ros judges each job's response against its deadline; where no ready stamp exists, the response is measured from dispatch start, a lower bound, so such a miss can go unreported. play_launch does not monitor a job's response on Linux."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "deadline-miss-runtime" },
-  { repo = "play_launch", kind = "monitor-key", ref = "deadline-runtime" },
 ]
 
 [[property]]
@@ -124,7 +124,7 @@ evidence = [
 status = "planned"
 [property.monitor]
 status = "partial"
-note = "play_launch monitors the miss window and consecutive misses on Linux; nano-ros has no miss-window monitor yet."
+note = "play_launch judges miss windows over event chains on Linux, not over a path's jobs, and only chains whose output carries the input's stamp (others report latency-unverified); counting starts at the chain's first matched output. nano-ros has no miss-window monitor yet."
 evidence = [
   { repo = "play_launch", kind = "monitor-key", ref = "miss-window-runtime" },
   { repo = "play_launch", kind = "monitor-key", ref = "miss-consecutive-runtime" },
@@ -201,7 +201,8 @@ evidence = [
   { repo = "rlm", kind = "rule", ref = "queue-drain-rate" },
 ]
 [property.runtime]
-status = "done"
+status = "partial"
+note = "nano-ros refuses a claim on a full pool or table instead of overflowing it. On Linux, nodes allocate dynamically and nothing bounds it."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "SlotPool::claim" },
 ]
@@ -227,10 +228,10 @@ evidence = [
 [property.runtime]
 status = "planned"
 [property.monitor]
-status = "done"
+status = "partial"
+note = "nano-ros judges each take against the hop's max_latency. play_launch reports no hop latency on its own: a late take counts as not on time inside outage-runtime and as lost inside lossless-runtime."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "late-take-runtime" },
-  { repo = "play_launch", kind = "monitor-key", ref = "max-latency-runtime" },
 ]
 
 [[property]]
@@ -252,6 +253,7 @@ status = "done"
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "route-latency-runtime" },
   { repo = "nano-ros", kind = "monitor-key", ref = "route-deadline-runtime" },
+  { repo = "play_launch", kind = "monitor-key", ref = "max-latency-runtime" },
   { repo = "play_launch", kind = "monitor-key", ref = "loop-latency-runtime" },
 ]
 
@@ -282,7 +284,8 @@ note = "Rates are derived and checked along the graph; arrival curves beyond per
 evidence = [
   { repo = "rlm", kind = "rule", ref = "rate-hierarchy" },
   { repo = "nano-ros", kind = "rule", ref = "rt-merge-rate-mismatch" },
-  { repo = "play_launch", kind = "rule", ref = "derivable-rate" },
+  { repo = "play_launch", kind = "rule", ref = "derived-rate-hierarchy" },
+  { repo = "play_launch", kind = "rule", ref = "rate-mismatch" },
 ]
 [property.runtime]
 status = "planned"
@@ -301,9 +304,10 @@ title = "Service max_response, with timeout and retry"
 status = "planned"
 [property.static]
 status = "partial"
-note = "A server whose max_response is below its node's slowest path is refused, and a blocking call's wait is bounded in the analysis. There is no end-to-end check and no retry model."
+note = "A server whose max_response is below the largest max_latency among its node's paths is a warning, and a call on a reaction route with no timeout that bounds it is reported. The timeout is charged on reaction routes only; there is no retry model and no end-to-end check."
 evidence = [
   { repo = "play_launch", kind = "rule", ref = "response-blocking" },
+  { repo = "play_launch", kind = "rule", ref = "call-unbounded" },
 ]
 [property.runtime]
 status = "planned"
@@ -343,7 +347,7 @@ status = "planned"
 status = "planned"
 [property.monitor]
 status = "partial"
-note = "play_launch monitors availability on Linux; nano-ros does not yet."
+note = "play_launch monitors availability on Linux, but treats every subscriber as expected from its creation: whether a publisher is expected to send in the current mode is not yet derived from the model. nano-ros does not monitor availability yet."
 evidence = [
   { repo = "play_launch", kind = "monitor-key", ref = "availability-runtime" },
 ]
@@ -363,7 +367,7 @@ evidence = [
 status = "planned"
 [property.monitor]
 status = "partial"
-note = "play_launch monitors loss on Linux; nano-ros does not yet."
+note = "play_launch judges loss per subscription by each publish's stamp, so a topic with an unstamped type is not judged, and rclcpp's intra-process transport is invisible to it. nano-ros does not monitor loss yet."
 evidence = [
   { repo = "play_launch", kind = "monitor-key", ref = "lossless-runtime" },
 ]
@@ -395,6 +399,7 @@ status = "partial"
 note = "nano-ros checks the realised detection and reaction time against the interval and denies a miss on safety images; play_launch checks reactions and unguarded hazards. The bound assumes the monitors are sound, which is P9."
 evidence = [
   { repo = "nano-ros", kind = "rule", ref = "rt-ftti" },
+  { repo = "play_launch", kind = "rule", ref = "fault-reaction-time" },
   { repo = "play_launch", kind = "rule", ref = "reaction-within" },
   { repo = "play_launch", kind = "rule", ref = "hazard-unguarded" },
 ]
@@ -431,7 +436,8 @@ evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "enforces_budget" },
 ]
 [property.monitor]
-status = "done"
+status = "partial"
+note = "nano-ros reports a timer callback that overruns its period; budget exhaustion is counted but not judged against a contract, and play_launch reports neither."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "timer-overrun-runtime" },
 ]
@@ -443,7 +449,7 @@ title = "Clock drift, timer jitter and tick granularity"
 status = "planned"
 [property.static]
 status = "partial"
-note = "One tick of release jitter is charged, unstated timer jitter is a gap, and jitter ranges are checked. Clock drift has no rate model."
+note = "nano-ros charges one tick of release jitter and reports unstated timer jitter as a gap; jitter ranges are checked; play_launch warns when a chain's max_jitter is below the sampling jitter its route carries, a necessary condition only. Clock drift has no rate model."
 evidence = [
   { repo = "rlm", kind = "rule", ref = "jitter-range" },
   { repo = "play_launch", kind = "rule", ref = "jitter-feasibility" },
@@ -541,7 +547,8 @@ evidence = [
 [property.runtime]
 status = "planned"
 [property.monitor]
-status = "done"
+status = "partial"
+note = "nano-ros's alive supervision detects a level that stops running; play_launch does not monitor starvation on Linux."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "alive-supervision-runtime" },
 ]
