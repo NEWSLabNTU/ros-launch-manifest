@@ -1,0 +1,4 @@
+{ "register": "K38",
+  "configurations": {},
+  "rules": ["var-unset", "publish-age-exceeds", "publish-age-unbounded"],
+  "expect": [{"rule": "publish-age-unbounded", "path": "nodes.decompressor.sub.image.max_publish_age"}] }

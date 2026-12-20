@@ -90,6 +90,7 @@ several places.
 value  := term (('+' | '-') term)*
 term   := factor (('*' | '/') factor)*
 factor := number unit? | ref unit? | '$(let' name ')' | '(' value ')'
+          | ('max' | 'min') '(' value (',' value)+ ')'
 ref    := '$(param' … ')' | '$(var' … ')'
 ```
 
@@ -109,6 +110,19 @@ ref    := '$(param' … ')' | '$(var' … ')'
   entry: it may read a count without a unit only where the entry has a
   dimension.
 - A `$(let)` carries the unit its entry was given.
+- `max(a, b, …)` and `min(a, b, …)` (v0.3.58) take two values or more, of
+  one dimension, and carry it: no unit follows the call. A bound reached by
+  two routes is the larger of the two, `max(190ms + 3 * $(var hop) ms,
+  225ms + 3 * $(var hop) ms)`; written as one route, it is wrong for the
+  deployments where the other is slower. Every argument is evaluated: an
+  error in one is the call's, and one unknown argument makes the call
+  unknown, even where the others would already decide it, so a bound is never
+  taken from part of its inputs. The reads of every argument are the value's
+  provenance, and the range (a duration not negative) is judged on the result.
+  A value is an expression only when it contains `$(`: a call of literals
+  alone is refused at a key (write the larger literal) and accepted in
+  `let:`. In a YAML flow mapping the call's `,` ends the entry, so quote it
+  there.
 - Dimensions are checked with rlx's evaluator and unit table (`Hz`, `ms`,
   `m/s^2`, …): `2 / $(param update_rate) Hz` is a Time. A value of the wrong
   dimension for its key is `error[param-dimension]`, with a suggestion where

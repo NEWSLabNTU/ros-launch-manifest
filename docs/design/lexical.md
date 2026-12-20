@@ -208,7 +208,7 @@ param-binding  = ( char - "." ) , { char - "." } , "." , char , { char } ;      
 ### 4.1 Tokens
 
 ```ebnf
-token        = number | identifier | reference | op | "(" | ")" ;
+token        = number | identifier | reference | op | "(" | ")" | "," ;
 identifier   = ( ascii-letter | "_" ) , { ascii-letter | digit | "_" } ;
 reference    = "$(" , { char - ")" } , ")" ;
 op           = "+" | "-" | "*" | "/" | "^" ;
@@ -225,7 +225,9 @@ factor       = [ "-" ] , number , [ unit ]
              | param-ref , [ unit ]
              | var-ref , [ unit ]
              | let-ref
-             | "(" , value , ")" ;
+             | "(" , value , ")"
+             | call ;
+call         = ( "max" | "min" ) , "(" , value , "," , value , { "," , value } , ")" ;      (* since v0.3.58 *)
 unit         = unit-symbol , [ power ] , { ( "*" | "/" ) , unit-symbol , [ power ] } ;
 power        = "^" , [ "-" ] , digits ;      (* Constraint: 1 <= n < 2^31; "2.0" and "2e0" are refused, as in rlx *)
 
@@ -242,9 +244,10 @@ Meaning and the choices the grammar fixes:
 
 - Both binary levels are left-associative; `*` and `/` bind tighter than `+` and `-`.
 - The unary `-` belongs to a number only: `-$(param p) s` and `--5` are refused, `5 - -3 s` is accepted.
-- A unit continues over `*` or `/` only into another unit symbol: in `5 m / 2` the unit is `m`, in `5 m / s` it is `m/s`. An identifier after a number or a `$(param)`/`$(var)` that is not a unit symbol is refused, and so is any identifier after a `$(let)` (its entry carries the unit).
+- A unit continues over `*` or `/` only into another unit symbol not followed by `(`: in `5 m / 2` the unit is `m`, in `5 m / s` it is `m/s`, in `2 s * min(1 s, 3 s)` it is `s` (`min` is the minute and a function; since v0.3.58). An identifier after a number or a `$(param)`/`$(var)` that is not a unit symbol is refused, and so is any identifier after a `$(let)` (its entry carries the unit).
 - A `$(param)` with one name reads the parameter on the node the key sits under; with a node word, on that contract node key, or on the fully qualified node when the word starts with `/`.
 - A reference of another kind (`$(env …)`, `$(find …)`) is refused: an environment differs per host.
+- A call (since v0.3.58) is an identifier followed by `(`: `max` or `min`, with two values or more separated by `,`; another name is refused, and so is a unit after the `)` (the call carries its values' unit). A `,` outside a call is refused. The call is a factor: `2 * max(a, b)` multiplies the call.
 - A `$(var)` is written with exactly one space between its words, as stock `launch` reads a substitution's arguments: `$(var x)`, `$(var x @gate)`. `$(param)` and `$(let)` split their words at `uws`.
 
 ### 4.3 Static checks
@@ -255,7 +258,7 @@ Run as the value is parsed (`check_static`, `parse_lets`), so they are part of w
 - A `$(let)` names an entry of `let:` written before the value; an entry of `let:` reads only the entries above it, never itself.
 - In `let:`, every `$(param)` and `$(var)` has a unit, unless the entry, reading it as a dimensionless number, has a dimension (v0.3.44).
 
-Dimensions and ranges are judged when the consumer evaluates the value against the launch tree, not here: `param-dimension` (`+` and `-` need equal dimensions, the result must be the key's), `value-range` (a time not negative, a rate positive, a count whole and not negative, every value finite), `var-unset` (except in `topics.<t>.external.source_latency`, where an unset configuration makes the value unknown, since v0.3.57), `var-ambiguous`.
+Dimensions and ranges are judged when the consumer evaluates the value against the launch tree, not here: `param-dimension` (`+`, `-` and the arguments of `max`/`min` need equal dimensions, the result must be the key's; an unknown argument makes a call unknown), `value-range` (a time not negative, a rate positive, a count whole and not negative, every value finite), `var-unset` (except in `topics.<t>.external.source_latency`, where an unset configuration makes the value unknown, since v0.3.57), `var-ambiguous`.
 
 ## 5. Which language reads a scalar
 

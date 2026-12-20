@@ -1,0 +1,13 @@
+# Register K38 (since v0.3.58): one argument of a max() reads a launch
+# configuration no launch file sets. The call is unknown, though its other
+# argument is known: a bound is never taken from part of its inputs. As for a
+# value without a call, the publish age is unbounded, naming the
+# configuration, and it is not var-unset.
+nodes:
+  decompressor:
+    sub: { image: { max_publish_age: 50ms, max_latency: 5ms } }
+topics:
+  /sensing/camera/image:
+    type: sensor_msgs/msg/CompressedImage
+    sub: [decompressor/image]
+    external: { side: pub, source_latency: 'max($(var camera_source_latency) ms, 10ms)' }

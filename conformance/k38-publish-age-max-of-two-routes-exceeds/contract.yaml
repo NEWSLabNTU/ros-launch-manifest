@@ -1,0 +1,11 @@
+# Register K38 (since v0.3.58): the same contract where both routes are
+# faster than the producer: max(30ms, 35ms) = 35ms, and the 40ms source
+# latency is past it.
+nodes:
+  controller:
+    sub: { trajectory: { max_publish_age: 'max($(var lane_ms) ms, $(var parking_ms) ms)', max_latency: 5ms } }
+topics:
+  /planning/trajectory:
+    type: autoware_planning_msgs/msg/Trajectory
+    sub: [controller/trajectory]
+    external: { side: pub, source_latency: 40ms }

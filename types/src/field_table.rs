@@ -2284,6 +2284,7 @@ fn render_values() -> String {
      value  := term (('+' | '-') term)*\n\
      term   := factor (('*' | '/') factor)*\n\
      factor := number unit? | ref unit? | '$(let' name ')' | '(' value ')'\n\
+     \x20         | ('max' | 'min') '(' value (',' value)+ ')'\n\
      ref    := '$(param' [node] name ')' | '$(var' name ['@' node] ')'\n\
      ```\n\n\
      | reference | reads |\n|---|---|\n\
@@ -2297,6 +2298,13 @@ fn render_values() -> String {
      expression gives the value the key's dimension (`$(param steps) / \
      ($(param rate) Hz)` is a Time; since v0.3.44); a lone one at a key with a \
      dimension is refused. A `$(let)` carries its entry's unit. \
+     `max(a, b, …)` and `min(a, b, …)` (since v0.3.58) take two values or \
+     more of one dimension and carry it (no unit follows the call): the bound \
+     of a subscriber reached by two routes is `max(<route 1>, <route 2>)`. \
+     An unknown argument makes the call unknown, and an argument's error is the \
+     call's. A value is an expression only when it contains `$(`, so a call \
+     of literals alone belongs in `let:`; in a YAML flow mapping \
+     (`{ … }`) quote a call, whose `,` would end the entry. \
      Units are rlx's ([extension-reference.md](extension-reference.md)); a \
      value of the wrong dimension for its key is `param-dimension`. \
      `source:` beside a reference is a parse error (`source-on-reference`): \

@@ -1,0 +1,12 @@
+# Register K38 (since v0.3.58): a subscriber reached by two routes states the
+# larger of their bounds, max(lane, parking) = max(30ms, 60ms) = 60ms. The
+# publish age is the external producer's 40ms source latency, which meets it.
+# Written as the first route alone, 30ms, it would not.
+nodes:
+  controller:
+    sub: { trajectory: { max_publish_age: 'max($(var lane_ms) ms, $(var parking_ms) ms)', max_latency: 5ms } }
+topics:
+  /planning/trajectory:
+    type: autoware_planning_msgs/msg/Trajectory
+    sub: [controller/trajectory]
+    external: { side: pub, source_latency: 40ms }

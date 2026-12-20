@@ -1,0 +1,4 @@
+{ "register": "K38",
+  "configurations": { "lane_ms": 30, "parking_ms": 35 },
+  "rules": ["value-range", "publish-age-exceeds", "publish-age-unbounded"],
+  "expect": [{"rule": "publish-age-exceeds", "path": "nodes.controller.sub.trajectory.max_publish_age"}] }

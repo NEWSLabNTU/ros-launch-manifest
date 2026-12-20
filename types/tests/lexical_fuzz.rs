@@ -1080,6 +1080,13 @@ fn sx(e: &values::Expr) -> String {
             };
             format!("({o} {} {})", sx(lhs), sx(rhs))
         }
+        // Not generated (the alphabet spells no function name): a call is
+        // never accepted from a mutant, so the reference need not read one.
+        values::Expr::Call { func, args } => format!(
+            "({} {})",
+            func.name(),
+            args.iter().map(sx).collect::<Vec<_>>().join(" ")
+        ),
     }
 }
 

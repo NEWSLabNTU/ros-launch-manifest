@@ -1,0 +1,10 @@
+# Register K38 (since v0.3.58): max() of one value is that value; the
+# grammar refuses it, so a route left out of a bound is seen.
+nodes:
+  controller:
+    sub: { trajectory: { max_publish_age: 'max($(var lane_ms) ms)', max_latency: 5ms } }
+topics:
+  /planning/trajectory:
+    type: autoware_planning_msgs/msg/Trajectory
+    sub: [controller/trajectory]
+    external: { side: pub, source_latency: 40ms }

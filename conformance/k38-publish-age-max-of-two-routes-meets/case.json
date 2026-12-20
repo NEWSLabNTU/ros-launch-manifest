@@ -1,0 +1,4 @@
+{ "register": "K38",
+  "configurations": { "lane_ms": 30, "parking_ms": 60 },
+  "rules": ["value-range", "publish-age-exceeds", "publish-age-unbounded"],
+  "expect": [] }

@@ -7,6 +7,7 @@
 //! value  := term (('+' | '-') term)*
 //! term   := factor (('*' | '/') factor)*
 //! factor := number unit? | ref unit | '$(let' name ')' | '(' value ')'
+//!           | ('max' | 'min') '(' value (',' value)+ ')'
 //! ref    := '$(param' [node] name ')' | '$(var' name ['@' node] ')'
 //! ```
 //!
@@ -38,6 +39,16 @@
 //!   publisher endpoint's `source_latency` describes the node's own code,
 //!   which the launch tree starts, so an unset configuration there stays an
 //!   error.
+//! - **`max(…)` and `min(…)` (since v0.3.58)** take two values or more, of
+//!   one dimension, and carry it: no unit follows the call. A value is read
+//!   as an expression only when it contains `$(`, so a call of literals
+//!   alone at a key is refused by the literal grammar; write the larger
+//!   literal, or put the call in `let:` (every entry is an expression). An
+//!   argument that is unknown makes the call unknown, even where the other
+//!   arguments would decide a `max` that the unknown one could only raise:
+//!   a bound is never taken from part of its inputs. An argument's error is
+//!   the call's error, as for `+`. Every argument's reads are the call's
+//!   provenance.
 //! - **The dimension check is the consumer's**, not the parser's: its
 //!   message names the value and its source, which only the launch tree
 //!   knows, and a wrong dimension must not drop the whole file the way a
@@ -123,6 +134,31 @@ pub enum Op {
     Div,
 }
 
+/// A function a value calls (since v0.3.58).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Func {
+    Max,
+    Min,
+}
+
+impl Func {
+    /// The function's name as written.
+    pub fn name(self) -> &'static str {
+        match self {
+            Func::Max => "max",
+            Func::Min => "min",
+        }
+    }
+
+    fn of(name: &str) -> Option<Func> {
+        match name {
+            "max" => Some(Func::Max),
+            "min" => Some(Func::Min),
+            _ => None,
+        }
+    }
+}
+
 impl Op {
     fn symbol(self) -> &'static str {
         match self {
@@ -161,6 +197,9 @@ pub enum Expr {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+    /// `max(a, b, …)` or `min(a, b, …)`: two arguments or more, of one
+    /// dimension (since v0.3.58).
+    Call { func: Func, args: Vec<Expr> },
 }
 
 impl Expr {
@@ -171,6 +210,7 @@ impl Expr {
             Expr::Param { .. } | Expr::Var { .. } => true,
             Expr::Num { .. } | Expr::Let(_) => false,
             Expr::Bin { lhs, rhs, .. } => lhs.reads_launch() || rhs.reads_launch(),
+            Expr::Call { args, .. } => args.iter().any(Expr::reads_launch),
         }
     }
 
@@ -184,6 +224,7 @@ impl Expr {
                     walk(lhs, out);
                     walk(rhs, out);
                 }
+                Expr::Call { args, .. } => args.iter().for_each(|a| walk(a, out)),
                 _ => {}
             }
         }
@@ -210,6 +251,7 @@ impl Expr {
                     walk(lhs, out);
                     walk(rhs, out);
                 }
+                Expr::Call { args, .. } => args.iter().for_each(|a| walk(a, out)),
                 _ => {}
             }
         }
@@ -235,6 +277,8 @@ enum Tok {
     Op(char),
     LParen,
     RParen,
+    /// `,` between the arguments of a call (since v0.3.58).
+    Comma,
 }
 
 fn lex(text: &str) -> Result<Vec<Tok>, String> {
@@ -281,6 +325,9 @@ fn lex(text: &str) -> Result<Vec<Tok>, String> {
             i += 1;
         } else if c == ')' {
             out.push(Tok::RParen);
+            i += 1;
+        } else if c == ',' {
+            out.push(Tok::Comma);
             i += 1;
         } else {
             if !c.is_ascii() {
@@ -401,6 +448,11 @@ impl P {
         while let (Some(Tok::Op(c @ ('/' | '*'))), Some(Tok::Ident(next))) =
             (self.toks.get(self.at), self.toks.get(self.at + 1))
         {
+            // A name followed by `(` is a call, not a unit: in
+            // `2 s * min(a, b)` the unit is `s`, not `s*min` (v0.3.58).
+            if self.toks.get(self.at + 2) == Some(&Tok::LParen) {
+                break;
+            }
             let Some(u2) = rlx::units::lookup(next) else {
                 break;
             };
@@ -442,6 +494,7 @@ impl P {
                 }
             }
             Some(Tok::Ref(words, raw)) => self.reference(words, raw),
+            Some(Tok::Ident(name)) if self.peek() == Some(&Tok::LParen) => self.call(name),
             Some(Tok::Ident(name)) => Err(format!(
                 "`{name}` is a bare name: a value reads a parameter as `$(param {name}) <unit>`, \
                  a launch configuration as `$(var {name}) <unit>`, a contract name as \
@@ -449,8 +502,50 @@ impl P {
             )),
             Some(Tok::Op(c)) => Err(format!("`{c}` where a value belongs")),
             Some(Tok::RParen) => Err("`)` where a value belongs".to_string()),
+            Some(Tok::Comma) => Err(
+                "`,` where a value belongs: `,` separates the values of `max(…)` or `min(…)`"
+                    .to_string(),
+            ),
             None => Err("the value ends where an operand belongs".to_string()),
         }
+    }
+
+    /// `max(a, b, …)` or `min(a, b, …)`, the name read and `(` next.
+    fn call(&mut self, name: String) -> Result<Expr, String> {
+        let Some(func) = Func::of(&name) else {
+            return Err(format!(
+                "`{name}(` is not a function a value calls: `max(a, b, …)` or `min(a, b, …)`"
+            ));
+        };
+        self.at += 1;
+        let mut args = vec![self.value()?];
+        loop {
+            match self.next() {
+                Some(Tok::Comma) => args.push(self.value()?),
+                Some(Tok::RParen) => break,
+                _ => {
+                    return Err(format!(
+                        "`{name}(` is not closed: its values are separated by `,` and end \
+                         with `)`"
+                    ));
+                }
+            }
+        }
+        if args.len() < 2 {
+            return Err(format!(
+                "`{name}(…)` takes two values or more, separated by `,`: of one value it is \
+                 that value"
+            ));
+        }
+        if let Some(Tok::Ident(u)) = self.peek()
+            && rlx::units::is_unit(u)
+        {
+            return Err(format!(
+                "`{name}(…) {u}`: `{name}(…)` carries the unit of its values; write the unit \
+                 inside, on each value"
+            ));
+        }
+        Ok(Expr::Call { func, args })
     }
 
     fn reference(&mut self, words: Vec<String>, raw: String) -> Result<Expr, String> {
@@ -568,6 +663,7 @@ pub fn parse_expr(text: &str) -> Result<Expr, String> {
                 "`{u}` follows a complete value: a unit only follows a number or a `$(param)`/`$(var)`"
             ),
             Tok::Num(..) | Tok::Ref(..) => "two values with no operator between them".to_string(),
+            Tok::Comma => "`,` outside `max(…)` or `min(…)`: a value is one expression".to_string(),
             _ => "the value continues past its end".to_string(),
         });
     }
@@ -951,6 +1047,22 @@ pub fn dim_of(e: &Expr, lets: &BTreeMap<String, Dim>) -> Result<Dim, String> {
                 }
             }
         }
+        // Every argument has the first one's dimension, as for `+`.
+        Expr::Call { func, args } => {
+            let first = dim_of(&args[0], lets)?;
+            for a in &args[1..] {
+                let d = dim_of(a, lets)?;
+                if d != first {
+                    return Err(format!(
+                        "`{}(…)` cannot apply to {} and {}",
+                        func.name(),
+                        a_dim(first),
+                        a_dim(d)
+                    ));
+                }
+            }
+            first
+        }
     })
 }
 
@@ -1065,6 +1177,34 @@ impl Eval<'_> {
                     }
                 };
                 Ok(Some((v, ra)))
+            }
+            // Every argument is evaluated: an error in any is the call's;
+            // otherwise one unknown makes the call unknown (a bound is never
+            // taken from part of its inputs), and the reads of all are kept.
+            Expr::Call { func, args } => {
+                let mut best: Option<f64> = None;
+                let mut reads = Vec::new();
+                let mut unknown = false;
+                for a in args {
+                    match self.eval(a, node)? {
+                        Some((v, r)) => {
+                            reads.extend(r);
+                            best = Some(match best {
+                                None => v,
+                                Some(b) if b.is_nan() || v.is_nan() => f64::NAN,
+                                Some(b) => match func {
+                                    Func::Max => b.max(v),
+                                    Func::Min => b.min(v),
+                                },
+                            });
+                        }
+                        None => unknown = true,
+                    }
+                }
+                Ok(match best {
+                    Some(v) if !unknown => Some((v, reads)),
+                    _ => None,
+                })
             }
         }
     }
@@ -1337,6 +1477,7 @@ impl Manifest {
                     walk(m, ev, lhs, out);
                     walk(m, ev, rhs, out);
                 }
+                Expr::Call { args, .. } => args.iter().for_each(|a| walk(m, ev, a, out)),
                 Expr::Num { .. } | Expr::Param { .. } => {}
             }
         }
@@ -1785,6 +1926,118 @@ mod tests {
             r.errors[0].message.contains("is negative"),
             "{}",
             r.errors[0].message
+        );
+    }
+
+    /// v0.3.58: `max(…)` and `min(…)` parse as a factor, take two values or
+    /// more of one dimension, and carry it.
+    #[test]
+    fn parses_max_and_min() {
+        let e = p("max(190ms + 3 * $(var a) ms, 225ms + 3 * $(var b) ms)");
+        assert!(matches!(&e, Expr::Call { func: Func::Max, args } if args.len() == 2));
+        assert_eq!(dim_of(&e, &lets()).unwrap(), TIME);
+        let e = p("min(1 s, 2 s, 500ms) * 2");
+        assert!(matches!(&e, Expr::Bin { op: Op::Mul, lhs, .. }
+            if matches!(**lhs, Expr::Call { func: Func::Min, ref args } if args.len() == 3)));
+        // `min` is also the minute: before `(` it is the call, after a
+        // number its unit.
+        let e = p("2 s * min(1 s, 3 s)");
+        assert!(matches!(&e, Expr::Bin { op: Op::Mul, lhs, .. }
+            if matches!(**lhs, Expr::Num { unit: Some(ref u), .. } if u.text == "s")));
+        assert!(matches!(p("2 min"), Expr::Num { unit: Some(ref u), .. } if u.text == "min"));
+        assert!(matches!(
+            p("5 m / min(1 s, 2 s)"),
+            Expr::Bin { op: Op::Div, .. }
+        ));
+        let e = p("max($(let a), $(var x) ms) - 1 s");
+        assert_eq!(e.lets(), vec!["a"]);
+        assert!(e.reads_launch());
+        assert_eq!(
+            p("max($(var x), 2) * 1 s").unitless_refs(),
+            vec!["$(var x)".to_string()]
+        );
+        let m = dim_of(&p("max(1 s, 2 Hz)"), &lets()).unwrap_err();
+        assert!(
+            m.contains("`max(…)` cannot apply to a Time and a Frequency"),
+            "{m}"
+        );
+        for (text, needle) in [
+            ("max(1 s)", "two values or more"),
+            ("max()", "`)` where a value belongs"),
+            ("max(1 s, 2 s", "not closed"),
+            ("max(1 s 2 s)", "not closed"),
+            ("max(1 s, 2 s) ms", "carries the unit"),
+            ("avg(1 s, 2 s)", "not a function"),
+            ("max", "bare name"),
+            ("1 s, 2 s", "outside `max(…)`"),
+            ("(1 s, 2 s)", "not closed"),
+            ("max(, 1 s)", "`,` where a value belongs"),
+        ] {
+            let e = parse_expr(text).unwrap_err();
+            assert!(e.contains(needle), "{text}: {e}");
+        }
+    }
+
+    /// v0.3.58: a call evaluates every argument. Its value is the largest
+    /// (smallest); one unknown argument makes it unknown; an argument's error
+    /// is the call's; the reads of all are its provenance; the range is
+    /// judged on the result.
+    #[test]
+    fn evaluates_max_and_min() {
+        let m = manifest(
+            "let:\n  a: 30ms\nnodes:\n  h:\n    sub:\n\
+             \x20     i: { max_outage: 'max($(let a), 1 / $(var lidar_hz) Hz * 2, 5ms)' }\n\
+             \x20     j: { max_outage: 'min($(let a), 1 / $(var lidar_hz) Hz) + 1ms' }\n\
+             \x20     k: { max_outage: 'max($(let a), $(param nope) s)' }\n\
+             \x20     l: { max_outage: 'max($(let a), 1 s) - 2 s' }\n",
+        );
+        let r = m.resolve_values(&Tree);
+        let i = &r.values["nodes.h.sub.i.max_outage"];
+        assert!((i.si - 0.03).abs() < 1e-12, "{}", i.si);
+        assert!(
+            i.reads
+                .iter()
+                .any(|x| matches!(&x.kind, ReadKind::Var { name } if name == "lidar_hz")),
+            "every argument's reads: {:?}",
+            i.reads
+        );
+        let j = &r.values["nodes.h.sub.j.max_outage"];
+        assert!((j.si - 0.011).abs() < 1e-12, "{}", j.si);
+        let codes: Vec<(&str, &str)> = r.errors.iter().map(|e| (e.code, e.path.as_str())).collect();
+        assert_eq!(
+            codes,
+            [
+                ("param-unset", "nodes.h.sub.k.max_outage"),
+                ("value-range", "nodes.h.sub.l.max_outage")
+            ]
+        );
+        // Without a launch tree the call is unknown though `$(let a)` and
+        // the literal are known: a bound is not taken from part of its
+        // inputs.
+        let r = m.resolve_values(&NoLaunchTree);
+        assert!(!r.values.contains_key("nodes.h.sub.i.max_outage"));
+        assert!(r.unknown.contains(&"nodes.h.sub.i.max_outage".to_string()));
+        // A `let:` entry is an expression whatever its text: a call of
+        // literals evaluates there.
+        let m = manifest(
+            "let:\n  a: max(10ms, 20ms)\nnodes:\n  h:\n    sub:\n      i: { max_outage: $(let a) }\n",
+        );
+        let r = m.resolve_values(&NoLaunchTree);
+        assert!((r.values["nodes.h.sub.i.max_outage"].si - 0.02).abs() < 1e-12);
+    }
+
+    /// v0.3.58: an unset configuration in one argument of an external
+    /// source latency makes the call unknown and is recorded, as it is for
+    /// `+`.
+    #[test]
+    fn an_unset_configuration_in_a_call_is_recorded() {
+        let src = "topics:\n  /a:\n    type: std_msgs/msg/Empty\n\
+                   \x20   external: { side: pub, source_latency: 'max($(var cam_ms) ms, 10ms)' }\n";
+        let (_, res) = resolve_manifest_str(src, &Tree).unwrap();
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        assert_eq!(
+            res.unset.get("topics./a.external.source_latency"),
+            Some(&vec!["cam_ms".to_string()])
         );
     }
 

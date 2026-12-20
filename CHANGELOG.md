@@ -6,6 +6,41 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.58 - (unreleased)
+
+`max(…)` and `min(…)` in a value. A subscriber reached by two routes (an
+Autoware controller takes the trajectory from lane driving or from parking)
+has a bound that is the larger of the two routes', and the grammar could
+state only one: a bound written as one route was wrong in every deployment
+where the other route is slower.
+- `factor := … | ('max' | 'min') '(' value (',' value)+ ')'`: two values or
+  more, each a full value, of one dimension; the call carries it, so no unit
+  follows the `)` (refused, naming the call). `max(a)`, `max()`, another
+  function name and a `,` outside a call are refused. `values::Expr::Call
+  { func, args }` and `values::Func` are new; `dim_of` refuses arguments
+  of different dimensions (`param-dimension`, "`max(…)` cannot apply to a
+  Time and a Frequency").
+- Evaluation takes every argument: an error in one is the call's (as for
+  `+`); otherwise one unknown argument makes the call unknown, even where
+  the known ones would decide it, so a bound is never taken from part of its
+  inputs. The rule for an unset configuration is unchanged: in
+  `topics.<t>.external.source_latency` it makes the call unknown and is
+  recorded in `Resolution::unset`, elsewhere it is `var-unset`. The reads of
+  every argument are the value's provenance; `value-range` is judged on the
+  result.
+- `min` is also the minute: a unit continues over `*` or `/` only into a
+  unit symbol not followed by `(`, so in `2 s * min(1 s, 3 s)` the unit is
+  `s`; `2 min` is still two minutes.
+- Routing is unchanged: a value is an expression only when it contains `$(`,
+  so a call of literals alone at a key is refused by the literal grammar
+  (write the larger literal); every `let:` entry is an expression and takes
+  one. In a YAML flow mapping the call's `,` ends the entry: quote the value.
+
+Conformance: `k38-publish-age-max-of-two-routes-meets`,
+`k38-publish-age-max-of-two-routes-exceeds`,
+`k38-external-source-latency-max-with-an-unset-argument-is-unbounded`,
+`k38-max-of-one-value-refused`.
+
 ## v0.3.57 - 2026-12-19
 
 GRAMMAR_VERSION 0.3.57 (an unset configuration in
