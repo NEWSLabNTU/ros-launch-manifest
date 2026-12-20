@@ -6,6 +6,24 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.62 - 2026-12-20
+
+No grammar or API change: GRAMMAR_VERSION moves to 0.3.62 at the tag and
+the workspace version stays 0.36.0.
+
+- **A guarantees ledger** (#45, decided 2026-12-20).
+  `docs/design/guarantees.toml` records, for each property of the proof
+  plan's section 4, how far it is proved in Lean, checked statically,
+  enforced at run time and monitored at run time, each with evidence
+  pointers (`lean-decl`, `rule`, `symbol`, `monitor-key`) into rlm,
+  play_launch or nano-ros. `done` means covered on every runtime the
+  property applies to, so a cell one runtime covers is `partial`, with a
+  note naming the missing side. `scripts/check_guarantees.py` and the
+  `guarantees` workflow keep the ledger's ids equal to the proof plan's and
+  resolve every rlm pointer in this tree; play_launch and nano-ros resolve
+  their own pointers against the ledger of the tag they pin. A pointer
+  that does not resolve fails the check.
+
 ## v0.3.61 - 2026-12-20
 
 GRAMMAR_VERSION 0.3.61 (a fault reaction may read its input; an exact join
