@@ -6,7 +6,13 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.59 - (unreleased)
+## v0.3.59 - 2026-12-20
+
+GRAMMAR_VERSION 0.3.59 (topic, service and action keys take `$(var …)`;
+`if:`/`unless:` on an endpoint; `in_mode:`; an event chain may start at a
+service request). The workspace version moves to 0.35.0:
+`EndpointProps`, `SrvEndpointProps` and `PathDecl` gain fields and
+`SubstError` a variant.
 
 Four statements an Autoware 2.1.0 contract could not make
 (autoware-contract #83, #85, #121, #122).
