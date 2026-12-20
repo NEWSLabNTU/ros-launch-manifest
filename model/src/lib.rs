@@ -2151,6 +2151,11 @@ pub enum CreatedContract {
 /// Subscriber assumption.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SubContract {
+    /// The subscriber takes only E2E protected samples (contract
+    /// `e2e: required`, since v0.3.63); its topic's
+    /// [`TopicContract::e2e`] says how they are protected.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub e2e_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_rate_hz: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2505,6 +2510,11 @@ pub struct PathContract {
     /// names is read by its node's timer paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
+    /// The contract writes `reads:`, even empty (since v0.3.63, rlm #46):
+    /// the path reads exactly [`Self::reads`] and is not a default reader
+    /// of a sampled subscription no path names.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_stated: bool,
     /// Event chains: the route the chain's bounds are judged on (contract
     /// `route:`, since v0.3.54). `None` is [`ChainRoute::Latest`], the
     /// reading of a model written before the field existed. Node paths
@@ -2586,6 +2596,27 @@ pub enum ChainRoute {
     Earliest,
 }
 
+/// A topic's E2E protection in the model (since v0.3.63).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct E2eContract {
+    pub data_id: u16,
+    /// How this target carries it; absent when its platform file states
+    /// none (the checker reports `e2e-carrier-unstated`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<E2eCarrier>,
+}
+
+/// How a target carries a topic's E2E protection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum E2eCarrier {
+    /// A framed copy of each sample on `/si/e2e<topic>`
+    /// (`std_msgs/msg/UInt8MultiArray`): play_launch's E2E library.
+    Companion,
+    /// The transport's own E2E header (nano-ros RFC-0028).
+    Native,
+}
+
 /// Per-topic channel contract.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TopicContract {
@@ -2600,6 +2631,11 @@ pub struct TopicContract {
     /// violation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lossless: bool,
+    /// The topic's E2E protection (contract `topics.<t>.e2e`, since
+    /// v0.3.63): its Data ID, and the carrier the target's platform file
+    /// states. A realizer frames (or checks) every sample with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub e2e: Option<E2eContract>,
     /// The topic whose latest sample this topic's samples need before
     /// they are usable (contract `depends_on`, since v0.3.48), as an FQN.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -72,6 +72,8 @@ pub enum Context {
     Availability,
     /// `sub.<endpoint>.outages` (since v0.3.55): `{ max, in }`.
     Outages,
+    /// `topics.<name>.e2e` (since v0.3.63): `{ data_id }`.
+    E2e,
     /// The map under `qos:`.
     Qos,
     /// The map form of `miss:`.
@@ -182,6 +184,7 @@ impl Context {
             Context::Loss => "links.<name>.loss",
             Context::Availability => "sub.<endpoint>.availability",
             Context::Outages => "sub.<endpoint>.outages",
+            Context::E2e => "topics.<name>.e2e",
             Context::Qos => "qos",
             Context::Miss => "miss",
             Context::Concurrency => "concurrency",
@@ -726,6 +729,12 @@ pub const FIELDS: &[Field] = &[
         "Subscriber (since v0.3.55): how old a sample may already be when it is published, from the instant its data describes (where its `header.stamp` starts) to its publication. It names no source, so a consumer whose input topic differs between deployments (an EKF's IMU) still states it; it is judged once a launch tree binds the subscriber, by walking upstream to where the sample's stamp starts: an origin's `source_latency`, plus each forwarding hop's `max_latency` and the forwarding path's `max_latency` (`publish-age-unbounded` names what is missing, `publish-age-exceeds` a composed bound past it). With `max_latency` and `max_outage` it splits the data age at the take into three disjoint spans, so the age itself is derived and stays no key. Refused under `pub:`/`cli:`.",
     ),
     live(
+        "e2e",
+        Context::Endpoint,
+        Kind::Requirement,
+        "Subscriber (since v0.3.63): `required`, the subscriber takes only E2E protected samples. Its topic must then declare `e2e: { data_id }` (`e2e-required-undeclared`). The Data ID is the topic's, so it is not repeated here. Refused under `pub:`/`cli:`.",
+    ),
+    live(
         "source_latency",
         Context::Endpoint,
         Kind::Fact,
@@ -1015,6 +1024,12 @@ pub const FIELDS: &[Field] = &[
         "Refused since v0.3.48 (nano-ros #6880): a loss count depends on the publisher's rate. State loss in time on the topic's subscribers, `max_outage` (and `availability`), or `lossless: true` against a link's `loss` bound. `play_launch migrate <contract> --write` writes `max_outage: (max_consecutive + 1) / rate` on each subscriber declared in the same file when both are known, and otherwise deletes it naming the subscribers that need one.",
     ),
     live(
+        "e2e",
+        Context::Topic,
+        Kind::Requirement,
+        "`{ data_id }` (since v0.3.63, nano-ros #7325): every sample of this topic travels E2E protected, framed with this Data ID, a counter, a timestamp and a CRC. The contract states WHAT is protected, once per topic, and both sides read it; HOW a target carries it is its platform file's `realization.topics.<t>.e2e.carrier` (`companion`: a framed copy on `/si/e2e<topic>`, what a stock ROS 2 publisher under play_launch can send; `native`: the transport's own header, nano-ros RFC-0028). A protected topic whose carrier no platform file states is `e2e-carrier-unstated`.",
+    ),
+    live(
         "lossless",
         Context::Topic,
         Kind::Requirement,
@@ -1202,7 +1217,7 @@ pub const FIELDS: &[Field] = &[
         "reads",
         Context::Path,
         Kind::Fact,
-        "Node paths: the sampled (`sampled: true`) subscriptions of the same node this path reads without being triggered by them (since v0.3.50, design issue 65). A route from a sampled input lands on the paths that read it and waits for the reader's next release: one period plus jitter for a timer path, the triggering input's worst gap for an input-triggered one (its `max_outage`, else its derived period plus jitter). A sampled subscription no path names is read by the node's timer paths. A name that is not a sampled subscriber of the node is `reads-unknown`; a `buffer: queue` subscription named by two paths is `reads-queue-shared`. Refused on an event chain.",
+        "Node paths: the sampled (`sampled: true`) subscriptions of the same node this path reads without being triggered by them (since v0.3.50, design issue 65). A route from a sampled input lands on the paths that read it and waits for the reader's next release: one period plus jitter for a timer path, the triggering input's worst gap for an input-triggered one (its `max_outage`, else its derived period plus jitter). A sampled subscription no path names is read by the node's timer paths that write no `reads:`; a timer path that writes one, even `reads: []`, reads only what it lists (since v0.3.63, rlm #46). A name that is not a sampled subscriber of the node is `reads-unknown`; a `buffer: queue` subscription named by two paths is `reads-queue-shared`. Refused on an event chain.",
     ),
     live(
         "max_jitter",
@@ -1359,6 +1374,18 @@ pub const FIELDS: &[Field] = &[
         Context::Outages,
         Kind::Requirement,
         "The window, a duration > 0 on the receiver's monotonic clock, sliding. Required.",
+    ),
+    // ── topics.<name>.e2e (v0.3.63) ──
+    live(
+        "data_id",
+        Context::E2e,
+        Kind::Requirement,
+        "The topic's Data ID, an integer 0..=0xFFFF in decimal or hex (`0x0101`). Required. Every sample of the topic is framed with it, and a receiver refuses a frame that carries another; two topics of one contract may not share one (`e2e-data-id-duplicate`).",
+    ),
+    removed(
+        "carrier",
+        Context::E2e,
+        "How a target carries the protection is its realization, not the contract's: state it in the target's platform file, `realization: { topics: { <t>: { e2e: { carrier: companion | native } } } }`. One contract then serves a Linux host, which can only frame on a companion topic, and a nano-ros image, which may use its transport's own header.",
     ),
     // ── qos ──
     live(
@@ -2574,6 +2601,9 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Endpoint, "source_latency", "0.3.55"),
     (Context::External, "source_latency", "0.3.55"),
     (Context::Endpoint, "outages", "0.3.55"),
+    (Context::Topic, "e2e", "0.3.63"),
+    (Context::E2e, "data_id", "0.3.63"),
+    (Context::Endpoint, "e2e", "0.3.63"),
     (Context::Outages, "max", "0.3.55"),
     (Context::Outages, "in", "0.3.55"),
     (Context::Miss, "max", "0.3.32"),

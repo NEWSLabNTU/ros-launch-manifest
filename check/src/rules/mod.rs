@@ -2,6 +2,7 @@
 
 mod causal_dag;
 mod dangling_entity;
+mod e2e;
 mod endpoint_topic;
 mod endpoint_unique;
 mod explicit_trigger;
@@ -118,5 +119,8 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(publish_age::PublishAgeUnboundedRule),
         Box::new(publish_age::PublishAgeExceedsRule),
         Box::new(publish_age::SourceLatencyForwarderRule),
+        // v0.3.63 (nano-ros #7325): E2E protection.
+        Box::new(e2e::E2eDataIdDuplicateRule),
+        Box::new(e2e::E2eRequiredUndeclaredRule),
     ]
 }

@@ -157,8 +157,9 @@ impl ValidationRule for SampledUnreadRule {
                     &format!("nodes.{nname}.sub.{sname}"),
                     format!(
                         "subscription '{sname}' of node '{nname}' is `sampled: true`, but no path \
-                         names it in `reads:` and the node has no timer path to read it: a route \
-                         through it reaches no path. Name it in the reading path's `reads:`"
+                         names it in `reads:` and the node has no timer path without a `reads:` \
+                         of its own to read it: a route through it reaches no path. Name it in \
+                         the reading path's `reads:`"
                     ),
                 );
             }
@@ -225,6 +226,23 @@ mod tests {
         // Two timer paths and no `reads:`: both read it, by default.
         let default = two.replace(", reads: [q]", "");
         assert_eq!(run(&default, &super::ReadsQueueSharedRule).len(), 1);
+    }
+
+    /// rlm #46: `reads: []` on a timer path reads nothing; with the key
+    /// absent the timer still reads an unnamed cache by default.
+    #[test]
+    fn an_empty_reads_reads_nothing() {
+        let y = "nodes:\n  n:\n    sub:\n      a: { sampled: true }\n    pub:\n      o: {}\n    \
+                 paths:\n      t: { trigger: { timer: { rate: 10Hz } }, READS output: [o] }\n";
+        let m = |r: &str| parse_manifest_str(&y.replace("READS", r)).expect("parses");
+        assert_eq!(m("").nodes["n"].paths_reading("a"), ["t"]);
+        assert!(m("reads: [],").nodes["n"].paths_reading("a").is_empty());
+        assert!(m("reads: [],").nodes["n"].paths["t"].reads_stated);
+        assert!(!m("").nodes["n"].paths["t"].reads_stated);
+        assert_eq!(
+            run(&y.replace("READS", "reads: [],"), &super::SampledUnreadRule),
+            [("sampled-unread".into(), "nodes.n.sub.a".into())]
+        );
     }
 
     #[test]

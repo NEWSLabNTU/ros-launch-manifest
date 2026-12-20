@@ -121,6 +121,8 @@ in `default_rules()`.
 | 29 | `publish-age-unbounded`, `publish-age-exceeds` | Warning | A subscriber's `max_publish_age`, composed upstream from where each sample's stamp starts over the stated budgets: a fact it needs is not stated, each named by its contract path (unbounded); the composed bound is past the requirement, equal meeting it (exceeds). A publisher declared in another manifest leaves it to the launch tree: the same walk (`types::publish_age`) runs on the resolved `SystemModel` through `derive::publish_ages`, which a consumer calls and reports under the same rule ids (v0.3.55) |
 | 30 | `source-latency-forwarder` | Error | `source_latency` on a publisher whose producing paths all copy an input's stamp, where no age starts (v0.3.55) |
 | 31 | `outages-unproven` | Info | An `outages`: monitored at run time, not proven (v0.3.55) |
+| 32 | `e2e-data-id-duplicate` | Error | Two topics of one contract with one `e2e.data_id` (v0.3.63) |
+| 33 | `e2e-required-undeclared` | Error | A subscriber's `e2e: required` on a topic that declares no `e2e: { data_id }` (v0.3.63) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,

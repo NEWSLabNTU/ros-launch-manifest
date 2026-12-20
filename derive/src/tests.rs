@@ -1574,6 +1574,40 @@ fn a_sampled_input_starts_at_the_path_that_reads_it() {
     assert!(report.chains_resolved.is_empty(), "{report:?}");
 }
 
+/// rlm #46: a timer path that writes `reads: []` reads nothing, so it is
+/// not a default reader of a sampled subscription no path names; with the
+/// key absent it still is.
+#[test]
+fn a_timer_path_with_empty_reads_reads_nothing() {
+    let build = |stated: bool| {
+        let mut model = Model::new(&[("/", None)])
+            .node("/gate", "/", None)
+            .timer("/gate", "status", 10.0, &["state"], Some(1.0))
+            .state_sub("/gate/kin")
+            .topic("/kin", &[], &["/gate/kin"])
+            .topic("/state", &["/gate/state"], &[])
+            .done();
+        model
+            .contracts
+            .node_paths
+            .get_mut("/gate/status")
+            .expect("the path")
+            .reads_stated = stated;
+        model
+    };
+    let readers = |m: &ros_launch_manifest_model::SystemModel| -> Vec<String> {
+        let v = crate::view::ModelView::from_model(m);
+        v.node("/gate")
+            .expect("the node")
+            .paths_reading("/gate/kin")
+            .into_iter()
+            .map(String::from)
+            .collect()
+    };
+    assert_eq!(readers(&build(false)), vec!["status".to_string()]);
+    assert!(readers(&build(true)).is_empty());
+}
+
 /// RFC-0155 D3 as amended 2026-12-18: a path triggered by a sampled
 /// subscription (an rclcpp callback that stores the message and publishes
 /// too) is an ordinary triggering hop of the nominal route. `relay` caches

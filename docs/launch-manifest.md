@@ -871,6 +871,22 @@ no transport can promise delivery within a deadline over a link whose
 losses are unbounded. The mapper may realise it with retransmission
 inside the subscriber's `max_latency`, or refuse.
 
+A topic whose samples must travel **E2E protected** states its Data ID,
+once, on the topic: `e2e: { data_id: 0x0101 }` (since v0.3.63). Every
+sample is then framed with that Data ID, a counter, a timestamp and a CRC,
+and a receiver refuses a frame that carries another Data ID; two topics of
+one contract may not share one (`e2e-data-id-duplicate`). A subscriber that
+must take only protected samples says so, `e2e: required`, and its topic
+must then declare a Data ID (`e2e-required-undeclared`). How a target
+carries the protection is not the contract's: the target's platform file
+states it, `realization: { topics: { <t>: { e2e: { carrier: companion |
+native } } } }`. `companion` sends a framed copy of each sample on
+`/si/e2e<topic>` (`std_msgs/msg/UInt8MultiArray`), which is what a stock
+ROS 2 publisher can do under play_launch's E2E library; `native` uses the
+transport's own header (nano-ros RFC-0028). A protected topic whose carrier
+the platform file does not state cannot be realized, and the consumer
+reports it.
+
 A stream split across topics (key frames on one, delta frames on another)
 states the dependency: `depends_on: <topic>` — this topic's samples are
 usable only after the latest sample of that one. An unknown topic is

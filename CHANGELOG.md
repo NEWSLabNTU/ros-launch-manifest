@@ -6,6 +6,45 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.63 - 2026-12-20
+
+GRAMMAR_VERSION 0.3.63 (E2E protection). The workspace version moves to
+0.37.0: `TopicDecl` and `EndpointProps` gain `e2e`, `Realization` gains
+`topics`, `RealizationNote` gains `CarrierUnstated`, and the model's
+`TopicContract` and `SubContract` gain fields.
+
+- **E2E protection** (nano-ros #7325, split ruled 2026-12-20). The contract
+  states WHAT is protected, once per topic: `topics.<t>.e2e: { data_id }`,
+  the Data ID an integer 0..=0xFFFF in decimal or hex, required when the
+  key is present. A subscriber may state `e2e: required` (refused on a
+  publisher or client). HOW a target carries the protection is its
+  realization: `realization.topics.<t>.e2e: { carrier: companion |
+  native }` in the platform file, a closed set, folded into the contract by
+  `apply_realization`; a `carrier:` in a contract is refused naming the
+  platform file. `companion` is a framed copy of each sample on
+  `/si/e2e<topic>` (`std_msgs/msg/UInt8MultiArray`, play_launch's E2E
+  library); `native` is the transport's own header (nano-ros RFC-0028).
+  Rules: `e2e-data-id-duplicate` (two topics with one Data ID) and
+  `e2e-required-undeclared` (a required subscriber on a topic with no Data
+  ID), both errors and both per manifest; a consumer that merges the tree
+  re-judges them there, since a topic may be protected in the contract that
+  publishes it. A protected topic whose carrier the platform file does not
+  state is `RealizationNote::CarrierUnstated`. A platform entry for a topic
+  this contract does not protect does not match, and is the consumer's to
+  report when no contract of the tree matches it. The model carries
+  `TopicContract::e2e` (`data_id`, `carrier`) and `SubContract::e2e_required`.
+  A realizer refuses a carrier it cannot realize; play_launch refuses
+  `native`.
+- **`reads: []` reads nothing** (#46, from L4). A sampled subscription no
+  path names is read by the node's timer paths, as before, but now only by
+  those that write no `reads:`: a timer path that writes `reads: []` reads
+  nothing, where it used to be read as the absent key and put on every
+  route through the node's unclaimed caches. A contract that wrote
+  `reads: []` meaning "the default" changes meaning; delete the key to keep
+  it. `PathDecl::reads_stated` and the model's `PathContract::reads_stated`
+  carry the difference; `NodeDecl::paths_reading` and the derive view's
+  `paths_reading` honour it.
+
 ## v0.3.62 - 2026-12-20
 
 No grammar or API change: GRAMMAR_VERSION moves to 0.3.62 at the tag and

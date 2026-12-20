@@ -1416,9 +1416,11 @@ impl NodeDecl {
 
 /// The paths that read the sampled subscription `sub` (design issue 65):
 /// the ones whose `reads:` names it, else, where no path names it, the
-/// timer paths (the reading before v0.3.50: the node caches the message and
-/// a timer path reads it). One function, so every consumer lands a sampled
-/// read on the same paths, whatever it holds a node's paths in.
+/// timer paths that state no `reads:` (the reading before v0.3.50: the node
+/// caches the message and a timer path reads it; a timer path that writes
+/// `reads:`, even `reads: []`, reads only what it lists, since v0.3.63, rlm
+/// #46). One function, so every consumer lands a sampled read on the same
+/// paths, whatever it holds a node's paths in.
 pub fn paths_reading<'a>(paths: &'a BTreeMap<String, PathDecl>, sub: &str) -> Vec<&'a str> {
     let named: Vec<&str> = paths
         .iter()
@@ -1430,7 +1432,9 @@ pub fn paths_reading<'a>(paths: &'a BTreeMap<String, PathDecl>, sub: &str) -> Ve
     }
     paths
         .iter()
-        .filter(|(_, p)| matches!(p.effective_trigger(), EffectiveTrigger::Timer { .. }))
+        .filter(|(_, p)| {
+            !p.reads_stated && matches!(p.effective_trigger(), EffectiveTrigger::Timer { .. })
+        })
         .map(|(n, _)| n.as_str())
         .collect()
 }
@@ -1561,6 +1565,10 @@ pub struct EndpointProps {
     /// input's stamp it is refused (`source-latency-forwarder`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_latency: Option<crate::bound::Bound>,
+    /// Sub endpoint (since v0.3.63): `required`, the subscriber takes only
+    /// E2E protected samples, so its topic must declare `e2e: { data_id }`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub e2e: Option<E2eRequirement>,
     /// Sub endpoint (since v0.3.48): the share of each window `over` during
     /// which [`Self::max_outage`] holds. Requires `max_outage`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1985,6 +1993,49 @@ pub struct TopicDecl {
     /// leaves it `None` (unknown), its `ValueRef` kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_latency: Option<crate::bound::Bound>,
+    /// A REQUIREMENT (since v0.3.63, nano-ros #7325): every sample of this
+    /// topic travels E2E protected under this Data ID. How a target carries
+    /// the protection is its realization (`realization.topics.<t>.e2e`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub e2e: Option<E2eDecl>,
+}
+
+/// `topics.<t>.e2e` (since v0.3.63): the topic's E2E protection.
+///
+/// The Data ID names the data element, so it is stated once, on the topic,
+/// and both sides read it: a sender frames every sample with it and a
+/// receiver refuses a frame that carries another. The carrier is how one
+/// target realizes the protection, so the contract cannot state it: it is
+/// folded in from the platform file by [`crate::Manifest::apply_realization`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct E2eDecl {
+    pub data_id: u16,
+    /// From the target's platform file; `None` until folded in, or when it
+    /// states none (`e2e-carrier-unstated`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<E2eCarrier>,
+}
+
+/// How a target carries a topic's E2E protection
+/// (`realization.topics.<t>.e2e.carrier`, since v0.3.63).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum E2eCarrier {
+    /// Each sample is framed on a companion topic, `/si/e2e<topic>`
+    /// (`std_msgs/msg/UInt8MultiArray`; play_launch's E2E library, 19-byte
+    /// header, then the sample's CDR). What a stock ROS 2 publisher can do.
+    Companion,
+    /// The transport's own E2E header (nano-ros RFC-0028).
+    Native,
+}
+
+/// A subscriber's `e2e:` (since v0.3.63): what it requires of its input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum E2eRequirement {
+    /// The subscriber takes only E2E protected samples: its topic must
+    /// declare `e2e: { data_id }` (`e2e-required-undeclared`).
+    Required,
 }
 
 /// `topics.<t>.external.on_silence`.
@@ -2272,6 +2323,11 @@ pub struct PathDecl {
     /// names is read by the node's timer paths, as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
+    /// `reads:` is written, even empty (since v0.3.63, rlm #46): the path
+    /// reads exactly [`Self::reads`], so a timer path with `reads: []` is
+    /// not one of the default readers of an unnamed sampled subscription.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_stated: bool,
     /// Event chains: which of the chain's routes its bounds are judged on
     /// (since v0.3.54). `None` is [`ChainRoute::Latest`], the reading
     /// before the key existed. Refused on a node path, which is one

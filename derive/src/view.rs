@@ -45,6 +45,8 @@ pub(crate) struct PathFacts {
     /// Endpoint refs of the sampled subscriptions the path reads (design
     /// issue 65).
     pub reads: Vec<String>,
+    /// `reads:` written, even empty (rlm #46): not a default reader.
+    pub reads_stated: bool,
     /// The path states `sync:`: it waits for a matched set of its inputs,
     /// so it takes its slowest input even on an earliest route.
     pub sync: bool,
@@ -144,7 +146,12 @@ impl NodeView {
             .map(|(name, _)| name.as_str())
             .collect();
         if named.is_empty() {
+            // A timer path that wrote `reads:` (even `[]`) reads only what
+            // it lists (rlm #46).
             self.timer_paths()
+                .into_iter()
+                .filter(|n| !self.paths[*n].reads_stated)
+                .collect()
         } else {
             named
         }
@@ -384,6 +391,7 @@ fn path_facts(name: &str, pc: &PathContract) -> PathFacts {
         timer_jitter_ms: pc.timer_jitter_ms,
         miss: pc.miss.clone(),
         reads: pc.reads.clone(),
+        reads_stated: pc.reads_stated,
         sync: pc.sync.is_some(),
     }
 }

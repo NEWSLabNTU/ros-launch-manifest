@@ -25,6 +25,9 @@
 //!     <chain>:
 //!       supervise: { <bound path below the chain>: { ... } }
 //!       deadline_policy: continue | skip_next | abort
+//!   topics:                         # since v0.3.63
+//!     <topic>:
+//!       e2e: { carrier: companion | native }
 //! ```
 //!
 //! [`crate::Manifest::apply_realization`] folds one into a parsed manifest:
@@ -36,8 +39,8 @@
 use crate::{
     duration::Duration,
     types::{
-        DetectMechanism, EarlyCheck, Manifest, MissAction, MissSpec, PathDecl, Realized, Resume,
-        SuperviseMechanism, Supervision,
+        DetectMechanism, E2eCarrier, EarlyCheck, Manifest, MissAction, MissSpec, PathDecl,
+        Realized, Resume, SuperviseMechanism, Supervision,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +53,15 @@ pub struct Realization {
     pub nodes: BTreeMap<String, NodeRealization>,
     /// Keyed by event chain name.
     pub event_chains: BTreeMap<String, ChainRealization>,
+    /// Keyed by topic name (since v0.3.63).
+    pub topics: BTreeMap<String, TopicRealization>,
+}
+
+/// `realization.topics.<t>` (since v0.3.63).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TopicRealization {
+    /// How this target carries the topic's E2E protection.
+    pub e2e_carrier: Option<E2eCarrier>,
 }
 
 /// `realization.nodes.<node>`.
@@ -122,6 +134,10 @@ pub enum RealizationNote {
     /// A platform-file entry (`entry`, as [`Realization::entries`] keys it)
     /// that names something this manifest has but cannot take it.
     Unusable { entry: String, reason: String },
+    /// A topic at `at` (`topics.<t>.e2e`) is E2E protected and the platform
+    /// file states no carrier for it (since v0.3.63): the target cannot know
+    /// how to send or check the protection.
+    CarrierUnstated { at: String },
 }
 
 impl Realization {
@@ -156,6 +172,11 @@ impl Realization {
                 out.push(format!("realization.event_chains.{c}.deadline_policy"));
             }
         }
+        for (t, r) in &self.topics {
+            if r.e2e_carrier.is_some() {
+                out.push(format!("realization.topics.{t}.e2e"));
+            }
+        }
         out
     }
 
@@ -169,7 +190,7 @@ impl Realization {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty() && self.event_chains.is_empty()
+        self.nodes.is_empty() && self.event_chains.is_empty() && self.topics.is_empty()
     }
 }
 
@@ -427,6 +448,29 @@ impl Manifest {
                 apply_policy(pd, policy, &format!("event_chains.{c}"), &mut report);
             }
         }
+        for (t, r) in &realization.topics {
+            let Some(carrier) = r.e2e_carrier else {
+                continue;
+            };
+            let Some(td) = self.topics.get_mut(t) else {
+                continue;
+            };
+            // A topic is declared in every contract that touches it, and only
+            // one need state its protection: a declaration without `e2e` does
+            // not match, and an entry no manifest matches is the consumer's to
+            // report (`Realization::unmatched`).
+            if let Some(e) = td.e2e.as_mut() {
+                e.carrier = Some(carrier);
+                report.matched.insert(format!("realization.topics.{t}.e2e"));
+            }
+        }
+        for (t, td) in &self.topics {
+            if td.e2e.is_some_and(|e| e.carrier.is_none()) {
+                report.notes.push(RealizationNote::CarrierUnstated {
+                    at: format!("topics.{t}.e2e"),
+                });
+            }
+        }
         for (at, sv) in self
             .supervised()
             .into_iter()
@@ -457,6 +501,47 @@ mod tests {
         let r = parse_realization_str(platform).expect("realization");
         let rep = m.apply_realization(&r, &|n| Some(format!("/ns/{n}")));
         (m, rep)
+    }
+
+    /// `realization.topics.<t>.e2e` (v0.3.63): the carrier is folded into
+    /// the contract's `e2e`; a protected topic with none is reported, and
+    /// an entry for a topic this contract does not protect does not match.
+    #[test]
+    fn a_topics_carrier_comes_from_the_platform_file() {
+        let contract = "nodes:\n  p: { pub: { a: {}, b: {} } }\ntopics:\n  /a: { type: T, pub: [p/a], e2e: { data_id: 0x0101 } }\n  /b: { type: T, pub: [p/b] }\n";
+        let (m, rep) = realize(contract, "topics:\n  /a: { e2e: { carrier: companion } }\n");
+        let e = m.topics["/a"].e2e.unwrap();
+        assert_eq!(
+            (e.data_id, e.carrier),
+            (0x0101, Some(E2eCarrier::Companion))
+        );
+        assert!(rep.matched.contains("realization.topics./a.e2e"));
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
+        let (_, rep) = realize(contract, "topics:\n  /b: { e2e: { carrier: native } }\n");
+        // /b is not protected here: the entry does not match (another
+        // contract of the tree may protect it), and /a is left unstated.
+        assert!(!rep.matched.contains("realization.topics./b.e2e"));
+        assert!(
+            rep.notes.contains(&RealizationNote::CarrierUnstated {
+                at: "topics./a.e2e".into()
+            }),
+            "{:?}",
+            rep.notes
+        );
+        for (bad, needle) in [
+            (
+                "topics:\n  /a: { e2e: { carrier: udp } }\n",
+                "not a carrier",
+            ),
+            ("topics:\n  /a: { e2e: {} }\n", "required"),
+            (
+                "topics:\n  /a: { e2e: { carrier: native, data_id: 1 } }\n",
+                "unknown key",
+            ),
+        ] {
+            let e = parse_realization_str(bad).unwrap_err().to_string();
+            assert!(e.contains(needle), "{bad}: {e}");
+        }
     }
 
     /// The platform file states what the contract left out; afterwards

@@ -1139,7 +1139,7 @@ fn parse_observes(v: &Yaml, ctx: &str, settle: bool) -> Result<Option<Observes>,
 pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realization, ParseError> {
     use crate::realization::{
         ChainRealization, FaultReactionRealization, NodeRealization, Realization,
-        ReservationRealization, SuperviseRealization,
+        ReservationRealization, SuperviseRealization, TopicRealization,
     };
     let docs =
         YamlLoader::load_from_str(source).map_err(|e| ParseError::YamlSyntax(e.to_string()))?;
@@ -1223,7 +1223,7 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
     if !doc.is_hash() {
         return Err(type_err("", ctx, "`{ nodes, event_chains }`", &doc));
     }
-    only(&doc, ctx, &["nodes", "event_chains"])?;
+    only(&doc, ctx, &["nodes", "event_chains", "topics"])?;
     for (n, nv) in entries(&doc, ctx, "nodes")? {
         let nctx = format_path(&format_path(ctx, "nodes"), &n);
         only(
@@ -1335,6 +1335,44 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
             cr.deadline_policy = Some(policy(&cv["deadline_policy"], &cctx, "deadline_policy")?);
         }
         out.event_chains.insert(c, cr);
+    }
+    for (t, tv) in entries(&doc, ctx, "topics")? {
+        let tctx = format_path(&format_path(ctx, "topics"), &t);
+        only(&tv, &tctx, &["e2e"])?;
+        let mut tr = TopicRealization::default();
+        let ev = &tv["e2e"];
+        if !ev.is_badvalue() {
+            let ectx = format_path(&tctx, "e2e");
+            if !ev.is_hash() {
+                return Err(type_err(
+                    &tctx,
+                    "e2e",
+                    "`{ carrier: companion | native }`",
+                    ev,
+                ));
+            }
+            only(ev, &ectx, &["carrier"])?;
+            tr.e2e_carrier = Some(match yaml_string(ev, "carrier", &ectx)?.as_deref() {
+                Some("companion") => E2eCarrier::Companion,
+                Some("native") => E2eCarrier::Native,
+                Some(other) => {
+                    return Err(field_err(
+                        &ectx,
+                        "carrier",
+                        &format!("`{other}` is not a carrier -- accepted: companion, native"),
+                    ));
+                }
+                None => {
+                    return Err(field_err(
+                        &ectx,
+                        "carrier",
+                        "required: how this target carries the protection, `companion` or \
+                         `native`",
+                    ));
+                }
+            });
+        }
+        out.topics.insert(t, tr);
     }
     Ok(out)
 }
@@ -3214,6 +3252,7 @@ fn parse_endpoints(
                         (props.availability.is_some(), "availability"),
                         (props.outages.is_some(), "outages"),
                         (props.max_publish_age.is_some(), "max_publish_age"),
+                        (props.e2e.is_some(), "e2e"),
                     ] {
                         if set {
                             return Err(field_err(
@@ -3387,6 +3426,7 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         max_outage: yaml_bound(yaml, "max_outage", ctx, Context::Endpoint)?,
         max_publish_age: yaml_bound(yaml, "max_publish_age", ctx, Context::Endpoint)?,
         source_latency: yaml_bound(yaml, "source_latency", ctx, Context::Endpoint)?,
+        e2e: parse_e2e_requirement(yaml, ctx)?,
         availability: parse_availability(yaml, ctx)?,
         outages: parse_outages(yaml, ctx)?,
         state: yaml_bool(yaml, "sampled", ctx)?,
@@ -4025,6 +4065,7 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
             external: None,
             on_silence: None,
             source_latency: None,
+            e2e: None,
         });
     }
     let (external, on_silence, source_latency) = parse_topic_external(yaml, ctx)?;
@@ -4042,7 +4083,71 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
         external,
         on_silence,
         source_latency,
+        e2e: parse_topic_e2e(yaml, ctx)?,
     })
+}
+
+/// `topics.<t>.e2e: { data_id }` (since v0.3.63, nano-ros #7325). The Data
+/// ID is an integer 0..=0xFFFF, written in decimal or hex (`0x0101`, also
+/// quoted). The carrier is the target's (`realization.topics.<t>.e2e`), so a
+/// `carrier:` here is refused naming the platform file.
+fn parse_topic_e2e(yaml: &Yaml, ctx: &str) -> Result<Option<E2eDecl>, ParseError> {
+    let section = &yaml["e2e"];
+    if section.is_badvalue() {
+        return Ok(None);
+    }
+    let ectx = &format_path(ctx, "e2e");
+    let Yaml::Hash(_) = section else {
+        return Err(type_err(ctx, "e2e", "`{ data_id: <0..=0xFFFF> }`", section));
+    };
+    reject_unknown_keys(section, ectx, Context::E2e)?;
+    let data_id = match &section["data_id"] {
+        Yaml::BadValue | Yaml::Null => {
+            return Err(field_err(
+                ectx,
+                "data_id",
+                "required: the topic's Data ID, an integer 0..=0xFFFF (`data_id: 0x0101`); a \
+                 protected topic with no Data ID would leave the receiver nothing to check a \
+                 frame against",
+            ));
+        }
+        Yaml::Integer(n) => u16::try_from(*n).ok(),
+        Yaml::String(t) => {
+            let t = t.trim();
+            match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+                Some(hex) => u64::from_str_radix(hex, 16).ok(),
+                None => t.parse::<u64>().ok(),
+            }
+            .and_then(|n| u16::try_from(n).ok())
+        }
+        _ => None,
+    };
+    let Some(data_id) = data_id else {
+        return Err(field_err(
+            ectx,
+            "data_id",
+            "must be an integer 0..=0xFFFF, in decimal or hex (`0x0101`)",
+        ));
+    };
+    Ok(Some(E2eDecl {
+        data_id,
+        carrier: None,
+    }))
+}
+
+/// A subscriber's `e2e: required` (since v0.3.63).
+fn parse_e2e_requirement(yaml: &Yaml, ctx: &str) -> Result<Option<E2eRequirement>, ParseError> {
+    match &yaml["e2e"] {
+        Yaml::BadValue => Ok(None),
+        Yaml::String(t) if t == "required" => Ok(Some(E2eRequirement::Required)),
+        other => Err(type_err(
+            ctx,
+            "e2e",
+            "`required` (the subscriber takes only E2E protected samples; the Data ID is the \
+             topic's, `topics.<t>.e2e: { data_id }`)",
+            other,
+        )),
+    }
 }
 
 /// What `topics.<t>.external` states: the side, what an external consumer
@@ -4440,6 +4545,7 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
         },
         timer_rate_unread,
         reads: yaml_string_list(yaml, "reads", ctx)?,
+        reads_stated: !yaml["reads"].is_badvalue(),
         route: parse_chain_route(yaml, ctx)?,
         in_mode: parse_in_mode(yaml, ctx)?,
     };
@@ -5764,6 +5870,53 @@ hazards:
             (
                 "includes:\n  child:\n    deviations:\n      - { rule: r, at: p, reason: x }\n",
                 "belongs at the contract's root",
+            ),
+        ] {
+            let err = super::parse_manifest_str(bad).unwrap_err().to_string();
+            assert!(err.contains(needle), "{bad}: {err}");
+        }
+    }
+
+    /// `topics.<t>.e2e` and a subscriber's `e2e: required` (v0.3.63).
+    #[test]
+    fn e2e_is_a_topics_data_id_and_a_subscribers_requirement() {
+        let m = super::parse_manifest_str(
+            "nodes:\n  s: { sub: { a: { e2e: required } } }\ntopics:\n  /a: { type: T, sub: [s/a], e2e: { data_id: 0x0101 } }\n  /b: { type: T, e2e: { data_id: '0x010A' } }\n  /c: { type: T, e2e: { data_id: 7 } }\n",
+        )
+        .unwrap();
+        assert_eq!(m.topics["/a"].e2e.unwrap().data_id, 0x0101);
+        assert_eq!(m.topics["/b"].e2e.unwrap().data_id, 0x010A);
+        assert_eq!(m.topics["/c"].e2e.unwrap().data_id, 7);
+        assert_eq!(m.topics["/a"].e2e.unwrap().carrier, None);
+        assert_eq!(
+            m.nodes["s"].subscribers["a"].e2e,
+            Some(E2eRequirement::Required)
+        );
+        for (bad, needle) in [
+            (
+                "topics:\n  /a: { type: T, e2e: {} }\n",
+                "required: the topic's Data ID",
+            ),
+            (
+                "topics:\n  /a: { type: T, e2e: { data_id: 70000 } }\n",
+                "0..=0xFFFF",
+            ),
+            (
+                "topics:\n  /a: { type: T, e2e: { data_id: -1 } }\n",
+                "0..=0xFFFF",
+            ),
+            (
+                "topics:\n  /a: { type: T, e2e: { data_id: 1, carrier: companion } }\n",
+                "platform file",
+            ),
+            ("topics:\n  /a: { type: T, e2e: 257 }\n", "data_id"),
+            (
+                "nodes:\n  s: { sub: { a: { e2e: optional } } }\n",
+                "required",
+            ),
+            (
+                "nodes:\n  p: { pub: { a: { e2e: required } } }\n",
+                "cannot state it",
             ),
         ] {
             let err = super::parse_manifest_str(bad).unwrap_err().to_string();

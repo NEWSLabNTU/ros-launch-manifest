@@ -2644,8 +2644,9 @@ fn test_registry_has_no_placeholder_rules() {
     // which path reads a sampled input (design issue 65). 29 since
     // v0.3.52: `loop-ends` (docs/design/feedback-loops.md). 32 since
     // v0.3.55: `publish-age-unbounded`, `publish-age-exceeds` and
-    // `source-latency-forwarder` (rlm #23).
-    assert_eq!(ids.len(), 33, "registered rules: {ids:?}");
+    // `source-latency-forwarder` (rlm #23). 35 since v0.3.63:
+    // `e2e-data-id-duplicate` and `e2e-required-undeclared` (nano-ros #7325).
+    assert_eq!(ids.len(), 35, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();
