@@ -1,0 +1,25 @@
+name: guarantees
+
+# The guarantees ledger (docs/design/guarantees.toml) against the proof plan
+# and this tree: scripts/check_guarantees.py. It runs on every change, with no
+# path filter, because a renamed rule or a reworded proof-plan row can break a
+# pointer from anywhere in the tree. It needs Python only and takes seconds.
+# The Lean declarations a ledger row names are resolved in the proofs job.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the ledger
+        run: python3 scripts/check_guarantees.py
