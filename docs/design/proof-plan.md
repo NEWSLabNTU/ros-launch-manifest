@@ -95,6 +95,11 @@ check), **T** means by a general theorem only, and **C+T** means a theorem prove
 build as a certificate instance. Difficulty is S, M or L. The risk column (L, M or H) is the chance
 that the theory does not yet exist or that the model has to change.
 
+How far each property is covered today, by a Lean proof, static analysis, run-time enforcement
+or run-time monitoring, is recorded in [guarantees.toml](guarantees.toml), one entry per row of
+this table. `scripts/check_guarantees.py` fails when the two disagree on the set of ids, so a row
+added here or removed from here also needs its ledger entry added or removed.
+
 | # | Property | Literature basis | Cert | Diff. | Risk |
 | --- | --- | --- | --- | --- | --- |
 | P1 | Per-core schedulability: every job of a path completes within R ≤ D | abstract RTA (Bozhko & Brandenburg 2020); FP RTA with jitter and blocking | C+T | L | M |

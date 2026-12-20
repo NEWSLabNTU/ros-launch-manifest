@@ -42,6 +42,11 @@ order. Direct links:
   `deadline_monotonic`, `chain_aware`), the platform-agnostic
   ranking core + POSIX realizer split, and the legacy `system.toml`
   bridge.
+- **[Guarantees ledger](docs/design/guarantees.toml)** — for each property
+  in the [proof plan](docs/design/proof-plan.md), how far it is proved in
+  Lean, checked statically, enforced at run time and monitored today, with
+  a pointer to the evidence for each. `scripts/check_guarantees.py` keeps
+  every pointer honest.
 - **[Design Issues](docs/design-issues.md)** — the decision log: every
   design question raised against the spec, with its resolution. A
   historical record — entries keep the vocabulary of the day they were
