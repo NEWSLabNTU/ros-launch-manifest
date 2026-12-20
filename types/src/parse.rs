@@ -4294,6 +4294,10 @@ fn parse_arg_decl(yaml: &Yaml, ctx: &str) -> Result<ArgDecl, ParseError> {
     if yaml.is_null() || yaml.is_badvalue() {
         return Ok(ArgDecl::String);
     }
+    // Since v0.3.61 (autoware-contract #34): `args.<n>` is a closed map
+    // like every other context. `default:` was read nowhere and accepted in
+    // silence, so a contract could state a default that was never applied.
+    reject_unknown_keys(yaml, ctx, Context::Arg)?;
     // Check for { type: bool }
     if let Some(type_str) = yaml_string(yaml, "type", ctx)? {
         if type_str == "bool" {

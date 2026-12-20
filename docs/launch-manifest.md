@@ -1431,14 +1431,30 @@ args:
 | `type: bool` | Only `"true"` or `"false"` accepted | Free string |
 | `choices: [...]` | Only listed values accepted | Free string |
 
+An argument has no default of its own: its value in each scope is the
+launch file's argument, which carries the launch file's `default`. Since
+v0.3.61 any other key under `args.<n>` is refused (`default:` was
+accepted in silence and applied nowhere, autoware-contract #34).
+
 `$(var name)` substitutions work in any string field. Resolved before
 condition evaluation and static checks. Since v0.3.59 that includes the
 keys of `topics:`, `services:` and `actions:`, an entity's name, which a
 launch file builds from its arguments like any other string
 (`/sensing/camera/$(var camera)/camera_info`), and a deviation's `at:`,
 which names such a key. Two keys that substitute to one name are an error
-naming the key that substituted. Node keys are local identifiers and are
-not substituted.
+naming the key that substituted. Since v0.3.61 node keys are substituted
+too (design issue 62): a launch file included N times names its node from
+an argument, and its one contract, bound to every include, names the node
+the same way. The key stays the node's name relative to the scope:
+
+```yaml
+# beside load_topic_state_monitor.launch.xml, included once per monitored topic
+args:
+  node_name_suffix:
+nodes:
+  topic_state_monitor_$(var node_name_suffix):
+    sub: [monitored]
+```
 
 Typed args (`bool`, `choices`) enable satisfiability checking — the
 checker can verify all valid arg combinations produce sound manifests.
@@ -2184,7 +2200,7 @@ event_chains:
 | Field | Meaning | Required when |
 |-------|---------|----------------|
 | `policy` | `exact` (message_filters ExactTime), `approximate` (ApproximateTime), or `timeout_any` (collect-until-timeout, publish partial) | Always |
-| `max_interval` | Match window | `policy: exact` or `policy: approximate` |
+| `max_interval` | Match window (`0ms` under `exact`: equal stamps) | `policy: exact` or `policy: approximate` |
 | `timeout` | Collect-until-timeout duration | `policy: timeout_any` |
 
 **Parse-time validation:** `sync:` is only meaningful on a path whose
@@ -2192,6 +2208,16 @@ event_chains:
 endpoints (explicit `trigger.input` or legacy `input:` — either
 satisfies this); otherwise a parse error. `exact`/`approximate` require
 `max_interval`; `timeout_any` requires `timeout`.
+
+**Feasibility** (`sync-feasibility`). An `approximate` window, and a
+`timeout_any` timeout, must span the slowest input's period, or the
+synchroniser can miss that input every time. An `exact` join matches
+equal stamps only (since v0.3.61, register K43): no window spans anything,
+and the join is feasible exactly where the inputs carry the stamp of one
+source message (a scan cut from the cloud it is joined with, two clouds
+split from one). That is a fact of the whole graph, which one contract
+does not hold, so rlm's rule does not judge an exact join; a consumer that
+holds the launch tree checks that the inputs have a common upstream topic.
 
 ### Buffer discriminator (`buffer:`)
 
@@ -2513,8 +2539,19 @@ nodes:
 The violation releases a timer reaction at its next tick, so its hop costs
 one period plus the timer's release jitter on top of its `max_latency`
 (105 ms here, which `within` must cover); `types::consequence::reaction_start`
-and `reaction_hop_ms` compute it for every consumer. A reaction path that is
-neither a timer nor triggered by the subscription is `reaction-unreachable`.
+and `reaction_hop_ms` compute it for every consumer.
+
+A node may also check a sampled input when another input releases it, as a
+callback that drains a polled queue does (Autoware's distortion corrector
+takes the twist and IMU queues in its cloud callback). Since v0.3.61
+(register K42) the reaction is then the input-triggered path that `reads:`
+the subscription, and its hop costs the reader's read wait (its triggering
+input's `max_outage`, else that input's period plus jitter: design issue
+65's `read_wait_ms`) on top of its `max_latency`;
+`consequence::reaction_hop_reading_ms` takes the wait the consumer
+computes from the topics' rates. A reaction path that is none of these
+(triggered by the subscription, a timer, or a reader of it) is
+`reaction-unreachable`.
 
 Which mechanism detects the fault (`qos`, the default, `diagnostics` or
 `application`) is the target's choice, so since v0.3.34 its platform file
@@ -2625,7 +2662,7 @@ reported rather than assumed:
 | Rule | Severity | When |
 |------|----------|------|
 | `fault-reaction-time` | Error / Info | `FDTI + FRTI > ftti` (error, naming every term); otherwise an info stating the slack |
-| `reaction-unreachable` | Error | An `fault_reaction.reaction` naming no path on its own node, or one that is neither a timer path nor triggered by the subscription (the violation would never start it; a timer path polls it, since v0.3.44); a hazard `reaction:` naming no event chain in its scope; or no chain of `fault_reaction` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
+| `reaction-unreachable` | Error | An `fault_reaction.reaction` naming no path on its own node, or one that is neither triggered by the subscription, nor a timer path (which polls it, since v0.3.44), nor an input-triggered path that `reads:` it (since v0.3.61): the violation would never start it; a hazard `reaction:` naming no event chain in its scope; or no chain of `fault_reaction` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
 | `reaction-unbudgeted` | Warning | No route **and** no declared `max_latency`, or a route that reaches the sink with no `safe_state` settle — the check runs on INCOMPLETE EVIDENCE |
 | `reaction-unguarded` | Warning | No subscriber of the reaction's output declares a `fault_reaction` — a stalled reaction would go unnoticed |
 | `reaction-within` | Error | An `fault_reaction.within` smaller than the reaction path's own `max_latency` |

@@ -1,0 +1,27 @@
+# Register K43 (since v0.3.61, autoware-contract #124): an exact join
+# matches equal stamps only, so no window spans anything. A scan cut from the
+# cloud it is joined with carries that cloud's stamp; the 0 ms window is the
+# exact policy's, not a window too narrow for a 10 Hz input.
+nodes:
+  lidar:
+    pub: [cloud]
+    paths:
+      scan: { trigger: { timer: { rate: 10Hz } }, output: [cloud] }
+  to_scan:
+    sub: [cloud]
+    pub: [scan]
+    paths:
+      cut: { trigger: { input: [cloud] }, output: [scan], max_latency: 5ms }
+  grid:
+    sub: [scan, cloud]
+    pub: [map]
+    paths:
+      update:
+        trigger: { input: [scan, cloud] }
+        sync: { policy: exact, max_interval: 0ms }
+        output: [map]
+        max_latency: 20ms
+topics:
+  /cloud: { type: sensor_msgs/msg/PointCloud2, pub: [lidar/cloud], sub: [to_scan/cloud, grid/cloud] }
+  /scan: { type: sensor_msgs/msg/LaserScan, pub: [to_scan/scan], sub: [grid/scan] }
+  /map: { type: nav_msgs/msg/OccupancyGrid, pub: [grid/map], external: sub }

@@ -257,13 +257,32 @@ fn substitute_keys<T>(
 /// This walks all topics, services, imports, exports, and endpoint references.
 /// Since v0.3.59 it also substitutes the keys of `topics:`, `services:` and
 /// `actions:` (an entity's name, [`substitute_keys`]) and the `at:` of
-/// each deviation, which names such a key. Node keys are manifest-local
-/// identifiers and are not substituted.
+/// each deviation, which names such a key. Since v0.3.61 (design issue 62,
+/// autoware-contract #29) it substitutes node keys too: a launch file
+/// included N times names its node from an argument
+/// (`topic_state_monitor_$(var node_name_suffix)`), and its one contract
+/// names the node the same way. The key stays the node's name relative to
+/// the scope; a value's `node` (the node a one-argument `$(param)` reads)
+/// follows its key.
 pub fn substitute_manifest(
     manifest: &crate::Manifest,
     args: &HashMap<String, String>,
 ) -> Result<crate::Manifest, SubstError> {
     let mut m = manifest.clone();
+    let node_renames: Vec<(String, String)> = m
+        .nodes
+        .keys()
+        .filter(|k| k.contains("$("))
+        .map(|k| Ok((k.clone(), substitute_str(k, args)?)))
+        .collect::<Result<_, SubstError>>()?;
+    substitute_keys("nodes", &mut m.nodes, &mut m.value_refs, args)?;
+    for r in m.value_refs.iter_mut() {
+        if let Some(n) = r.node.as_mut()
+            && let Some((_, key)) = node_renames.iter().find(|(w, _)| w == n)
+        {
+            *n = key.clone();
+        }
+    }
     substitute_keys("topics", &mut m.topics, &mut m.value_refs, args)?;
     substitute_keys("services", &mut m.services, &mut m.value_refs, args)?;
     substitute_keys("actions", &mut m.actions, &mut m.value_refs, args)?;
@@ -535,6 +554,51 @@ topics:
         let e = substitute_manifest(&m, &args).unwrap_err();
         assert!(matches!(e, SubstError::DuplicateKey { .. }), "{e}");
         assert_eq!(e.path(), Some("topics./c/$(var camera)"));
+    }
+
+    /// Design issue 62 (v0.3.61, autoware-contract #29): one contract for a
+    /// launch file included N times names its node from the include's
+    /// argument; the key, the values under it and the references follow.
+    #[test]
+    fn node_keys_take_var() {
+        let yaml = r#"
+args:
+  suffix: {}
+nodes:
+  mon_$(var suffix):
+    params:
+      update_rate: { type: double }
+    sub:
+      monitored: { sampled: true }
+    pub:
+      diagnostics: {}
+    paths:
+      diag_update:
+        trigger: { timer: { rate: $(param update_rate) Hz } }
+        output: [diagnostics]
+topics:
+  /in/$(var suffix):
+    type: std_msgs/msg/Empty
+    sub: [mon_$(var suffix)/monitored]
+    external: pub
+deviations:
+  - rule: dangling-entity
+    at: nodes.mon_$(var suffix).sub.monitored
+    reason: test
+"#;
+        let m = crate::parse_manifest_str(yaml).unwrap();
+        let args = HashMap::from([("suffix".to_string(), "map".to_string())]);
+        let s = substitute_manifest(&m, &args).unwrap();
+        assert!(s.nodes.contains_key("mon_map"), "{:?}", s.nodes.keys());
+        assert_eq!(s.topics["/in/map"].subscribers, vec!["mon_map/monitored"]);
+        assert_eq!(s.acknowledged[0].at, "nodes.mon_map.sub.monitored");
+        let rate = s
+            .value_refs
+            .iter()
+            .find(|r| r.path.ends_with("rate_hz") || r.path.contains("trigger.timer"))
+            .expect("the timer's rate is a value");
+        assert!(rate.path.starts_with("nodes.mon_map."), "{}", rate.path);
+        assert_eq!(rate.node.as_deref(), Some("mon_map"));
     }
 
     #[test]

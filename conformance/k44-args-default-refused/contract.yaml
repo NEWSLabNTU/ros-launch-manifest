@@ -1,0 +1,10 @@
+# Since v0.3.61 (autoware-contract #34): `args.<n>` is a closed map. A
+# `default:` was accepted in silence and applied nowhere: the argument's
+# value in each scope is the launch file's.
+args:
+  mode: { choices: [online, planning_simulation], default: online }
+nodes:
+  n:
+    pub: [out]
+topics:
+  /out: { type: std_msgs/msg/Empty, pub: [n/out], external: sub }

@@ -176,6 +176,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 |---|---|---|---|---|
 | `type` | meta | core |  | Argument type: bool, or omitted for a free string. |
 | `choices` | meta | core |  | Permitted values. Consulted only when `type` is absent. |
+| `default` |  | core | **removed** | Refused since v0.3.61 (autoware-contract #34); never part of the grammar, it was accepted in silence and applied nowhere. A contract argument has no default of its own: its value in each scope is the launch file's argument, which carries the launch file's own `default`. Delete the key; an argument the launch file may leave unset is a launch-file matter. |
 
 ## `paths.<name> / event_chains.<name>`
 
@@ -224,8 +225,8 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `policy` | design | core |  | Fan-in policy. Required. |
-| `max_interval` | design | core |  | Widest permitted spread between matched inputs. |
+| `policy` | design | core |  | Fan-in policy, required: `exact` (message_filters ExactTime, equal stamps), `approximate` (ApproximateTime) or `timeout_any` (collect until `timeout`). An `exact` join is feasible only where its inputs carry one source message's stamp; since v0.3.61 `sync-feasibility` judges it by that, not by a window. |
+| `max_interval` | design | core |  | Widest permitted spread between matched inputs. Required with `exact` and `approximate`; under `exact` the spread is zero by definition (write `0ms`), and no window test applies (since v0.3.61). |
 | `max_interval_ms` |  | core | **removed** | Removed in phase 70 — write `max_interval: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 | `timeout` | design | core |  | How long to wait for the remaining inputs. |
 | `timeout_ms` |  | core | **removed** | Removed in phase 70 — write `timeout: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
@@ -340,7 +341,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
 | `on` | fact | safety |  | Fault classes that trigger the reaction: omission | late | loss | reported | repetition | resequencing | insertion. |
-| `reaction` | meta | safety |  | The path on this node the violation starts: one whose trigger includes the subscription, or (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does; that hop costs one period plus the timer's jitter on top of its `max_latency` (`types::consequence::reaction_start`). A path neither is `reaction-unreachable`. |
+| `reaction` | meta | safety |  | The path on this node the violation starts: one whose trigger includes the subscription; (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does, that hop costing one period plus the timer's jitter on top of its `max_latency`; or (since v0.3.61) an input-triggered path that `reads:` the subscription, which checks it when its own trigger releases it, that hop costing the reader's read wait (its triggering input's `max_outage`, else its period plus jitter) on top of its `max_latency` (`types::consequence::reaction_start`). A path none of these is `reaction-unreachable`. |
 | `within` | requirement | safety |  | This hop's share of the fault reaction time. |
 | `mechanism` |  | safety | **removed** | Refused since v0.3.36 (deprecated in v0.3.34, play_launch phase 107 C): where the runtime observer reads the violation (qos | diagnostics | application) is a realizer's mechanism, the platform file's `realization: { nodes: { <node>: { fault_reaction: { <subscriber>: { mechanism } } } } }`. `play_launch migrate` prints the platform-file entry to write. |
 

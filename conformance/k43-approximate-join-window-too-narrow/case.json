@@ -1,0 +1,2 @@
+{ "register": "K43", "rules": ["sync-feasibility"],
+  "expect": [{ "rule": "sync-feasibility", "path": "nodes.grid.paths.update.sync" }] }

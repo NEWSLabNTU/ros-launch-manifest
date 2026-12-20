@@ -328,9 +328,21 @@ pub enum ReactionStart {
     /// `sampling_ms` (one period plus the timer's release jitter, as
     /// [`sampling_cost_ms`]) on top of its `max_latency`.
     Polled { sampling_ms: f64 },
-    /// Neither: the violation would never start it (`reaction-unreachable`).
-    /// A path with no trigger in effect (`Unclassified`) is one, as are
-    /// `once` and `aperiodic` paths.
+    /// An input-triggered path that reads the subscription (`reads:`,
+    /// since v0.3.61, autoware-contract #123): the node checks the sampled
+    /// input when another input releases the path (Autoware's distortion
+    /// corrector drains its twist and IMU queues in the cloud callback), so
+    /// detection waits for the reader's next release, the read wait of
+    /// design issue 65 ([`read_wait_ms`] of an
+    /// [`ReaderRelease::Input`]: the triggering input's `max_outage`, else
+    /// its period plus jitter). That wait is the consumer's to compute, from
+    /// the topics' rates, and goes to [`reaction_hop_reading_ms`].
+    Read,
+    /// None of these: the violation would never start it
+    /// (`reaction-unreachable`). A path with no trigger in effect
+    /// (`Unclassified`) is one, as are `once` and `aperiodic` paths, and
+    /// an input-triggered path that neither is triggered by the subscription
+    /// nor reads it.
     Unreachable,
 }
 
@@ -350,6 +362,9 @@ pub fn reaction_start(path: &crate::PathDecl, subscriber: &str) -> ReactionStart
                     .filter(|j| *j > 0.0),
             ),
         },
+        EffectiveTrigger::Input(_) if path.reads.iter().any(|r| r == subscriber) => {
+            ReactionStart::Read
+        }
         _ => ReactionStart::Unreachable,
     }
 }
@@ -358,8 +373,22 @@ pub fn reaction_start(path: &crate::PathDecl, subscriber: &str) -> ReactionStart
 /// path's `max_latency` plus, for a timer path, its sampling cost. This is
 /// the quantity `fault_reaction.within` bounds (`reaction-within`) and the
 /// first term of the reaction walk. `None` when the path is unreachable or
-/// states no `max_latency`.
+/// states no `max_latency`, and for a reading path ([`ReactionStart::Read`]),
+/// whose wait needs the topics' rates: [`reaction_hop_reading_ms`].
 pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str) -> Option<f64> {
+    reaction_hop_reading_ms(path, subscriber, None)
+}
+
+/// [`reaction_hop_ms`] with the read wait of a reading path
+/// ([`ReactionStart::Read`], since v0.3.61): its `max_latency` plus
+/// `read_wait_ms`, the reader's next release as [`read_wait_ms`] computes
+/// it from the consumer's rates. `None` for a reading path whose wait is
+/// unknown: a missing fact leaves the hop unverified, never zero.
+pub fn reaction_hop_reading_ms(
+    path: &crate::PathDecl,
+    subscriber: &str,
+    read_wait_ms: Option<f64>,
+) -> Option<f64> {
     let latency = path
         .max_latency
         .as_ref()
@@ -367,6 +396,7 @@ pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str) -> Option<f64> 
     match reaction_start(path, subscriber) {
         ReactionStart::Triggered => Some(latency),
         ReactionStart::Polled { sampling_ms } => Some(latency + sampling_ms),
+        ReactionStart::Read => read_wait_ms.map(|w| latency + w),
         ReactionStart::Unreachable => None,
     }
 }
@@ -419,6 +449,35 @@ mod tests {
         assert_eq!(reaction_hop_ms(&p["on_hb"], "hb"), Some(1.0));
         assert_eq!(reaction_start(&p["fwd"], "hb"), ReactionStart::Unreachable);
         assert_eq!(reaction_hop_ms(&p["fwd"], "hb"), None);
+    }
+
+    /// autoware-contract #123 (v0.3.61): an input-triggered path that reads
+    /// the subscription is a reaction released by its own trigger; its hop is
+    /// the read wait the consumer computes plus its `max_latency`, and
+    /// unverified (`None`) while that wait is unknown.
+    #[test]
+    fn a_path_that_reads_the_input_is_a_reaction_at_its_next_release() {
+        let m = crate::parse_manifest_str(
+            "nodes:\n  dc:\n    sub:\n      cloud: {}\n      twist:\n        sampled: true\n        \
+             buffer: queue\n        max_outage: 90ms\n        \
+             fault_reaction: { on: omission, reaction: correct, within: 110ms }\n    \
+             pub:\n      out: {}\n    paths:\n      correct:\n        \
+             trigger: { input: [cloud] }\n        reads: [twist]\n        output: [out]\n        \
+             max_latency: 10ms\n",
+        )
+        .unwrap();
+        let p = &m.nodes["dc"].paths;
+        assert_eq!(reaction_start(&p["correct"], "twist"), ReactionStart::Read);
+        assert_eq!(reaction_hop_ms(&p["correct"], "twist"), None);
+        assert_eq!(
+            reaction_hop_reading_ms(&p["correct"], "twist", Some(100.0)),
+            Some(110.0)
+        );
+        // Triggered by the cloud, not reading it: still triggered.
+        assert_eq!(
+            reaction_start(&p["correct"], "cloud"),
+            ReactionStart::Triggered
+        );
     }
 
     #[derive(Default)]

@@ -1126,6 +1126,11 @@ pub const FIELDS: &[Field] = &[
         Kind::Meta,
         "Permitted values. Consulted only when `type` is absent.",
     ),
+    removed(
+        "default",
+        Context::Arg,
+        "Refused since v0.3.61 (autoware-contract #34); never part of the grammar, it was accepted in silence and applied nowhere. A contract argument has no default of its own: its value in each scope is the launch file's argument, which carries the launch file's own `default`. Delete the key; an argument the launch file may leave unset is a launch-file matter.",
+    ),
     // ── paths.<name> ──
     live(
         "if",
@@ -1292,13 +1297,13 @@ pub const FIELDS: &[Field] = &[
         "policy",
         Context::Sync,
         Kind::Design,
-        "Fan-in policy. Required.",
+        "Fan-in policy, required: `exact` (message_filters ExactTime, equal stamps), `approximate` (ApproximateTime) or `timeout_any` (collect until `timeout`). An `exact` join is feasible only where its inputs carry one source message's stamp; since v0.3.61 `sync-feasibility` judges it by that, not by a window.",
     ),
     live(
         "max_interval",
         Context::Sync,
         Kind::Design,
-        "Widest permitted spread between matched inputs.",
+        "Widest permitted spread between matched inputs. Required with `exact` and `approximate`; under `exact` the spread is zero by definition (write `0ms`), and no window test applies (since v0.3.61).",
     ),
     removed(
         "max_interval_ms",
@@ -1647,7 +1652,7 @@ pub const FIELDS: &[Field] = &[
         "reaction",
         Context::OnViolation,
         Kind::Meta,
-        "The path on this node the violation starts: one whose trigger includes the subscription, or (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does; that hop costs one period plus the timer's jitter on top of its `max_latency` (`types::consequence::reaction_start`). A path neither is `reaction-unreachable`.",
+        "The path on this node the violation starts: one whose trigger includes the subscription; (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does, that hop costing one period plus the timer's jitter on top of its `max_latency`; or (since v0.3.61) an input-triggered path that `reads:` the subscription, which checks it when its own trigger releases it, that hop costing the reader's read wait (its triggering input's `max_outage`, else its period plus jitter) on top of its `max_latency` (`types::consequence::reaction_start`). A path none of these is `reaction-unreachable`.",
     ),
     live(
         "within",

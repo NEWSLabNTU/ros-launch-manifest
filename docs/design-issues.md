@@ -1736,9 +1736,15 @@ gains the two fields (a workspace version bump), substitution and
 `parse_scope_instance`; nano-ros filters at build time with the same
 function.
 
-## 62. One Contract for a Launch File Included N Times — Open
+## ~~62. One Contract for a Launch File Included N Times~~ — Decided
 
-**Status (2026-12-16): open**, needs a decision; nothing implemented.
+**Status (2026-12-20): decided, option A, implemented in v0.3.61**
+(autoware-contract #29). `substitute_manifest` substitutes node keys as it
+does topic, service and action keys since v0.3.59; a value's `node`
+follows its key, and two keys that substitute to one name are
+`DuplicateKey`. A consumer that looks a node key up before substitution
+(play_launch's value lookup, which evaluates `$(param)` on the first parse)
+substitutes the key with the scope's arguments first. Register K45.
 
 ### The question
 
