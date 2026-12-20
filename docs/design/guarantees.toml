@@ -229,7 +229,7 @@ evidence = [
 status = "planned"
 [property.monitor]
 status = "partial"
-note = "nano-ros judges each take against the hop's max_latency. play_launch reports no hop latency on its own: a late take counts as not on time inside outage-runtime and as lost inside lossless-runtime."
+note = "nano-ros judges each take against the hop's max_latency, where the stamp and the receive clock are comparable. play_launch reports no hop latency on its own: a late take counts as not on time inside outage-runtime and as lost inside lossless-runtime."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "late-take-runtime" },
 ]
@@ -249,7 +249,8 @@ evidence = [
 [property.runtime]
 status = "planned"
 [property.monitor]
-status = "done"
+status = "partial"
+note = "nano-ros judges each node path from the take of its trigger input to its output, not a route across nodes. play_launch judges an event chain only where its output carries the input's stamp (others report latency-unverified), and loop-latency-runtime estimates across a sampled hop."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "route-latency-runtime" },
   { repo = "nano-ros", kind = "monitor-key", ref = "route-deadline-runtime" },
@@ -290,7 +291,8 @@ evidence = [
 [property.runtime]
 status = "planned"
 [property.monitor]
-status = "done"
+status = "partial"
+note = "nano-ros judges each contracted publisher's gaps against its min_rate. play_launch judges a derived rate only where the producing timer's release jitter is stated, and otherwise reports rate-unverified and judges nothing."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "rate-hierarchy-runtime" },
   { repo = "play_launch", kind = "monitor-key", ref = "rate-hierarchy-runtime" },
@@ -410,7 +412,8 @@ evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "DeadlineAction" },
 ]
 [property.monitor]
-status = "done"
+status = "partial"
+note = "Detection, reaction and recovery are reported on both runtimes, but play_launch monitors detection only where a guard states its detector (others report detection-unverified)."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "hazard-detected" },
   { repo = "nano-ros", kind = "monitor-key", ref = "hazard-reaction" },
