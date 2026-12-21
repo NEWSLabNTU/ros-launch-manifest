@@ -90,7 +90,9 @@ theorem Rule.some_run_fails {In Cert : Type} (r : Rule In Cert) {i : In} {cert :
 Time is whole nanoseconds, so two on-time takes are at least 1 ns apart and
 the outage clock accrues between them. A subscription that is created, and
 expected in every mode the run can be in, therefore breaches a zero bound
-whatever the publisher and the link do. -/
+whatever the publisher and the link do. The discovery allowance does not help:
+it widens the first gap only. Either no on-time take ends that gap in time,
+or one does and the next gap, already 1 ns long, is over the bound. -/
 
 /-- What the rule reads. -/
 structure ZeroOutage where
@@ -101,12 +103,15 @@ structure ZeroOutage where
   maxLatency : Duration
   maxOutage : Duration
   expected : List ModeName
+  /-- The target's discovery allowance. The rule holds whatever it is, so a
+  checker that has not read the platform file may still refuse. -/
+  allowance : Option Duration
 
 def ZeroOutage.part (z : ZeroOutage) : Obligations where
   modes := z.modes
   facts := [.endpointCount z.node z.ep z.count .init]
   designs := [.nodeSpins z.node]
-  requirements := [.maxOutage z.node z.ep z.maxLatency z.maxOutage z.expected none]
+  requirements := [.maxOutage z.node z.ep z.maxLatency z.maxOutage z.expected z.allowance]
 
 /-- Where every mode of the history expects the topic, all the time accrues. -/
 theorem accrued_all {ex : ModeName → Bool} {cur : ModeName} {changes : List (Time × ModeName)}
@@ -139,20 +144,32 @@ def zeroOutage : Rule ZeroOutage Unit where
     have hinst : Keys.EndpointCount σ z.node z.ep z.count .init :=
       hfacts (.endpointCount z.node z.ep z.count .init) (by simp [ZeroOutage.part])
     obtain ⟨c, hcr, _⟩ := (hinst s hs 0).2 hcount
-    have hout : (Requirement.maxOutage z.node z.ep z.maxLatency z.maxOutage z.expected none).Holds σ :=
+    have hout : (Requirement.maxOutage z.node z.ep z.maxLatency z.maxOutage z.expected z.allowance).Holds σ :=
       hg _ (by simp [ZeroOutage.part])
-    obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2 (c + 1)
-    have hgap := (hout (c + 1) tl hinit hof).1 0 c (c + 1) hcr (Nat.le_add_right _ _)
-      ⟨Nat.le_refl _, Or.inl rfl⟩
-      (fun t h₁ h₂ => (Nat.not_lt.mpr (Nat.le_of_lt_succ h₂) h₁).elim)
-    have hall : tl.accrued (expectedIn z.expected) c (c + 1) = c + 1 - c := by
-      refine accrued_all ?_ (fun p hp => ?_) c (c + 1)
+    -- in every history of the run, all the time accrues
+    have hall : ∀ till (tl : Keys.ModeTimeline), tl.initial = baseMode → tl.OfUpTo σ till →
+        ∀ x y : Nat, tl.accrued (expectedIn z.expected) x y = y - x := by
+      intro till tl hinit hof x y
+      refine accrued_all ?_ (fun p hp => ?_) x y
       · rw [hinit]
         simpa [expectedIn] using hex baseMode (by simp)
       · have hM := hmodes p.2 p.1 ((hof.1 p.2 p.1 (hof.2.1 p hp)).2 hp)
         simpa [expectedIn] using hex p.2 (List.mem_cons_of_mem _ hM)
-    rw [hall, hzero] at hgap
-    simp at hgap
+    -- no on-time take ever: it would open a gap already 1 ns long
+    have never : ∀ x, ¬ Keys.OnTimeTakeAt σ z.node z.ep 0 z.maxLatency x := by
+      intro x hx
+      obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2 (x + 1)
+      have hgap := (hout (x + 1) tl hinit hof).2 0 x (x + 1) (Nat.le_succ x) hx (Nat.le_succ x)
+        ⟨Nat.le_refl _, Or.inl rfl⟩
+        (fun t h₁ h₂ => (Nat.not_lt.mpr (Nat.le_of_lt_succ h₂) h₁).elim)
+      rw [hall _ tl hinit hof, hzero, Nat.add_sub_cancel_left] at hgap
+      exact Nat.not_succ_le_zero 0 hgap
+    -- so the first gap outgrows the allowance
+    obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2 (c + (z.allowance.getD 0 + 1))
+    have hgap := (hout _ tl hinit hof).1 0 c (c + (z.allowance.getD 0 + 1)) hcr
+      (Nat.le_add_right _ _) ⟨Nat.le_refl _, Or.inl rfl⟩ (fun t _ _ => never t)
+    rw [hall _ tl hinit hof, hzero, Nat.add_sub_cancel_left, Nat.zero_add] at hgap
+    exact Nat.not_succ_le_self _ hgap
   satisfiable z _ _ := by
     refine ⟨z.quietRun, ⟨?_, ?_⟩, ?_, ?_, ?_⟩
     · rintro T₁ T₂ m s₁ s₂ t₁ t₂ ⟨N, E, h | ⟨i, _, h⟩⟩ _ <;> simp at h
@@ -177,10 +194,10 @@ example :
       facts := [.sourceLatency "lidar" "points" 5, .endpointCount "fusion" "in" 1 .init]
       designs := [.nodeSpins "lidar", .nodeSpins "fusion"]
       requirements := [.maxLatency "fusion" "in" 9,
-        .maxOutage "fusion" "in" 9 0 [baseMode, "degraded"] none] }
+        .maxOutage "fusion" "in" 9 0 [baseMode, "degraded"] (some 500)] }
     ¬ ∃ σ, o.Assumed σ ∧ o.Guaranteed σ :=
   zeroOutage.refuses_only_infeasible
-    (i := ⟨["degraded"], "fusion", "in", 1, 9, 0, [baseMode, "degraded"]⟩) (cert := ())
+    (i := ⟨["degraded"], "fusion", "in", 1, 9, 0, [baseMode, "degraded"], some 500⟩) (cert := ())
     (by decide) (by decide)
 
 /-! ## A hop too slow for its requirement
