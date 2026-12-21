@@ -10,6 +10,12 @@
 //!   `aperiodic`, `once`, or external with no rate: no publisher is expected
 //!   to send, so a silence is no outage, and the topic has no nominal gap
 //!   from which an outage episode is counted.
+//! - `outage-zero` (error, since v0.3.65): a `max_outage` of zero on a topic
+//!   this contract's publishers promise to send. Two on-time takes are at
+//!   least 1 ns apart, so no run can meet it, whatever the discovery
+//!   allowance (proofs/RlmProofs/Refusal.lean, `zeroOutage`). A contract
+//!   with `modes:` is not judged: a run may stay in a level that does not
+//!   expect the topic, where no outage accrues.
 //! - `lossless-unbounded-link` (error): a `lossless` topic's subscriber on
 //!   no link, or on a link that states no `loss`.
 //! - `depends-on-unknown`, `depends-on-cycle` (error): a `depends_on` that
@@ -24,7 +30,7 @@
 use super::{ValidationRule, endpoint_topic::topic_for_sub};
 use crate::{CheckContext, check::Severity, graph::DataflowGraph};
 use ros_launch_manifest_types::{
-    EffectiveTrigger, EndpointProps, ExternalSide, Manifest, OptBound, TopicDecl,
+    Created, EffectiveTrigger, EndpointProps, ExternalSide, Manifest, OptBound, TopicDecl,
 };
 use std::collections::BTreeSet;
 
@@ -149,6 +155,51 @@ impl ValidationRule for OutageAperiodicRule {
                         ),
                     );
                 }
+            }
+        }
+    }
+}
+
+/// Whether this manifest itself says the topic is sent: it states a rate, or
+/// one of its declared publishers promises one. A publisher declared
+/// elsewhere says nothing here.
+fn topic_expected(manifest: &Manifest, topic: &TopicDecl) -> bool {
+    topic.rate_hz.is_some()
+        || topic
+            .publishers
+            .iter()
+            .any(|p| publisher_unrated(manifest, p) == Some(false))
+}
+
+pub struct OutageZeroRule;
+
+impl ValidationRule for OutageZeroRule {
+    fn id(&self) -> &str {
+        "outage-zero"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        if !manifest.modes.is_empty() {
+            return;
+        }
+        for (n, e, p) in subscribers(manifest) {
+            if p.max_outage.ms() != Some(0.0) || p.created == Some(Created::Deferred) {
+                continue;
+            }
+            let Some((tname, topic)) = topic_for_sub(manifest, n, e) else {
+                continue;
+            };
+            if topic_expected(manifest, topic) {
+                ctx.error(
+                    self.id(),
+                    &format!("nodes.{n}.sub.{e}.max_outage"),
+                    format!(
+                        "subscriber '{n}/{e}' allows no silence at all on topic '{tname}' \
+                         (`max_outage` is zero), which no run can meet: there is always some \
+                         time between two samples. State the longest silence the subscriber \
+                         tolerates, at least the publisher's period, or drop the key"
+                    ),
+                );
             }
         }
     }
@@ -338,6 +389,7 @@ mod tests {
                 [
                     "link-exceeds-latency",
                     "outage-aperiodic",
+                    "outage-zero",
                     "lossless-unbounded-link",
                     "depends-on-unknown",
                     "depends-on-cycle",
@@ -398,6 +450,35 @@ mod tests {
         let ext = "nodes:\n  s:\n    sub:\n      a: { max_outage: 1s }\ntopics:\n  /t: { type: T, external: pub, sub: [s/a] RATE}\n";
         assert_eq!(rules(&ext.replace("RATE", "")), hit);
         assert!(rules(&ext.replace("RATE", ", rate: 10Hz")).is_empty());
+    }
+
+    #[test]
+    fn a_zero_max_outage_is_refused_where_the_topic_is_expected() {
+        let base = "MODESnodes:\n  p:\n    pub: { o: PUB }\n    paths:\n      tick: { trigger: { timer: { rate: 10Hz } }, output: [o] }\n  s:\n    sub:\n      a: { max_outage: OUTAGECREATED }\ntopics:\n  /t: { type: T, pub: [PUBLISHER], sub: [s/a] }\n";
+        let with = |modes: &str, publisher: &str, outage: &str, created: &str| {
+            rules(
+                &base
+                    .replace("MODES", modes)
+                    .replace("PUBLISHER", publisher)
+                    .replace("PUB", "{}")
+                    .replace("OUTAGE", outage)
+                    .replace("CREATED", created),
+            )
+        };
+        let hit = [(
+            "outage-zero".to_string(),
+            "nodes.s.sub.a.max_outage".to_string(),
+        )];
+        assert_eq!(with("", "p/o", "0ms", ""), hit);
+        assert_eq!(with("", "p/o", "0ms", ", created: init"), hit);
+        // Any other bound is a matter of the publisher and the link.
+        assert!(with("", "p/o", "1ms", "").is_empty());
+        // Created after the first spin: possibly never.
+        assert!(with("", "p/o", "0ms", ", created: deferred").is_empty());
+        // A publisher declared elsewhere may never be expected to send.
+        assert!(with("", "q/o", "0ms", "").is_empty());
+        // A run may stay in a level that does not expect the topic.
+        assert!(with("modes:\n  stop: {}\n", "p/o", "0ms", "").is_empty());
     }
 
     #[test]

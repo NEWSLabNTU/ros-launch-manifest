@@ -123,6 +123,7 @@ in `default_rules()`.
 | 31 | `outages-unproven` | Info | An `outages`: monitored at run time, not proven (v0.3.55) |
 | 32 | `e2e-data-id-duplicate` | Error | Two topics of one contract with one `e2e.data_id` (v0.3.63) |
 | 33 | `e2e-required-undeclared` | Error | A subscriber's `e2e: required` on a topic that declares no `e2e: { data_id }` (v0.3.63) |
+| 34 | `outage-zero` | Error | A `max_outage` of zero, on a subscription created before the node's first spin, where this contract has no `modes:` and one of its publishers (or a stated rate) says the topic is sent: no run can meet it (v0.3.65) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,

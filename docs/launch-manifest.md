@@ -3182,6 +3182,7 @@ second table.
 | 30 | `sampled-triggering` (v0.3.50) | A `sampled: true` subscription that is also a path's trigger input: the triggered path is an ordinary triggering hop (v0.3.51), the cache's readers are sampled hops, and `sampled` does not break a loop through the triggered path | Warning |
 | 31 | `sampled-unread` (v0.3.50) | A `sampled: true` subscription that no path `reads:`, on a node with paths but no timer path: a route through it reaches no path | Warning |
 | 32 | `outages-unproven` (v0.3.55) | An `outages`: monitored at run time, not proven without a link outage-frequency model | Info |
+| 33 | `outage-zero` (v0.3.65) | A `max_outage` of zero on a topic this contract's publishers promise to send, in a contract with no `modes:`: two samples are always some time apart, so no run can meet it | Error |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer
@@ -3226,7 +3227,7 @@ that **supersedes** it — where a route is computed, the local warning for
 that event chain is retracted from the tally.
 
 **Loss checking** (since v0.3.48) is split between static and runtime:
-- **Static**: `link-exceeds-latency`, `outage-aperiodic`,
+- **Static**: `link-exceeds-latency`, `outage-aperiodic`, `outage-zero`,
   `lossless-unbounded-link` and the composition of outages along an
   event chain (`outage-tightness`). `availability` is reported as
   monitored, not proven.
