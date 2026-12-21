@@ -1246,7 +1246,9 @@ pub enum DetectMechanism {
     Qos,
     /// A `diagnostic_updater` status on `/diagnostics`.
     Diagnostics,
-    /// The reaction path's own trigger — the node detects for itself.
+    /// The node detects for itself, on its own clock for a silence: the
+    /// reaction is then the path with that clock, never one the silent input
+    /// triggers ([`crate::consequence::silence_is_noticed_by_the_node`]).
     Application,
 }
 
@@ -1421,6 +1423,22 @@ impl NodeDecl {
             .get(sub)
             .is_some_and(|s| s.state == Some(true));
         crate::consequence::timer_polls(path, sampled, &self.paths_reading(sub))
+    }
+
+    /// What [`crate::consequence::reaction_start`] needs to know about the
+    /// fault reaction of `sub`. `None` when it states none. Call it once the
+    /// platform file is applied: the mechanism is the target's.
+    pub fn reaction_facts(&self, sub: &str) -> Option<crate::consequence::ReactionFacts> {
+        let props = self.subscribers.get(sub)?;
+        let ov = props.on_violation.as_ref()?;
+        Some(crate::consequence::ReactionFacts {
+            polls: self.timer_polls(&ov.reaction, sub),
+            silent: crate::consequence::silence_is_noticed_by_the_node(
+                &ov.on,
+                ov.mechanism,
+                props.max_outage.is_some(),
+            ),
+        })
     }
 }
 

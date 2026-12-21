@@ -2557,6 +2557,15 @@ one period plus the timer's release jitter on top of its `max_latency`
 (105 ms here, which `within` must cover); `types::consequence::reaction_start`
 and `reaction_hop_ms` compute it for every consumer.
 
+Name the path that evaluates the timeout, not the callback that stores the
+message. Where the platform file's mechanism is `application`, the node
+itself has to notice the silence, and an input that went silent releases
+nothing. So since v0.3.65 a path the input triggers is
+`reaction-unreachable` for `omission` and `loss` there. It stays a reaction
+to the classes noticed on a message that arrives (`late`, `reported`,
+`repetition`, `resequencing`, `insertion`), and under `qos` or
+`diagnostics`, where an event callback or the updater can start it.
+
 A node may also check a sampled input when another input releases it, as a
 callback that drains a polled queue does (Autoware's distortion corrector
 takes the twist and IMU queues in its cloud callback). Since v0.3.61

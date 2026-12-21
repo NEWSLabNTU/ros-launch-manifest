@@ -25,16 +25,24 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   - `route: latest`, the default, changes in one case: a cached input
     published inside the scope is charged its link too.
 
-- **Fix: a timer path that never reads the input is no fault reaction.**
-  `fault_reaction.reaction` accepted any timer path, so a contract could
-  promise a reaction that no fault starts. Where the subscription is
-  `sampled: true`, the path must now read it: name it in `reads:`, or write no
-  `reads:` while no other path names it. Otherwise it is
-  `reaction-unreachable`, so a contract that passed may now be refused. A
-  subscription that is not sampled is judged as before, because `reads:`
-  cannot name it. **API break:** `consequence::reaction_start`,
-  `reaction_hop_ms` and `reaction_hop_reading_ms` take a `polls` argument;
-  compute it with `consequence::timer_polls` or `NodeDecl::timer_polls`.
+- **Fix: a fault reaction that no fault starts is refused** (#79, register
+  K46). `fault_reaction.reaction` accepted two paths that nothing would run.
+  Both are now `reaction-unreachable`, so a contract that passed may be
+  refused:
+  - **A path triggered by the monitored input, for its silence.** Where the
+    platform file's mechanism is `application`, no message arrives and nothing
+    else releases the path. Name the path that evaluates the timeout: a timer
+    path, or one that `reads:` the input. The timer's wait is then counted, so
+    a hazard may also exceed its `ftti`. This covers `omission` and `loss`;
+    the other classes and mechanisms are judged as before.
+  - **A timer path that never reads the input.** Where the subscription is
+    `sampled: true`, the path must name it in `reads:`, or write no `reads:`
+    while no other path names it. A subscription that is not sampled is judged
+    as before, because `reads:` cannot name it.
+  - **API break:** `consequence::reaction_start`, `reaction_hop_ms` and
+    `reaction_hop_reading_ms` take a `ReactionFacts`. Compute it with
+    `NodeDecl::reaction_facts` after the platform file is applied, or with
+    `timer_polls` and `silence_is_noticed_by_the_node`.
 
 ## v0.3.64 - 2026-12-21
 

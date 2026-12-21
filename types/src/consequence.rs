@@ -321,7 +321,9 @@ pub fn outage_nominal_gap_ms(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ReactionStart {
     /// The path's trigger includes the subscription: the detection starts
-    /// it, and the hop costs its `max_latency`.
+    /// it, and the hop costs its `max_latency`. Not when the node itself has
+    /// to notice that the subscription went silent ([`silence_is_noticed_by_the_node`]):
+    /// nothing arrives then, so nothing releases the path.
     Triggered,
     /// A timer path that polls the subscription ([`timer_polls`]): the node
     /// evaluates it on the path's tick (a watchdog), so detection waits for the next release. The hop costs
@@ -341,7 +343,8 @@ pub enum ReactionStart {
     /// None of these: the violation would never start it
     /// (`reaction-unreachable`). A path with no trigger in effect
     /// (`Unclassified`) is one, as are `once` and `aperiodic` paths, a timer
-    /// path that does not read the sampled subscription, and
+    /// path that does not read the sampled subscription, a path released only
+    /// by messages that have stopped, and
     /// an input-triggered path that neither is triggered by the subscription
     /// nor reads it.
     Unreachable,
@@ -362,24 +365,74 @@ pub fn timer_polls(path_name: &str, sampled: bool, readers: &[&str]) -> bool {
     !sampled || readers.contains(&path_name)
 }
 
+/// Whether the reaction has to cover a silence that only the node's own clock
+/// notices (register K46): the mechanism is `application`, and the reaction
+/// covers `omission` or `loss`, both judged by `max_outage`. A message that
+/// never comes cannot release a path, and under `application` nothing else
+/// does: `qos` has the event callback, `diagnostics` the updater's. An
+/// omitted `on:` claims what the subscriber's detectors can see, so it covers
+/// the silence where `max_outage` is stated. The other classes are noticed on
+/// a message that arrives.
+///
+/// The mechanism is the target's (the platform file), so call this after
+/// that is applied: before it, the default `qos` answers `false`.
+pub fn silence_is_noticed_by_the_node(
+    on: &[crate::FaultKind],
+    mechanism: crate::DetectMechanism,
+    max_outage_stated: bool,
+) -> bool {
+    use crate::FaultKind::{Loss, Omission};
+    mechanism == crate::DetectMechanism::Application
+        && if on.is_empty() {
+            max_outage_stated
+        } else {
+            on.iter().any(|k| matches!(k, Omission | Loss))
+        }
+}
+
+/// What a `reaction-unreachable` finding tells the author when
+/// [`silence_is_noticed_by_the_node`] is why.
+pub const SILENT_INPUT_HELP: &str = "the path is released by the input it reacts to, and an input \
+     that went silent releases nothing: name the path that evaluates the timeout, a timer path or \
+     one that `reads:` the input";
+
+/// What [`reaction_start`] needs to know beside the path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReactionFacts {
+    /// [`timer_polls`] for the path and the subscription. Decides nothing for
+    /// a path that is not a timer's.
+    pub polls: bool,
+    /// [`silence_is_noticed_by_the_node`] for the subscription. Decides
+    /// nothing for a path the subscription does not trigger.
+    pub silent: bool,
+}
+
 /// How `path`, named by `subscriber`'s `fault_reaction.reaction`, starts.
-/// `polls` is [`timer_polls`] for this path and subscription; it decides
-/// nothing for a path that is not a timer's. Both consumers call this: the
-/// per-subscriber `reaction-unreachable` check, the reaction walk's first
-/// hop, and `reaction-within`.
-pub fn reaction_start(path: &crate::PathDecl, subscriber: &str, polls: bool) -> ReactionStart {
+/// Both consumers call this: the per-subscriber `reaction-unreachable`
+/// check, the reaction walk's first hop, and `reaction-within`.
+pub fn reaction_start(
+    path: &crate::PathDecl,
+    subscriber: &str,
+    facts: ReactionFacts,
+) -> ReactionStart {
     match path.effective_trigger() {
         EffectiveTrigger::Input(eps) if eps.iter().any(|e| e == subscriber) => {
-            ReactionStart::Triggered
+            if facts.silent {
+                ReactionStart::Unreachable
+            } else {
+                ReactionStart::Triggered
+            }
         }
-        EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 && polls => ReactionStart::Polled {
-            sampling_ms: sampling_cost_ms(
-                rate_hz,
-                path.timer_jitter()
-                    .and_then(crate::bound::Bound::ms)
-                    .filter(|j| *j > 0.0),
-            ),
-        },
+        EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 && facts.polls => {
+            ReactionStart::Polled {
+                sampling_ms: sampling_cost_ms(
+                    rate_hz,
+                    path.timer_jitter()
+                        .and_then(crate::bound::Bound::ms)
+                        .filter(|j| *j > 0.0),
+                ),
+            }
+        }
         EffectiveTrigger::Input(_) if path.reads.iter().any(|r| r == subscriber) => {
             ReactionStart::Read
         }
@@ -393,8 +446,12 @@ pub fn reaction_start(path: &crate::PathDecl, subscriber: &str, polls: bool) -> 
 /// first term of the reaction walk. `None` when the path is unreachable or
 /// states no `max_latency`, and for a reading path ([`ReactionStart::Read`]),
 /// whose wait needs the topics' rates: [`reaction_hop_reading_ms`].
-pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str, polls: bool) -> Option<f64> {
-    reaction_hop_reading_ms(path, subscriber, polls, None)
+pub fn reaction_hop_ms(
+    path: &crate::PathDecl,
+    subscriber: &str,
+    facts: ReactionFacts,
+) -> Option<f64> {
+    reaction_hop_reading_ms(path, subscriber, facts, None)
 }
 
 /// [`reaction_hop_ms`] with the read wait of a reading path
@@ -405,14 +462,14 @@ pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str, polls: bool) ->
 pub fn reaction_hop_reading_ms(
     path: &crate::PathDecl,
     subscriber: &str,
-    polls: bool,
+    facts: ReactionFacts,
     read_wait_ms: Option<f64>,
 ) -> Option<f64> {
     let latency = path
         .max_latency
         .as_ref()
         .and_then(crate::bound::Bound::ms)?;
-    match reaction_start(path, subscriber, polls) {
+    match reaction_start(path, subscriber, facts) {
         ReactionStart::Triggered => Some(latency),
         ReactionStart::Polled { sampling_ms } => Some(latency + sampling_ms),
         ReactionStart::Read => read_wait_ms.map(|w| latency + w),
@@ -443,6 +500,12 @@ mod tests {
 
     use super::*;
 
+    /// A timer path that polls the input, and no silence only the node sees.
+    const POLLS: ReactionFacts = ReactionFacts {
+        polls: true,
+        silent: false,
+    };
+
     /// K34: a timer path is a reaction a subscription starts by being
     /// polled, charged one period and the timer's jitter; an input path
     /// only when its trigger includes the subscription.
@@ -460,20 +523,20 @@ mod tests {
         .unwrap();
         let p = &m.nodes["gate"].paths;
         assert_eq!(
-            reaction_start(&p["tick"], "hb", true),
+            reaction_start(&p["tick"], "hb", POLLS),
             ReactionStart::Polled { sampling_ms: 102.0 }
         );
-        assert_eq!(reaction_hop_ms(&p["tick"], "hb", true), Some(107.0));
+        assert_eq!(reaction_hop_ms(&p["tick"], "hb", POLLS), Some(107.0));
         assert_eq!(
-            reaction_start(&p["on_hb"], "hb", true),
+            reaction_start(&p["on_hb"], "hb", POLLS),
             ReactionStart::Triggered
         );
-        assert_eq!(reaction_hop_ms(&p["on_hb"], "hb", true), Some(1.0));
+        assert_eq!(reaction_hop_ms(&p["on_hb"], "hb", POLLS), Some(1.0));
         assert_eq!(
-            reaction_start(&p["fwd"], "hb", true),
+            reaction_start(&p["fwd"], "hb", POLLS),
             ReactionStart::Unreachable
         );
-        assert_eq!(reaction_hop_ms(&p["fwd"], "hb", true), None);
+        assert_eq!(reaction_hop_ms(&p["fwd"], "hb", POLLS), None);
     }
 
     /// autoware-contract #123 (v0.3.61): an input-triggered path that reads
@@ -493,17 +556,17 @@ mod tests {
         .unwrap();
         let p = &m.nodes["dc"].paths;
         assert_eq!(
-            reaction_start(&p["correct"], "twist", true),
+            reaction_start(&p["correct"], "twist", POLLS),
             ReactionStart::Read
         );
-        assert_eq!(reaction_hop_ms(&p["correct"], "twist", true), None);
+        assert_eq!(reaction_hop_ms(&p["correct"], "twist", POLLS), None);
         assert_eq!(
-            reaction_hop_reading_ms(&p["correct"], "twist", false, Some(100.0)),
+            reaction_hop_reading_ms(&p["correct"], "twist", POLLS, Some(100.0)),
             Some(110.0)
         );
         // Triggered by the cloud, not reading it: still triggered.
         assert_eq!(
-            reaction_start(&p["correct"], "cloud", true),
+            reaction_start(&p["correct"], "cloud", POLLS),
             ReactionStart::Triggered
         );
     }
@@ -523,8 +586,8 @@ mod tests {
             ))
             .unwrap();
             let node = &m.nodes["mrm"];
-            let polls = node.timer_polls("tick", "availability");
-            reaction_start(&node.paths["tick"], "availability", polls)
+            let facts = node.reaction_facts("availability").unwrap();
+            reaction_start(&node.paths["tick"], "availability", facts)
         };
         let polled = ReactionStart::Polled { sampling_ms: 100.0 };
         let other = "      other:\n        trigger: { timer: { rate: 5Hz } }\n        \
@@ -547,6 +610,72 @@ mod tests {
         // says nothing about it.
         assert_eq!(start(false, "        reads: [odom]\n", ""), polled);
         assert_eq!(start(false, "", ""), polled);
+    }
+
+    /// Register K46: under `application` nothing but the node's own clock
+    /// notices a silence, so a path the silent input triggers is no reaction
+    /// to one. Every other combination keeps its start.
+    #[test]
+    fn a_path_released_by_the_silent_input_is_no_reaction_to_the_silence() {
+        use crate::{DetectMechanism as M, FaultKind as F};
+        let m = crate::parse_manifest_str(
+            "nodes:\n  mrm:\n    sub:\n      hb: { sampled: true, max_outage: 30ms, \
+             fault_reaction: { on: omission, reaction: on_hb, within: 200ms } }\n      \
+             cloud: {}\n    pub:\n      out: {}\n    paths:\n      on_hb:\n        \
+             trigger: { input: [hb] }\n        output: [out]\n        max_latency: 40ms\n      \
+             either:\n        trigger: { input: [hb, cloud] }\n        output: [out]\n      \
+             tick:\n        trigger: { timer: { rate: 100Hz, jitter: 0ms } }\n        \
+             output: [out]\n        max_latency: 40ms\n",
+        )
+        .unwrap();
+        let mut node = m.nodes["mrm"].clone();
+        let mut start = |path: &str, on: &[F], mechanism: M| {
+            let ov = node
+                .subscribers
+                .get_mut("hb")
+                .unwrap()
+                .on_violation
+                .as_mut();
+            let ov = ov.unwrap();
+            ov.reaction = path.into();
+            ov.on = on.to_vec();
+            ov.mechanism = mechanism;
+            let facts = node.reaction_facts("hb").unwrap();
+            let p = &node.paths[path];
+            (
+                reaction_start(p, "hb", facts),
+                reaction_hop_ms(p, "hb", facts),
+            )
+        };
+        let refused = (ReactionStart::Unreachable, None);
+        let triggered = (ReactionStart::Triggered, Some(40.0));
+        for on in [&[F::Omission][..], &[F::Loss], &[F::Late, F::Omission], &[]] {
+            assert_eq!(start("on_hb", on, M::Application), refused, "{on:?}");
+            // An event callback or the updater can start it.
+            assert_eq!(start("on_hb", on, M::Qos), triggered, "{on:?}");
+            assert_eq!(start("on_hb", on, M::Diagnostics), triggered, "{on:?}");
+            // The path that evaluates the timeout, its period counted.
+            assert_eq!(
+                start("tick", on, M::Application),
+                (ReactionStart::Polled { sampling_ms: 10.0 }, Some(50.0)),
+                "{on:?}"
+            );
+        }
+        // Another input may release it, but the contract does not say that
+        // it then checks this one, nor is that wait counted.
+        assert_eq!(start("either", &[F::Omission], M::Application), refused);
+        // Noticed on a message that arrives.
+        for k in [
+            F::Late,
+            F::Reported,
+            F::Repetition,
+            F::Resequencing,
+            F::Insertion,
+        ] {
+            assert_eq!(start("on_hb", &[k], M::Application), triggered, "{k:?}");
+        }
+        // No `on:` and no `max_outage`: no silence is claimed.
+        assert!(!silence_is_noticed_by_the_node(&[], M::Application, false));
     }
 
     #[derive(Default)]

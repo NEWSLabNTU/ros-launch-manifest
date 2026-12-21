@@ -407,7 +407,7 @@ title = "Safety outside the fault hypothesis: detection plus reaction within the
 status = "planned"
 [property.static]
 status = "partial"
-note = "nano-ros checks the realised detection and reaction time against the interval and denies a miss on safety images; play_launch checks reactions and unguarded hazards. The bound assumes the monitors are sound, which is P9."
+note = "nano-ros checks the realised detection and reaction time against the interval and denies a miss on safety images; play_launch checks reactions and unguarded hazards. The bound assumes the monitors are sound, which is P9. A contract can still name a reaction that no fault starts: a callback released by the input that went silent, or a timer callback that never reads it. The time a timer takes to notice the silence is then missing from the total as well."
 evidence = [
   { repo = "nano-ros", kind = "rule", ref = "rt-ftti" },
   { repo = "play_launch", kind = "rule", ref = "fault-reaction-time" },
