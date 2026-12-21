@@ -1,4 +1,4 @@
-import RlmProofs.Keys.Latency
+import RlmProofs.Keys.Outage
 
 /-!
 # The executable model on small traces
@@ -38,5 +38,64 @@ example : SourceLatency scan.toTrace "lidar" "out" 0 :=
 
 example : MaxPublishAge scan.toTrace "planner" "scan" 0 :=
   (maxPublishAgeB_iff ..).mp (by decide)
+
+/-- `/scan` with its subscription created at 0, then the publisher stalls:
+nothing after the take at 22 ms. From 25 ms the system is in `parked`, a mode
+with no path publishing `/scan`, so outage stops accruing there. -/
+def stall : FTrace where
+  events :=
+    [ ⟨.create "planner" "scan", 0⟩,
+      ⟨.pub "lidar" "out" "/scan" 1 0, 0⟩,
+      ⟨.take "planner" "scan" 1, 3000000⟩,
+      ⟨.pub "lidar" "out" "/scan" 2 10000000, 10000000⟩,
+      ⟨.take "planner" "scan" 2, 22000000⟩,
+      ⟨.mode "parked", 25000000⟩ ]
+  horizon := 100000000
+
+def running : ModeName → Bool := fun M => M == "run"
+
+example : stall.Ordered := by decide
+
+-- With every mode accruing, the open gap from 22 ms to the 100 ms horizon
+-- is 78 ms of outage: within 80 ms, not within 50 ms.
+example : MaxOutage stall.toTrace (modeTimeline stall "run") (fun _ => true)
+    "planner" "scan" 12000000 80000000 none 100000000 :=
+  (maxOutageB_iff ..).mp (by decide)
+
+example : ¬ MaxOutage stall.toTrace (modeTimeline stall "run") (fun _ => true)
+    "planner" "scan" 12000000 50000000 none 100000000 := fun h =>
+  absurd ((maxOutageB_iff ..).mpr h) (by decide)
+
+-- Only `run` accrues. The gaps are creation → 3 ms (3 ms), 3 → 22 ms
+-- (19 ms) and 22 ms → the horizon, of which only 22 → 25 ms accrues (3 ms).
+example : MaxOutage stall.toTrace (modeTimeline stall "run") running
+    "planner" "scan" 12000000 19000000 none 100000000 :=
+  (maxOutageB_iff ..).mp (by decide)
+
+example : ¬ MaxOutage stall.toTrace (modeTimeline stall "run") running
+    "planner" "scan" 12000000 18000000 none 100000000 := fun h =>
+  absurd ((maxOutageB_iff ..).mpr h) (by decide)
+
+/-- A subscription created at 0 whose first sample arrives at 30 ms, then
+every 10 ms: the wait for the publisher to be matched. -/
+def lateStart : FTrace where
+  events :=
+    [ ⟨.create "planner" "scan", 0⟩,
+      ⟨.pub "lidar" "out" "/scan" 1 29000000, 29000000⟩,
+      ⟨.take "planner" "scan" 1, 30000000⟩,
+      ⟨.pub "lidar" "out" "/scan" 2 39000000, 39000000⟩,
+      ⟨.take "planner" "scan" 2, 40000000⟩ ]
+  horizon := 45000000
+
+-- The first gap is 30 ms. A 10 ms bound fails it with no allowance stated
+-- (judged strictly from creation), and holds with a 20 ms allowance, which
+-- applies to the first gap only.
+example : ¬ MaxOutage lateStart.toTrace (modeTimeline lateStart "run") running
+    "planner" "scan" 2000000 10000000 none 45000000 := fun h =>
+  absurd ((maxOutageB_iff ..).mpr h) (by decide)
+
+example : MaxOutage lateStart.toTrace (modeTimeline lateStart "run") running
+    "planner" "scan" 2000000 10000000 (some 20000000) 45000000 :=
+  (maxOutageB_iff ..).mp (by decide)
 
 end RlmProofs.Examples
