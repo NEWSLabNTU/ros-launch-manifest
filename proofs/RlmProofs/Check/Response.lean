@@ -21,6 +21,10 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 **What makes a callback unanalysable**
 * anywhere on its core: a budget (a server), a callback that waits mid-run, a
   lock inside the RMW library, work after a pass;
+* on its own level only: a callback that shares the level and can run for
+  several messages in one dispatch (nano-ros #7449). A burst holds up a more
+  urgent callback for as long as it lasts, so jobs of the level do not start
+  in rank order;
 * on its own level only: a callback that shares the level and can wait one
   more pass of it (nano-ros #7428). Its bound needs a second theorem, one that
   counts passes.
@@ -49,6 +53,9 @@ structure CoreFacts (n : Nat) where
   suspends : Fin n → Option Bool
   /-- Whether one of its jobs can wait one more pass of its level. -/
   waits : Fin n → Option Bool
+  /-- Whether one dispatch can run several of its jobs in a row, as one of a
+  nano-ros subscription does for every message that waits. -/
+  bursts : Fin n → Option Bool
   /-- Whether tasks share a lock the levels do not account for. -/
   locks : Option Bool
   /-- Whether a pass does work of its own after its callbacks. -/
@@ -60,6 +67,8 @@ inductive Why where
   | suspension
   | lock
   | tail
+  /-- On its level: one dispatch of a callback can take several messages. -/
+  | burst
   /-- On its level: a callback can wait one more pass. -/
   | extra_pass
   /-- A period of 0, or a threshold less urgent than its level. -/
@@ -111,9 +120,14 @@ variable {n : Nat}
 def shares (task : Fin n → Task) (i : Fin n) : Bool :=
   decide (∃ m, m ≠ i ∧ (task m).level = (task i).level)
 
-/-- No callback that shares level `l` waits one more pass of it. -/
+/-- `p` is stated false of every callback that shares level `l`. -/
+def noneOn (task : Fin n → Task) (p : Fin n → Option Bool) (l : Nat) : Bool :=
+  decide (∀ m, (task m).level = l → p m = some false ∨ shares task m = false)
+
+/-- No callback that shares level `l` breaks its rank order: none takes several
+messages in one dispatch, and none waits one more pass. -/
 def orderly (f : CoreFacts n) (l : Nat) : Bool :=
-  decide (∀ m, (f.task m).level = l → f.waits m = some false ∨ shares f.task m = false)
+  noneOn f.task f.bursts l && noneOn f.task f.waits l
 
 /-- Why task `i` cannot be judged. -/
 def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
@@ -121,7 +135,8 @@ def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
   else if ¬ ∀ m, f.suspends m = some false then some .suspension
   else if f.locks ≠ some false then some .lock
   else if f.tail ≠ some false then some .tail
-  else if orderly f (f.task i).level = false then some .extra_pass
+  else if noneOn f.task f.bursts (f.task i).level = false then some .burst
+  else if noneOn f.task f.waits (f.task i).level = false then some .extra_pass
   else none
 
 /-- The core, when its numbers make one. -/
@@ -167,8 +182,7 @@ def answer (f : CoreFacts n) (i : Fin n) (w : Found) (o : Origin) (R : Nat) : An
     | some c => if solves c i w o R then .bounded else .not_shown
 
 /-- The premises about the executor. `rules` is asked of a core that has none
-of the things `excluded` refuses, `in_order` of a level where no callback
-waits one more pass. Nothing here proves them; see `Rta/Levels.lean`. -/
+of the things `excluded` refuses, `in_order` of an `orderly` level. Nothing here proves them; see `Rta/Levels.lean`. -/
 structure Runs (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop where
   rules : (∀ m, f.budgeted m = some false) → (∀ m, f.suspends m = some false) →
     f.locks = some false → f.tail = some false → Obeys c r
@@ -197,11 +211,13 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
         obtain ⟨hsol, hR⟩ := solves_iff hs
         unfold excluded at hex
         (repeat' split at hex) <;> first | (cases hex; done) | skip
-        next h₁ h₂ h₃ h₄ h₅ =>
+        next h₁ h₂ h₃ h₄ h₅ h₆ =>
         refine ⟨c, htask, fun r hr k => ?_⟩
         have hrun := hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
           (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
-        have hord := hr.in_order (c.task i).level (by rw [htask]; simpa using h₅)
+        have hord := hr.in_order (c.task i).level (by
+          rw [htask, orderly, Bool.and_eq_true]
+          exact ⟨by simpa using h₅, by simpa using h₆⟩)
         cases o with
         | nominal => exact response_from_nominal hrun hord hsol hR k
         | actual => exact response_from_release hrun hord hsol hR k
@@ -217,6 +233,7 @@ def facts : CoreFacts 3 where
   budgeted _ := some false
   suspends _ := some false
   waits _ := some false
+  bursts _ := some false
   locks := some false
   tail := some false
 
@@ -245,12 +262,15 @@ example : answer { facts with waits := fun i => some (i = 2) } 0 ⟨0, 1, [0], [
 /-- And a callback alone on its level waits for no other. -/
 example : answer { facts with waits := fun i => some (i = 0) } 0 ⟨0, 1, [0], [1]⟩ .nominal 1 = .bounded := by
   decide
+/-- One that may take a burst of messages does the same. -/
+example : answer { facts with bursts := fun i => some (i = 2) } 1 found .nominal 10 =
+    .unanalysable .burst := by decide
 /-- A premise nobody states counts as broken. -/
 example : answer { facts with locks := none } 1 found .nominal 10 = .unanalysable .lock := by decide
 
 /-- The premises can hold: the run of `Rta/Response.lean`. -/
 example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
-    fun _ => some false, some false, some false⟩ Rta.Example.single r :=
+    fun _ => some false, fun _ => some false, some false, some false⟩ Rta.Example.single r :=
   ⟨Rta.Example.run, fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l⟩
 
 end ResponseExample

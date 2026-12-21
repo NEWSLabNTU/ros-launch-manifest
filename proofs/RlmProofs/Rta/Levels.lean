@@ -28,6 +28,9 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
   a level that a timer shares. nano-ros bounds such a level by counting passes
   (nano-ros #7428), which nothing here covers. Only the bounds of that level's
   own tasks need the premise.
+* **One dispatch runs one job.** A nano-ros subscription runs its callback for
+  every message that waits (nano-ros #7449), so the later ones of a burst go
+  ahead of a more urgent callback of the level. That breaks `InRankOrder` too.
 * **The executor schedules by rules 1 to 6**: the fields of `Obeys`, and
   `InRankOrder` for the level. Nothing here proves it. Its evidence is nano-ros's: the dispatch rule settled in
   nano-ros #7191 and the tests that pin it.
