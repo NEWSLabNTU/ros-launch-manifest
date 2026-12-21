@@ -64,7 +64,10 @@ runs on that and on the certificate the untrusted analysis gave. `sound` is
 what makes it an error, not a warning: a rule that is only conservative
 cannot give it. -/
 structure Rule (In Cert : Type) where
-  /-- The part of the contract the rule judges. -/
+  /-- The part of the contract the rule judges. It carries all the contract's
+  levels: a run may enter only the levels the part names, so with fewer of
+  them the part would say nothing about the contract's other runs, and
+  `Includes` is false. -/
   part : In → Obligations
   check : In → Cert → Bool
   sound : ∀ i cert, check i cert = true → (part i).Infeasible
