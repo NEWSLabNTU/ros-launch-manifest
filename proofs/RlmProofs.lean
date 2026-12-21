@@ -29,3 +29,9 @@ import RlmProofs.Compose.Order
 import RlmProofs.Compose.Certified
 import RlmProofs.Compose.Settled
 import RlmProofs.Rta.Abstract
+import RlmProofs.Rta.Arrivals
+import RlmProofs.Rta.Levels
+import RlmProofs.Rta.Counting
+import RlmProofs.Rta.Busy
+import RlmProofs.Rta.Demand
+import RlmProofs.Rta.Response
