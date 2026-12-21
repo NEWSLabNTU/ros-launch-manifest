@@ -64,6 +64,99 @@ theorem gapsWithinB_iff (ts : List Time) (P : Time → Prop) (hP : ∀ t, P t �
       · exact Or.inl (Or.inr (by simpa using hnb))
     · exact Or.inl (Or.inl hlt)
 
+/-! ## Bounded gaps, judged up to a horizon
+
+A gap runs from an instant of `P` to the next one, or to the horizon `h` when
+none comes: a gap still open at the end of the judged prefix already breaches
+its bound once it is long enough, so a silence is caught without waiting for
+the next event. Its length is measured by `len`, the clock span `y − x` or
+the outage time accrued in a mode that expects the events. -/
+
+/-- No instant of `P` strictly between `x` and `y`. -/
+def Silent (P : Time → Prop) (x y : Time) : Prop := ∀ t, x < t → t < y → ¬ P t
+
+/-- An instant a gap may end at, judged up to `h`. -/
+def GapEndAt (P : Time → Prop) (h y : Time) : Prop := y ≤ h ∧ (y = h ∨ P y)
+
+/-- Every gap that starts at an instant of `P` (at or before `h`) is at most
+`d` long. -/
+def GapsBounded (P : Time → Prop) (len : Time → Time → Duration) (d : Duration) (h : Time) : Prop :=
+  ∀ x y, x ≤ h → P x → x ≤ y → GapEndAt P h y → Silent P x y → len x y ≤ d
+
+/-- The gap from `c` (a creation) to the first instant of `P`, or to `h`, is
+at most `d` long. -/
+def FirstGapBounded (P : Time → Prop) (c : Time) (len : Time → Time → Duration) (d : Duration)
+    (h : Time) : Prop :=
+  ∀ y, c ≤ y → GapEndAt P h y → Silent P c y → len c y ≤ d
+
+def gapEndList (ts : List Time) (h : Time) : List Time :=
+  h :: ts.filter (fun y => decide (y ≤ h))
+
+def gapsBoundedB (ts : List Time) (len : Time → Time → Duration) (d : Duration) (h : Time) : Bool :=
+  ts.all fun x => (gapEndList ts h).all fun y =>
+    !(decide (x ≤ h) && decide (x ≤ y) && noneStrictlyBetween ts x y) || decide (len x y ≤ d)
+
+def firstGapBoundedB (ts : List Time) (c : Time) (len : Time → Time → Duration) (d : Duration)
+    (h : Time) : Bool :=
+  (gapEndList ts h).all fun y =>
+    !(decide (c ≤ y) && noneStrictlyBetween ts c y) || decide (len c y ≤ d)
+
+theorem mem_gapEndList (ts : List Time) (P : Time → Prop) (hP : ∀ t, P t ↔ t ∈ ts) (h y : Time) :
+    y ∈ gapEndList ts h ↔ GapEndAt P h y := by
+  simp only [gapEndList, List.mem_cons, List.mem_filter, GapEndAt, decide_eq_true_eq, hP]
+  constructor
+  · rintro (rfl | ⟨hm, hle⟩)
+    · exact ⟨Nat.le_refl _, Or.inl rfl⟩
+    · exact ⟨hle, Or.inr hm⟩
+  · rintro ⟨hle, rfl | hm⟩
+    · exact Or.inl rfl
+    · exact Or.inr ⟨hm, hle⟩
+
+theorem silent_iff (ts : List Time) (P : Time → Prop) (hP : ∀ t, P t ↔ t ∈ ts) (x y : Time) :
+    noneStrictlyBetween ts x y = true ↔ Silent P x y := by
+  rw [noneStrictlyBetween_iff]
+  simp only [Silent, hP]
+
+theorem gapsBoundedB_iff (ts : List Time) (P : Time → Prop) (hP : ∀ t, P t ↔ t ∈ ts)
+    (len : Time → Time → Duration) (d : Duration) (h : Time) :
+    gapsBoundedB ts len d h = true ↔ GapsBounded P len d h := by
+  simp only [gapsBoundedB, GapsBounded, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    Bool.and_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not]
+  constructor
+  · intro H x y hxh hx hxy hend hs
+    rcases H x ((hP x).mp hx) y ((mem_gapEndList ts P hP h y).mpr hend) with ((e | e) | e) | e
+    · exact absurd hxh e
+    · exact absurd hxy e
+    · exact absurd ((silent_iff ts P hP x y).mpr hs) (by simp [e])
+    · exact e
+  · intro H x hx y hy
+    by_cases hxh : x ≤ h
+    · by_cases hxy : x ≤ y
+      · by_cases hs : noneStrictlyBetween ts x y = true
+        · exact Or.inr (H x y hxh ((hP x).mpr hx) hxy ((mem_gapEndList ts P hP h y).mp hy)
+            ((silent_iff ts P hP x y).mp hs))
+        · exact Or.inl (Or.inr (by simpa using hs))
+      · exact Or.inl (Or.inl (Or.inr hxy))
+    · exact Or.inl (Or.inl (Or.inl hxh))
+
+theorem firstGapBoundedB_iff (ts : List Time) (P : Time → Prop) (hP : ∀ t, P t ↔ t ∈ ts)
+    (c : Time) (len : Time → Time → Duration) (d : Duration) (h : Time) :
+    firstGapBoundedB ts c len d h = true ↔ FirstGapBounded P c len d h := by
+  simp only [firstGapBoundedB, FirstGapBounded, List.all_eq_true, Bool.or_eq_true,
+    Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_true_eq, decide_eq_false_iff_not]
+  constructor
+  · intro H y hcy hend hs
+    rcases H y ((mem_gapEndList ts P hP h y).mpr hend) with (e | e) | e
+    · exact absurd hcy e
+    · exact absurd ((silent_iff ts P hP c y).mpr hs) (by simp [e])
+    · exact e
+  · intro H y hy
+    by_cases hcy : c ≤ y
+    · by_cases hs : noneStrictlyBetween ts c y = true
+      · exact Or.inr (H y hcy ((mem_gapEndList ts P hP h y).mp hy) ((silent_iff ts P hP c y).mp hs))
+      · exact Or.inl (Or.inr (by simpa using hs))
+    · exact Or.inl (Or.inl hcy)
+
 /-! ## Windows, checked at their candidate starts
 
 If some window `[s, s + w)` in `[a, b]` is empty, so is the one starting at

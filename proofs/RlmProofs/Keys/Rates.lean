@@ -4,13 +4,20 @@ import RlmProofs.Keys.Outage
 /-!
 # Rates: `qos.deadline` and `min_rate`
 
-Both bound how far apart one endpoint's events are, on the shapes of
-Gaps.lean. A publisher's events are its publishes; a subscriber's are the
-takes of one instance (#55).
+Both bound one endpoint's gaps, in the shapes of Gaps.lean, judged up to a
+horizon so that a silence is caught while it lasts. A publisher's events are
+its publishes; a subscriber's are one instance's takes (#55), every take,
+late or not: lateness is `max_latency`'s business (#58).
 
-`min_rate: f` is stated with its window `w`, the length `1/f + tol` in
-whole nanoseconds, computed from the key and the target's tolerance facts.
-The window's span starts at the instance's creation.
+* `min_rate` (#58): no gap between consecutive events accrues more than the
+  window `w` (`1/f + tol` in whole nanoseconds, from the key and the
+  target's tolerance facts). It is a rate once flowing, so it starts at the
+  first event: a publisher that never starts is `max_outage`'s to catch,
+  from creation. Gaps accrue as outage does, only in a mode that expects the
+  events.
+* `qos.deadline: d` (#58): consecutive events at most `d` apart on the
+  clock, and the first one within `d` of the instance's creation (plus the
+  discovery allowance on the requested side).
 -/
 
 namespace RlmProofs.Keys
@@ -25,25 +32,36 @@ def PubAt (σ : Trace) (N : NodeName) (E : EndpointName) (t : Time) : Prop :=
 def TakeAt (σ : Trace) (N : NodeName) (E : EndpointName) (i : Nat) (t : Time) : Prop :=
   ∃ m, σ.Has (.take N E i m) t
 
-/-- `qos.deadline: d` on a publisher (offered): consecutive publishes at most
-`d` apart. -/
-def QosDeadlinePub (σ : Trace) (N : NodeName) (E : EndpointName) (d : Duration) : Prop :=
-  GapsWithin (PubAt σ N E) d
+/-- The clock span from `x` to `y`. -/
+def clockSpan (x y : Time) : Duration := y - x
 
-/-- `qos.deadline: d` on a subscriber (requested): each instance's
-consecutive takes at most `d` apart. -/
-def QosDeadlineSub (σ : Trace) (N : NodeName) (E : EndpointName) (d : Duration) : Prop :=
-  ∀ i, GapsWithin (TakeAt σ N E i) d
+/-- `qos.deadline: d` on a publisher (offered), judged up to `h`: from each
+instance's creation, the first publish within `d`, and consecutive
+publishes at most `d` apart. -/
+def QosDeadlinePub (σ : Trace) (N : NodeName) (E : EndpointName) (d : Duration) (h : Time) : Prop :=
+  (∀ i c, σ.Has (.create N E i) c → FirstGapBounded (PubAt σ N E) c clockSpan d h) ∧
+  GapsBounded (PubAt σ N E) clockSpan d h
 
-/-- `min_rate` on a publisher (a Design): from the creation of each instance
-of the endpoint up to `h`, every window of length `w` holds a publish. -/
-def MinRatePub (σ : Trace) (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Prop :=
-  ∀ i c, σ.Has (.create N E i) c → EveryWindowHas (PubAt σ N E) w c h
+/-- `qos.deadline: d` on a subscriber (requested), judged up to `h`: per
+instance, the first take within `d` plus the discovery `allowance` of its
+creation, and consecutive takes at most `d` apart. -/
+def QosDeadlineSub (σ : Trace) (N : NodeName) (E : EndpointName) (d : Duration)
+    (allowance : Option Duration) (h : Time) : Prop :=
+  ∀ i c, σ.Has (.create N E i) c →
+    FirstGapBounded (TakeAt σ N E i) c clockSpan (d + allowance.getD 0) h ∧
+    GapsBounded (TakeAt σ N E i) clockSpan d h
 
-/-- `min_rate` on a subscriber (a Requirement): from each instance's
-creation up to `h`, every window of length `w` holds a take by it. -/
-def MinRateSub (σ : Trace) (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Prop :=
-  ∀ i c, σ.Has (.create N E i) c → EveryWindowHas (TakeAt σ N E i) w c h
+/-- `min_rate` on a publisher (a Design), judged up to `h`: no gap between
+its publishes accrues more than `w` in an expecting mode. -/
+def MinRatePub (σ : Trace) (tl : ModeTimeline) (expected : ModeName → Bool)
+    (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Prop :=
+  GapsBounded (PubAt σ N E) (tl.accrued expected) w h
+
+/-- `min_rate` on a subscriber (a Requirement), judged up to `h`: per
+instance, no gap between its takes accrues more than `w`. -/
+def MinRateSub (σ : Trace) (tl : ModeTimeline) (expected : ModeName → Bool)
+    (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Prop :=
+  ∀ i, GapsBounded (TakeAt σ N E i) (tl.accrued expected) w h
 
 /-! ## Checkers -/
 
@@ -96,54 +114,65 @@ theorem takeAt_inst (ft : FTrace) (N : NodeName) (E : EndpointName) (i : Nat) (t
   simp only [takeInsts, List.mem_filterMap]
   exact ⟨⟨.take N E i m, t⟩, hmem, by simp⟩
 
-def qosDeadlinePubB (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration) : Bool :=
-  gapsWithinB (pubTimes ft N E) d
+def qosDeadlinePubB (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration) (h : Time) : Bool :=
+  (creations ft N E).all (fun (_, c) => firstGapBoundedB (pubTimes ft N E) c clockSpan d h) &&
+  gapsBoundedB (pubTimes ft N E) clockSpan d h
 
-def qosDeadlineSubB (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration) : Bool :=
-  (takeInsts ft N E).all fun i => gapsWithinB (takeTimes ft N E i) d
+def qosDeadlineSubB (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration)
+    (allowance : Option Duration) (h : Time) : Bool :=
+  (creations ft N E).all fun (i, c) =>
+    firstGapBoundedB (takeTimes ft N E i) c clockSpan (d + allowance.getD 0) h &&
+    gapsBoundedB (takeTimes ft N E i) clockSpan d h
 
-def minRatePubB (ft : FTrace) (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Bool :=
-  (creations ft N E).all fun (_, c) => everyWindowHasB (pubTimes ft N E) w c h
+def minRatePubB (ft : FTrace) (tl : ModeTimeline) (expected : ModeName → Bool)
+    (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Bool :=
+  gapsBoundedB (pubTimes ft N E) (tl.accrued expected) w h
 
-def minRateSubB (ft : FTrace) (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Bool :=
-  (creations ft N E).all fun (i, c) => everyWindowHasB (takeTimes ft N E i) w c h
+def minRateSubB (ft : FTrace) (tl : ModeTimeline) (expected : ModeName → Bool)
+    (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) : Bool :=
+  (takeInsts ft N E).all fun i => gapsBoundedB (takeTimes ft N E i) (tl.accrued expected) w h
 
-theorem qosDeadlinePubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration) :
-    qosDeadlinePubB ft N E d = true ↔ QosDeadlinePub ft.toTrace N E d :=
-  gapsWithinB_iff _ _ (fun _ => (mem_pubTimes ..).symm) d
+theorem qosDeadlinePubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration) (h : Time) :
+    qosDeadlinePubB ft N E d h = true ↔ QosDeadlinePub ft.toTrace N E d h := by
+  have hP := fun t => (mem_pubTimes ft N E t).symm
+  simp only [qosDeadlinePubB, QosDeadlinePub, Bool.and_eq_true, List.all_eq_true, Prod.forall,
+    gapsBoundedB_iff _ _ hP]
+  constructor
+  · rintro ⟨H, hg⟩
+    exact ⟨fun i c hc => (firstGapBoundedB_iff _ _ hP ..).mp (H i c ((mem_creations ..).mpr hc)), hg⟩
+  · rintro ⟨H, hg⟩
+    exact ⟨fun i c hc => (firstGapBoundedB_iff _ _ hP ..).mpr (H i c ((mem_creations ..).mp hc)), hg⟩
 
-theorem qosDeadlineSubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration) :
-    qosDeadlineSubB ft N E d = true ↔ QosDeadlineSub ft.toTrace N E d := by
-  simp only [qosDeadlineSubB, QosDeadlineSub, List.all_eq_true]
+theorem qosDeadlineSubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (d : Duration)
+    (allowance : Option Duration) (h : Time) :
+    qosDeadlineSubB ft N E d allowance h = true ↔ QosDeadlineSub ft.toTrace N E d allowance h := by
+  simp only [qosDeadlineSubB, QosDeadlineSub, Bool.and_eq_true, List.all_eq_true, Prod.forall]
+  constructor
+  · intro H i c hc
+    have hP := fun t => (mem_takeTimes ft N E i t).symm
+    obtain ⟨h1, h2⟩ := H i c ((mem_creations ..).mpr hc)
+    exact ⟨(firstGapBoundedB_iff _ _ hP ..).mp h1, (gapsBoundedB_iff _ _ hP ..).mp h2⟩
+  · intro H i c hc
+    have hP := fun t => (mem_takeTimes ft N E i t).symm
+    obtain ⟨h1, h2⟩ := H i c ((mem_creations ..).mp hc)
+    exact ⟨(firstGapBoundedB_iff _ _ hP ..).mpr h1, (gapsBoundedB_iff _ _ hP ..).mpr h2⟩
+
+theorem minRatePubB_iff (ft : FTrace) (tl : ModeTimeline) (expected : ModeName → Bool)
+    (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) :
+    minRatePubB ft tl expected N E w h = true ↔ MinRatePub ft.toTrace tl expected N E w h :=
+  gapsBoundedB_iff _ _ (fun t => (mem_pubTimes ft N E t).symm) _ _ _
+
+theorem minRateSubB_iff (ft : FTrace) (tl : ModeTimeline) (expected : ModeName → Bool)
+    (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) :
+    minRateSubB ft tl expected N E w h = true ↔ MinRateSub ft.toTrace tl expected N E w h := by
+  simp only [minRateSubB, MinRateSub, List.all_eq_true]
   constructor
   · intro H i
     by_cases hi : i ∈ takeInsts ft N E
-    · exact (gapsWithinB_iff _ _ (fun _ => (mem_takeTimes ..).symm) d).mp (H i hi)
-    · intro t₁ _ h₁
-      exact absurd (takeAt_inst ft N E i t₁ h₁) hi
+    · exact (gapsBoundedB_iff _ _ (fun t => (mem_takeTimes ft N E i t).symm) ..).mp (H i hi)
+    · intro x _ _ hx
+      exact absurd (takeAt_inst ft N E i x hx) hi
   · intro H i _
-    exact (gapsWithinB_iff _ _ (fun _ => (mem_takeTimes ..).symm) d).mpr (H i)
-
-theorem minRatePubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) :
-    minRatePubB ft N E w h = true ↔ MinRatePub ft.toTrace N E w h := by
-  simp only [minRatePubB, MinRatePub, List.all_eq_true, Prod.forall]
-  constructor
-  · intro H i c hc
-    exact (everyWindowHasB_iff _ _ (fun _ => (mem_pubTimes ..).symm) w c h).mp
-      (H i c ((mem_creations ..).mpr hc))
-  · intro H i c hc
-    exact (everyWindowHasB_iff _ _ (fun _ => (mem_pubTimes ..).symm) w c h).mpr
-      (H i c ((mem_creations ..).mp hc))
-
-theorem minRateSubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (w : Duration) (h : Time) :
-    minRateSubB ft N E w h = true ↔ MinRateSub ft.toTrace N E w h := by
-  simp only [minRateSubB, MinRateSub, List.all_eq_true, Prod.forall]
-  constructor
-  · intro H i c hc
-    exact (everyWindowHasB_iff _ _ (fun _ => (mem_takeTimes ..).symm) w c h).mp
-      (H i c ((mem_creations ..).mpr hc))
-  · intro H i c hc
-    exact (everyWindowHasB_iff _ _ (fun _ => (mem_takeTimes ..).symm) w c h).mpr
-      (H i c ((mem_creations ..).mp hc))
+    exact (gapsBoundedB_iff _ _ (fun t => (mem_takeTimes ft N E i t).symm) ..).mpr (H i)
 
 end RlmProofs.Keys

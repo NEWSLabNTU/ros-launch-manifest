@@ -151,21 +151,28 @@ example : ¬ EndpointCount spun.toTrace "planner" "scan" 3 .init := fun h =>
 example : EndpointCount spun.toTrace "planner" "scan" 3 .deferred :=
   (endpointCountB_iff ..).mp (by decide)
 
--- `lidar` publishes at 0 and 10 ms in `scan`: offered deadline 10 ms holds,
--- 9 ms does not.
-example : QosDeadlinePub scan.toTrace "lidar" "out" 10000000 :=
+-- `lidar` publishes at 0 and 10 ms in `scan`. Judged up to 10 ms the
+-- offered deadline of 10 ms holds and 9 ms does not; judged up to 30 ms the
+-- open gap from 10 ms is already 20 ms long, so 10 ms fails: the silence is
+-- caught while it lasts.
+example : QosDeadlinePub scan.toTrace "lidar" "out" 10000000 10000000 :=
   (qosDeadlinePubB_iff ..).mp (by decide)
 
-example : ¬ QosDeadlinePub scan.toTrace "lidar" "out" 9000000 := fun h =>
+example : ¬ QosDeadlinePub scan.toTrace "lidar" "out" 9000000 10000000 := fun h =>
   absurd ((qosDeadlinePubB_iff ..).mpr h) (by decide)
 
--- The subscriber in `stall` takes at 3 and 22 ms after its creation at 0.
--- Every 20 ms window up to 22 ms holds a take; up to 50 ms one does not
--- (the windows from 23 ms on are empty).
-example : MinRateSub stall.toTrace "planner" "scan" 20000000 22000000 :=
+example : ¬ QosDeadlinePub scan.toTrace "lidar" "out" 10000000 30000000 := fun h =>
+  absurd ((qosDeadlinePubB_iff ..).mpr h) (by decide)
+
+-- The subscriber in `stall` takes at 3 and 22 ms. With a 20 ms window,
+-- min_rate holds up to 50 ms when only `run` accrues (the gap after 22 ms
+-- accrues 3 ms before `parked`), and fails when every mode does (28 ms).
+example : MinRateSub stall.toTrace (modeTimeline stall "run") running
+    "planner" "scan" 20000000 50000000 :=
   (minRateSubB_iff ..).mp (by decide)
 
-example : ¬ MinRateSub stall.toTrace "planner" "scan" 20000000 50000000 := fun h =>
+example : ¬ MinRateSub stall.toTrace (modeTimeline stall "run") (fun _ => true)
+    "planner" "scan" 20000000 50000000 := fun h =>
   absurd ((minRateSubB_iff ..).mpr h) (by decide)
 
 end RlmProofs.Examples
