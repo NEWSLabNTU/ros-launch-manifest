@@ -6,6 +6,15 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.65 - (unreleased)
+
+- **New rule `outage-zero`** (error). A `max_outage` of zero is refused on a
+  subscription created before its node's first spin, when the contract has no
+  `modes:` and one of its publishers, or a stated rate, says the topic is
+  sent. Two on-time samples are always some time apart, so no run can meet
+  it, whatever the target's discovery allowance. Until now it was accepted
+  without a word. A zero bound in a contract with `modes:` is not judged.
+
 ## v0.3.64 - 2026-12-21
 
 No grammar or API change: GRAMMAR_VERSION moves to 0.3.64 at the tag and

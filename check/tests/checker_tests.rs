@@ -2646,7 +2646,8 @@ fn test_registry_has_no_placeholder_rules() {
     // v0.3.55: `publish-age-unbounded`, `publish-age-exceeds` and
     // `source-latency-forwarder` (rlm #23). 35 since v0.3.63:
     // `e2e-data-id-duplicate` and `e2e-required-undeclared` (nano-ros #7325).
-    assert_eq!(ids.len(), 35, "registered rules: {ids:?}");
+    // 36 since v0.3.65: `outage-zero`.
+    assert_eq!(ids.len(), 36, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();

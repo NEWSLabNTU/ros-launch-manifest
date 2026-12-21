@@ -104,6 +104,7 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(outage_tightness::OutageTightnessRule),
         Box::new(transmission::LinkExceedsLatencyRule),
         Box::new(transmission::OutageAperiodicRule),
+        Box::new(transmission::OutageZeroRule),
         Box::new(transmission::LosslessUnboundedLinkRule),
         Box::new(transmission::DependsOnUnknownRule),
         Box::new(transmission::DependsOnCycleRule),
