@@ -125,6 +125,13 @@ inductive Fact where
   | endpointCount (node : NodeName) (ep : EndpointName) (count : Nat) (created : Created)
   deriving Repr, DecidableEq
 
+/-- Which fact, without its value: what an analysis asks for, and what a gap
+report names. One constructor per `Fact` constructor. -/
+inductive FactKey where
+  | sourceLatency (node : NodeName) (ep : EndpointName)
+  | endpointCount (node : NodeName) (ep : EndpointName)
+  deriving Repr, DecidableEq
+
 /-- A Design value: a choice made to reach the goals. A theorem assumes what
 the build realised, never the goal it serves. -/
 inductive Design where
@@ -187,6 +194,10 @@ structure Consequence (α : Type) where
   value : α
 
 namespace Fact
+
+def key : Fact → FactKey
+  | .sourceLatency N E _ => .sourceLatency N E
+  | .endpointCount N E _ _ => .endpointCount N E
 
 /-- The fact's meaning over a whole run (4.3). -/
 def Holds : Fact → Trace → Prop
