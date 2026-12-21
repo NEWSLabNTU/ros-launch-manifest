@@ -1,6 +1,7 @@
 import RlmProofs.Keys.Loss
 import RlmProofs.Keys.Endpoint
 import RlmProofs.Keys.Rates
+import RlmProofs.Keys.Safety
 
 /-!
 # The executable model on small traces
@@ -174,5 +175,41 @@ example : MinRateSub stall.toTrace (modeTimeline stall "run") running
 example : ¬ MinRateSub stall.toTrace (modeTimeline stall "run") (fun _ => true)
     "planner" "scan" 20000000 50000000 := fun h =>
   absurd ((minRateSubB_iff ..).mpr h) (by decide)
+
+/-- A fault at 0, detected at 5 ms, the reaction at 8 ms; the system enters
+`stopped` at 9 ms and leaves it at 100 ms. -/
+def brake : FTrace where
+  events :=
+    [ ⟨.fault "collision", 0⟩, ⟨.detect "collision", 5000000⟩,
+      ⟨.react "collision", 8000000⟩, ⟨.mode "stopped", 9000000⟩,
+      ⟨.mode "slow", 100000000⟩ ]
+  horizon := 200000000
+
+-- With a 10 ms settle, the safe state is reached at 18 ms: a 20 ms FTTI
+-- holds, a 15 ms one does not.
+example : Ftti brake.toTrace "collision" 20000000 10000000 200000000 :=
+  (fttiB_iff ..).mp (by decide)
+
+example : ¬ Ftti brake.toTrace "collision" 15000000 10000000 200000000 := fun h =>
+  absurd ((fttiB_iff ..).mpr h) (by decide)
+
+-- The reaction follows the detection by 3 ms.
+example : ReactionWithin brake.toTrace "collision" 3000000 200000000 :=
+  (reactionWithinB_iff ..).mp (by decide)
+
+-- `stopped` lasts 91 ms: a 50 ms minimum dwell holds, an 80 ms maximum does
+-- not. `slow` is still open at the horizon after 100 ms, so its 150 ms
+-- minimum is not yet decided while a 90 ms maximum is already broken.
+example : Dwell brake.toTrace "stopped" 50000000 none 200000000 :=
+  (dwellB_iff ..).mp (by decide)
+
+example : ¬ Dwell brake.toTrace "stopped" 0 (some 80000000) 200000000 := fun h =>
+  absurd ((dwellB_iff ..).mpr h) (by decide)
+
+example : Dwell brake.toTrace "slow" 150000000 none 200000000 :=
+  (dwellB_iff ..).mp (by decide)
+
+example : ¬ Dwell brake.toTrace "slow" 0 (some 90000000) 200000000 := fun h =>
+  absurd ((dwellB_iff ..).mpr h) (by decide)
 
 end RlmProofs.Examples
