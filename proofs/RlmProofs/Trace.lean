@@ -95,11 +95,19 @@ def Has (σ : Trace) (e : Event) (t : Time) : Prop := σ ⟨e, t⟩
 def Published (σ : Trace) (T : TopicName) (m : MsgId) (s t : Time) : Prop :=
   ∃ N E, σ.Has (.pub N E T m s) t
 
-/-- The well-formedness every definition relies on. One identity is one
-publish: at most one `pub` event per message. -/
-def WellFormed (σ : Trace) : Prop :=
+/-- One identity is one publish: at most one `pub` event per message. -/
+def OnePublishPerMessage (σ : Trace) : Prop :=
   ∀ T₁ T₂ m s₁ s₂ t₁ t₂,
     σ.Published T₁ m s₁ t₁ → σ.Published T₂ m s₂ t₂ → T₁ = T₂ ∧ s₁ = s₂ ∧ t₁ = t₂
+
+/-- At most one mode is entered at an instant: successive mode entries have
+distinct instants (#61), so the mode after any instant is determined. -/
+def OneModePerInstant (σ : Trace) : Prop :=
+  ∀ M M' t, σ.Has (.mode M) t → σ.Has (.mode M') t → M = M'
+
+/-- The well-formedness every definition relies on. -/
+def WellFormed (σ : Trace) : Prop :=
+  σ.OnePublishPerMessage ∧ σ.OneModePerInstant
 
 /-- `publish(m)` of 4.3, as a relation: `m`'s publication instant is `t`. A
 relation rather than a function, because a trace that never publishes `m`
@@ -115,7 +123,7 @@ theorem publishTime_unique {σ : Trace} (wf : σ.WellFormed) {m : MsgId} {t₁ t
     (h₁ : σ.PublishTime m t₁) (h₂ : σ.PublishTime m t₂) : t₁ = t₂ := by
   obtain ⟨T₁, s₁, p₁⟩ := h₁
   obtain ⟨T₂, s₂, p₂⟩ := h₂
-  exact (wf T₁ T₂ m s₁ s₂ t₁ t₂ p₁ p₂).2.2
+  exact (wf.1 T₁ T₂ m s₁ s₂ t₁ t₂ p₁ p₂).2.2
 
 end Trace
 

@@ -14,8 +14,9 @@ measurement or a property of the platform or plant, and a Consequence is
 derived from the others.
 
 Each kind is a **closed** type: one constructor per key 4.3 defines for that
-kind, carrying the key's stated values, and the key's meaning is computed
-from them by its definition in `Keys/`. No constructor takes a predicate, so
+kind, carrying the key's stated values as data (numbers, names, lists of modes or
+of subscribers), and the key's meaning is computed from them by its
+definition in `Keys/`. No constructor takes a predicate or a function, so
 nothing can be passed in as a Fact except a fact key with its number, and a
 requirement cannot be turned into a fact deliberately any more than by
 accident. The proof plan's main theorem has the shape
@@ -60,11 +61,60 @@ def Keys.ModeTimeline.OfUpTo (tl : ModeTimeline) (σ : Trace) (h : Time) : Prop 
 
 /-- A key judged up to a horizon over a mode timeline holds of the whole
 run: at every horizon `h`, over the run's mode history up to `h`, starting
-from the base contract. A run with infinitely many mode events before some
-instant (a Zeno run) has no such history and meets this vacuously; no
-realizer produces one. -/
+from the base contract. On a well-formed run that history exists at every
+horizon (`exists_ofUpTo`), so this is never vacuous. -/
 def OverRun (σ : Trace) (P : ModeTimeline → Time → Prop) : Prop :=
   ∀ h, ∀ tl : ModeTimeline, tl.initial = baseMode → tl.OfUpTo σ h → P tl h
+
+/-- The mode events before `n`, as an ordered list: exists for every `n` when
+at most one mode is entered per instant. Time is `Nat`, so only finitely
+many instants lie below `n`. -/
+theorem exists_modesBelow (σ : Trace) (one : σ.OneModePerInstant) (n : Nat) :
+    ∃ cs : List (Time × ModeName),
+      (∀ M t, t < n → (σ.Has (.mode M) t ↔ (t, M) ∈ cs)) ∧
+      (∀ p ∈ cs, p.1 < n) ∧ cs.Pairwise (fun a b => a.1 ≤ b.1) := by
+  induction n with
+  | zero => exact ⟨[], fun _ _ h => absurd h (Nat.not_lt_zero _), by simp, List.Pairwise.nil⟩
+  | succ n ih =>
+    obtain ⟨cs, hiff, hlt, hpw⟩ := ih
+    by_cases hm : ∃ M, σ.Has (.mode M) n
+    · obtain ⟨M, hM⟩ := hm
+      refine ⟨cs ++ [(n, M)], fun M' t ht => ?_, fun p hp => ?_, ?_⟩
+      · rcases Nat.lt_succ_iff_lt_or_eq.mp ht with ht | rfl
+        · rw [hiff M' t ht]
+          constructor
+          · intro h; exact List.mem_append_left _ h
+          · intro h
+            rcases List.mem_append.mp h with h | h
+            · exact h
+            · simp at h; exact absurd h.1 (Nat.ne_of_lt ht)
+        · constructor
+          · intro h
+            rw [one M' M t h hM]
+            exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
+          · intro h
+            rcases List.mem_append.mp h with h | h
+            · exact absurd (hlt _ h) (Nat.lt_irrefl _)
+            · simp at h; rw [h]; exact hM
+      · rcases List.mem_append.mp hp with h | h
+        · exact Nat.lt_succ_of_lt (hlt p h)
+        · simp at h; rw [h]; exact Nat.lt_succ_self n
+      · refine List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun a ha b hb => ?_⟩
+        simp at hb; rw [hb]; exact Nat.le_of_lt (hlt a ha)
+    · refine ⟨cs, fun M' t ht => ?_, fun p hp => Nat.lt_succ_of_lt (hlt p hp), hpw⟩
+      rcases Nat.lt_succ_iff_lt_or_eq.mp ht with ht | rfl
+      · exact hiff M' t ht
+      · constructor
+        · intro h; exact absurd ⟨M', h⟩ hm
+        · intro h; exact absurd (hlt _ h) (Nat.lt_irrefl _)
+
+/-- On a run with at most one mode entry per instant, the mode history up to
+any horizon exists, so `OverRun` is never vacuous. -/
+theorem exists_ofUpTo (σ : Trace) (one : σ.OneModePerInstant) (h : Time) :
+    ∃ tl : ModeTimeline, tl.initial = baseMode ∧ tl.OfUpTo σ h := by
+  obtain ⟨cs, hiff, hlt, hpw⟩ := exists_modesBelow σ one (h + 1)
+  exact ⟨⟨baseMode, cs⟩, rfl, fun M t ht => hiff M t (Nat.lt_succ_of_le ht),
+    fun p hp => Nat.le_of_lt_succ (hlt p hp), hpw⟩
 
 /-- A Fact: a measurement or a property of the target or the plant. Assumed
 by theorems; a monitor checks it at run time (companion C1). -/
@@ -73,7 +123,7 @@ inductive Fact where
   | sourceLatency (node : NodeName) (ep : EndpointName) (bound : Duration)
   /-- `count` and `created` on endpoint `E` of node `N`. -/
   | endpointCount (node : NodeName) (ep : EndpointName) (count : Nat) (created : Created)
-  deriving Repr
+  deriving Repr, DecidableEq
 
 /-- A Design value: a choice made to reach the goals. A theorem assumes what
 the build realised, never the goal it serves. -/
@@ -83,12 +133,13 @@ inductive Design where
   /-- A publisher's `min_rate`, as its window `1/f + tol`; `expected` gives
   the modes whose contract publishes the topic. -/
   | minRatePub (node : NodeName) (ep : EndpointName) (window : Duration)
-      (expected : ModeName → Bool)
+      (expected : List ModeName)
   /-- `modes.dwell { min, max }` on mode `M`. -/
   | dwell (mode : ModeName) (min : Duration) (max : Option Duration)
   /-- The launch file starts node `N`: its executor spins at some point.
   When it spins is a startup transient (proof plan P12), not this key. -/
   | nodeSpins (node : NodeName)
+  deriving Repr, DecidableEq
 
 /-- A Requirement: the user's goal, a property every admissible run must
 have. Concluded by theorems, never assumed. -/
@@ -100,10 +151,11 @@ inductive Requirement where
   /-- `sub.max_publish_age` at subscriber `E` of node `N`. -/
   | maxPublishAge (node : NodeName) (ep : EndpointName) (bound : Duration)
   /-- `sub.max_outage`, with the subscriber's `max_latency` (what makes a
-  take on time), the modes that expect the topic, and the target's
-  discovery allowance. -/
+  take on time), the modes whose contract publishes the topic (`baseMode`
+  among them where the base contract does), and the target's discovery
+  allowance. -/
   | maxOutage (node : NodeName) (ep : EndpointName) (maxLatency bound : Duration)
-      (expected : ModeName → Bool) (allowance : Option Duration)
+      (expected : List ModeName) (allowance : Option Duration)
   /-- `topics.lossless` on topic `T`, with its subscribers and the target's
   discovery allowance. -/
   | lossless (topic : TopicName) (subs : List Subscriber) (allowance : Option Duration)
@@ -112,12 +164,21 @@ inductive Requirement where
       (allowance : Option Duration)
   /-- A subscriber's `min_rate`, as its window `1/f + tol`. -/
   | minRateSub (node : NodeName) (ep : EndpointName) (window : Duration)
-      (expected : ModeName → Bool)
+      (expected : List ModeName)
   /-- `hazards.ftti` for hazard `H`, with the safe state's `settle`. -/
   | ftti (hazard : HazardName) (ftti settle : Duration)
-  /-- `fault_reaction.within` for hazard `H`: each detecting subscriber's
-  own bound, none where it states no `fault_reaction`. -/
-  | reactionWithin (hazard : HazardName) (withinOf : NodeName → EndpointName → Option Duration)
+  /-- `fault_reaction.within` for hazard `H`: each detecting subscriber
+  `(node, endpoint)` that states `fault_reaction`, with its own bound. -/
+  | reactionWithin (hazard : HazardName) (withins : List (NodeName × EndpointName × Duration))
+  deriving Repr, DecidableEq
+
+/-- The modes listed: the predicate the outage-type keys accrue in. -/
+def expectedIn (ms : List ModeName) : ModeName → Bool := fun M => ms.contains M
+
+/-- The first stated `within` of a subscriber, none where it states none. -/
+def withinIn (ws : List (NodeName × EndpointName × Duration)) (N : NodeName) (E : EndpointName) :
+    Option Duration :=
+  (ws.find? fun (n, e, _) => n == N && e == E).map fun (_, _, w) => w
 
 /-- A Consequence: derived from the other kinds, never written. It carries
 no meaning of its own beyond the derivation that produced it. -/
@@ -139,7 +200,7 @@ namespace Design
 /-- What the build realised, over a whole run (4.3). -/
 def Realised : Design → Trace → Prop
   | .deadlineOffered N E d, σ => ∀ h, QosDeadlinePub σ N E d h
-  | .minRatePub N E w ex, σ => OverRun σ fun tl h => MinRatePub σ tl ex N E w h
+  | .minRatePub N E w ex, σ => OverRun σ fun tl h => MinRatePub σ tl (expectedIn ex) N E w h
   | .dwell M mn mx, σ => ∀ h, Dwell σ M mn mx h
   | .nodeSpins N, σ => ∃ s, σ.Has (.spin N) s
 
@@ -152,12 +213,12 @@ def Holds : Requirement → Trace → Prop
   | .maxLatency N E b, σ => MaxLatency σ N E b
   | .maxTransport ts b, σ => MaxTransport σ ts b
   | .maxPublishAge N E b, σ => MaxPublishAge σ N E b
-  | .maxOutage N E L O ex a, σ => OverRun σ fun tl h => MaxOutage σ tl ex N E L O a h
+  | .maxOutage N E L O ex a, σ => OverRun σ fun tl h => MaxOutage σ tl (expectedIn ex) N E L O a h
   | .lossless T subs a, σ => ∀ h, Lossless σ T subs a h
   | .deadlineRequested N E d a, σ => ∀ h, QosDeadlineSub σ N E d a h
-  | .minRateSub N E w ex, σ => OverRun σ fun tl h => MinRateSub σ tl ex N E w h
+  | .minRateSub N E w ex, σ => OverRun σ fun tl h => MinRateSub σ tl (expectedIn ex) N E w h
   | .ftti H f s, σ => ∀ h, Ftti σ H f s h
-  | .reactionWithin H w, σ => ∀ h, ReactionWithin σ H w h
+  | .reactionWithin H ws, σ => ∀ h, ReactionWithin σ H (withinIn ws) h
 
 end Requirement
 
@@ -171,10 +232,14 @@ structure Obligations where
 
 namespace Obligations
 
-/-- What a run must satisfy for the theorem's premises: the facts and the
-realised designs. -/
+/-- What a run must satisfy for the theorem's premises: it is well-formed
+(one publish per message, one mode entry per instant), its facts hold and
+its designs are realised. Well-formedness is what makes every whole-run
+meaning non-vacuous (`exists_ofUpTo`): without it a run with no mode history
+would meet every outage-type requirement for free, and a refusal could never
+be justified by one. -/
 def Assumed (o : Obligations) (σ : Trace) : Prop :=
-  (∀ f ∈ o.facts, f.Holds σ) ∧ (∀ d ∈ o.designs, d.Realised σ)
+  σ.WellFormed ∧ (∀ f ∈ o.facts, f.Holds σ) ∧ (∀ d ∈ o.designs, d.Realised σ)
 
 /-- What the theorem concludes. -/
 def Guaranteed (o : Obligations) (σ : Trace) : Prop :=
