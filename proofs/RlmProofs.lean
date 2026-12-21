@@ -2,3 +2,8 @@ import RlmProofs.Time
 import RlmProofs.NatScale
 import RlmProofs.Trace
 import RlmProofs.Kinds
+import RlmProofs.Analysis.Premise
+import RlmProofs.Analysis.Verdict
+import RlmProofs.Analysis.Toy
+import RlmProofs.GapReports
+import RlmProofs.Refusal

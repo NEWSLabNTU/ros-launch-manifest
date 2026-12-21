@@ -13,6 +13,11 @@ as predicates over σ.
 | `RlmProofs/NatScale.lean` | Kernel-decided checks over week-scale values: large numbers stay cheap |
 | `RlmProofs/Trace.lean` | The events of 2.1 and a trace σ as a set of timed events |
 | `RlmProofs/Kinds.lean` | Fact, Requirement, Design and Consequence as distinct types |
+| `RlmProofs/Analysis/Premise.lean` | What an analysis is given: a fact environment, where absent is not zero |
+| `RlmProofs/Analysis/Verdict.lean` | What it answers: bounded, unbounded with the missing facts named, or unanalysable |
+| `RlmProofs/GapReports.lean` | C2, honest gap reports: the definition, and two silent defaults it refuses |
+| `RlmProofs/Analysis/Toy.lean` | An executable toy analysis with the real one's shape, proved honest |
+| `RlmProofs/Refusal.lean` | C3, sound refusals: the skeleton, and one rule end to end |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
 
