@@ -13,13 +13,16 @@ as predicates over σ.
 | `RlmProofs/NatScale.lean` | Kernel-decided checks over week-scale values: large numbers stay cheap |
 | `RlmProofs/Trace.lean` | The events of 2.1 and a trace σ as a set of timed events |
 | `RlmProofs/Kinds.lean` | Fact, Requirement, Design and Consequence as distinct types |
+| `RlmProofs/Finite.lean` | A finite trace prefix, the executable model's input |
+| `RlmProofs/Keys/*.lean` | The 4.3 keys: each a predicate over σ, a `Bool` checker over a finite trace, and a theorem that the two agree |
+| `RlmProofs/Examples.lean` | The checkers run by `decide` on small traces, with the verdict carried to the predicate |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
 
 ```sh
 cd proofs
 lake build
-lake env lean AxiomCheck.lean   # fails if a declaration uses an axiom beyond the standard three
+lake env lean AxiomCheck.lean   # fails if a file under RlmProofs/ is not imported, or a declaration uses an axiom beyond the standard three
 lake build AxiomProbes && lake env lean AxiomProbe.lean   # the check's negative control
 ```
 
