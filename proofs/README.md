@@ -16,6 +16,11 @@ as predicates over σ.
 | `RlmProofs/Finite.lean` | A finite trace prefix, the executable model's input |
 | `RlmProofs/Keys/*.lean` | The 4.3 keys: each a predicate over σ, a `Bool` checker over a finite trace, and a theorem that the two agree |
 | `RlmProofs/Examples.lean` | The checkers run by `decide` on small traces, with the verdict carried to the predicate |
+| `RlmProofs/Analysis/Premise.lean` | What an analysis is given: a fact environment, where absent is not zero |
+| `RlmProofs/Analysis/Verdict.lean` | What it answers: bounded, unbounded with the missing facts named, or unanalysable |
+| `RlmProofs/GapReports.lean` | C2, honest gap reports: the definition, and two silent defaults it refuses |
+| `RlmProofs/Analysis/Toy.lean` | An executable toy analysis with the real one's shape, proved honest |
+| `RlmProofs/Refusal.lean` | C3, sound refusals over a whole contract: the skeleton, and one rule end to end |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
 
