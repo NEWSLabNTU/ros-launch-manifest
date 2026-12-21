@@ -9,8 +9,10 @@ The checker does not repeat it: it is given those numbers and tests the
 inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 
 **Three answers.**
-* `bounded`: every job of the callback is done within `R` of its nominal
-  release.
+* `bounded`: every job of the callback is done within `R` of its release. The
+  claim says of which one (`Origin`): the nominal release, which nano-ros
+  reports from, or the actual one, which a path's `max_latency` and a chain
+  count from.
 * `unanalysable w`: a premise of the theorem does not hold, or is not stated.
   No numbers would help, so none are read.
 * `not_shown`: the numbers fail the test. It is no proof that the callback is
@@ -36,6 +38,10 @@ open RlmProofs.Rta
 /-- What an analysis states of one core. A field that is `none` is not
 stated. -/
 structure CoreFacts (n : Nat) where
+  /-- **Everything that runs on the core**, not only its callbacks: the RMW
+  backend's tasks, interrupt handlers, the kernel's tick and the session
+  drain are tasks too, each at a level that is right for it. The check cannot
+  see that one is missing, and without it `bounded` can be false. -/
   task : Fin n → Task
   /-- Whether a budget holds the task back. -/
   budgeted : Fin n → Option Bool
@@ -59,6 +65,29 @@ inductive Why where
   /-- A period of 0, or a threshold less urgent than its level. -/
   | invalid
   deriving DecidableEq, Repr
+
+/-- The release a bound counts from. -/
+inductive Origin where
+  | nominal
+  /-- Up to the jitter later than the nominal one. -/
+  | actual
+  deriving DecidableEq, Repr
+
+/-- `R` covers job `q` of a busy period, which ends `f` after the period starts. -/
+def covers (o : Origin) (t : Task) (R q f : Nat) : Prop :=
+  match o with
+  | .nominal => f + t.jitter ≤ R + q * t.period
+  | .actual => f ≤ R + (q * t.period - t.jitter)
+
+instance (o : Origin) (t : Task) (R q f : Nat) : Decidable (covers o t R q f) := by
+  unfold covers
+  split <;> exact inferInstance
+
+/-- When job `k` of task `i` was released, for that origin. -/
+def Origin.of {n : Nat} (o : Origin) (r : CoreRun n) (i : Fin n) (k : Nat) : Nat :=
+  match o with
+  | .nominal => r.nominal i k
+  | .actual => r.release i k
 
 inductive Answer where
   | bounded
@@ -101,8 +130,8 @@ def CoreFacts.core? (f : CoreFacts n) : Option (Core n) :=
     some ⟨f.task, h.1, h.2⟩
   else none
 
-/-- The inequalities of `Solves`, and the bound `R` from the nominal release. -/
-def solves (c : Core n) (i : Fin n) (w : Found) (R : Nat) : Bool :=
+/-- The inequalities of `Solves`, and the bound `R`. -/
+def solves (c : Core n) (i : Fin n) (w : Found) (o : Origin) (R : Nat) : Bool :=
   let s q := w.starts.getD q 0
   let f q := w.ends.getD q 0
   let t := c.task i
@@ -115,26 +144,27 @@ def solves (c : Core n) (i : Fin n) (w : Found) (R : Nat) : Bool :=
     decide (w.blocking + q * t.cost + sumOver n (before c i) (fun m => demand c m (s q + 1)) ≤ s q) &&
     decide (s q + t.cost +
       sumOver n (preempts c i) (fun m => demand c m (f q) - demand c m (s q + 1)) ≤ f q) &&
-    decide (f q + t.jitter ≤ R + q * t.period)
+    decide (covers o t R q (f q))
 
-theorem solves_iff {c : Core n} {i : Fin n} {w : Found} {R : Nat} (h : solves c i w R = true) :
+theorem solves_iff {c : Core n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
+    (h : solves c i w o R = true) :
     Solves c i w.blocking w.length (fun q => w.starts.getD q 0) (fun q => w.ends.getD q 0) ∧
     ∀ q < eta (c.task i).period (c.task i).jitter w.length,
-      w.ends.getD q 0 + (c.task i).jitter ≤ R + q * (c.task i).period := by
+      covers o (c.task i) R q (w.ends.getD q 0) := by
   simp only [solves, Bool.and_eq_true, List.all_eq_true, List.mem_range, List.mem_finRange,
     forall_const, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at h
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := h
   exact ⟨⟨fun m hm => (h₂ m).resolve_left fun hn => hn hm, h₁, h₃,
     fun q hq => (h₄ q hq).1.1, fun q hq => (h₄ q hq).1.2⟩, fun q hq => (h₄ q hq).2⟩
 
-/-- **The check** of the claim that `R` bounds task `i`'s response from its
-nominal release. -/
-def answer (f : CoreFacts n) (i : Fin n) (w : Found) (R : Nat) : Answer :=
+/-- **The check** of the claim that `R` bounds task `i`'s response from the
+release `o` names. -/
+def answer (f : CoreFacts n) (i : Fin n) (w : Found) (o : Origin) (R : Nat) : Answer :=
   match excluded f i with
   | some why => .unanalysable why
   | none => match f.core? with
     | none => .unanalysable .invalid
-    | some c => if solves c i w R then .bounded else .not_shown
+    | some c => if solves c i w o R then .bounded else .not_shown
 
 /-- The premises about the executor. `rules` is asked of a core that has none
 of the things `excluded` refuses, `in_order` of a level where no callback
@@ -145,11 +175,11 @@ structure Runs (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop where
   in_order : ∀ l, orderly f l = true → InRankOrder c r l
 
 /-- **What `bounded` means**: every job of the callback is done within `R` of
-its nominal release, in every run of that core. Assumes `Runs`. -/
-theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {R : Nat}
-    (ha : answer f i w R = .bounded) :
+the release the claim counts from, in every run of that core. Assumes `Runs`. -/
+theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
+    (ha : answer f i w o R = .bounded) :
     ∃ c : Core n, c.task = f.task ∧ ∀ r, Runs f c r → ∀ k,
-      r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R) := by
+      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) := by
   unfold answer at ha
   split at ha
   · exact absurd ha (by simp)
@@ -169,10 +199,12 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {R : Nat}
         (repeat' split at hex) <;> first | (cases hex; done) | skip
         next h₁ h₂ h₃ h₄ h₅ =>
         refine ⟨c, htask, fun r hr k => ?_⟩
-        refine response_from_nominal (hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
-          (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)) (hr.in_order _ ?_) hsol hR k
-        rw [htask]
-        simpa using h₅
+        have hrun := hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
+          (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
+        have hord := hr.in_order (c.task i).level (by rw [htask]; simpa using h₅)
+        cases o with
+        | nominal => exact response_from_nominal hrun hord hsol hR k
+        | actual => exact response_from_release hrun hord hsol hR k
       · exact absurd ha (by simp)
 
 /-! ## The example of `Rta/Response.lean`, checked -/
@@ -190,28 +222,31 @@ def facts : CoreFacts 3 where
 
 def found : Found := ⟨3, 10, [5, 7], [7, 10]⟩
 
-example : answer facts 1 found 10 = .bounded := by decide
+example : answer facts 1 found .nominal 10 = .bounded := by decide
+/-- From the actual release it is shorter, as the jitter of 3 is not in it. -/
+example : answer facts 1 found .actual 7 = .bounded := by decide
+example : answer facts 1 found .actual 6 = .not_shown := by decide
 /-- A bound one too small. -/
-example : answer facts 1 found 9 = .not_shown := by decide
+example : answer facts 1 found .nominal 9 = .not_shown := by decide
 /-- A start before what is ahead of it is done. -/
-example : answer facts 1 ⟨3, 10, [4, 7], [7, 10]⟩ 10 = .not_shown := by decide
+example : answer facts 1 ⟨3, 10, [4, 7], [7, 10]⟩ .nominal 10 = .not_shown := by decide
 /-- A second job left out. -/
-example : answer facts 1 ⟨3, 10, [5], [7]⟩ 10 = .not_shown := by decide
+example : answer facts 1 ⟨3, 10, [5], [7]⟩ .nominal 10 = .not_shown := by decide
 /-- Larger numbers than needed pass, with a larger bound. -/
-example : answer facts 1 ⟨4, 12, [7, 9], [10, 12]⟩ 13 = .bounded := by decide
+example : answer facts 1 ⟨4, 12, [7, 9], [10, 12]⟩ .nominal 13 = .bounded := by decide
 
 /-- A callback of the same level that may wait one more pass, here one less
 urgent, leaves the level without an answer. -/
-example : answer { facts with waits := fun i => some (i = 2) } 1 found 10 =
+example : answer { facts with waits := fun i => some (i = 2) } 1 found .nominal 10 =
     .unanalysable .extra_pass := by decide
 /-- Not the other levels: task 0 is alone on its own. -/
-example : answer { facts with waits := fun i => some (i = 2) } 0 ⟨0, 1, [0], [1]⟩ 1 = .bounded := by
+example : answer { facts with waits := fun i => some (i = 2) } 0 ⟨0, 1, [0], [1]⟩ .nominal 1 = .bounded := by
   decide
 /-- And a callback alone on its level waits for no other. -/
-example : answer { facts with waits := fun i => some (i = 0) } 0 ⟨0, 1, [0], [1]⟩ 1 = .bounded := by
+example : answer { facts with waits := fun i => some (i = 0) } 0 ⟨0, 1, [0], [1]⟩ .nominal 1 = .bounded := by
   decide
 /-- A premise nobody states counts as broken. -/
-example : answer { facts with locks := none } 1 found 10 = .unanalysable .lock := by decide
+example : answer { facts with locks := none } 1 found .nominal 10 = .unanalysable .lock := by decide
 
 /-- The premises can hold: the run of `Rta/Response.lean`. -/
 example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
