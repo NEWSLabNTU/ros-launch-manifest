@@ -94,8 +94,9 @@ Service   = Direct | KernelServer { q, p } | ExecutorServer { q, p }
 Core      { tasks, level_order: [FixedPriority | Edf],
             inside_level: [RankOrder | Unordered], interferers: Option<[Term]>,
             overhead_per_release: Option<µs> }
-Outcome   = Meets { r } | Misses { r: Option, why } | Unanalysable { reason }
-Verdict   { task, outcome, gaps: [reason], terms: [Term] }   # terms: what made R, for `why`
+Outcome   = Meets { r } | Misses { r: Option, why } | Unbounded { missing: [fact] }
+          | Unanalysable { reason }
+Verdict   { task, outcome, terms: [Term] }   # terms: what made R, for `why`
 ```
 
 Changes from the nano-ros copy, so that it serves both runtimes:
@@ -107,9 +108,10 @@ Changes from the nano-ros copy, so that it serves both runtimes:
   derived (section 5).
 - **`inside_level` is new.** nano-ros's copy has only `RankOrder`; `Unordered` is added for play_launch's
   builder, so it does not have to encode an executor as equal ranks by hand.
-- **Absent never means zero.** A missing C, release or deadline makes the verdict unanalysable. A missing
-  platform term becomes a premise of kind `Absent` on the verdict, which no consumer accepts by default
-  (section 5).
+- **Absent never means zero.** A missing C, release, deadline or platform term makes the verdict `Unbounded`,
+  naming each missing fact (section 5). `Unanalysable` is for a system no implemented analysis covers, where
+  no stated fact would help. nano-ros's copy does not follow this yet: a missing backend or kernel term leaves
+  a `Meets` with a `gaps` list, which its chain pass then holds back. It changes when the code moves.
 - **One core per call.** Global multi-CPU analysis stays out (host-model §2 and §7 question 4). A
   multi-core image is several `Core`s plus the chain composition across them.
 
@@ -123,7 +125,7 @@ The arithmetic needs a platform's contribution in one shape:
 ```text
 Term     { name, kind: Interferer { c, arrival } | Blocking { b } | Jitter { j } | Overhead { per_release },
            above_level: Option<level>, premise }
-Premise  { kind: Stated | Configured | Measured { run, load } | Absent { reason }, origin }
+Premise  { kind: Stated | Configured | Measured { run, load }, origin }
 ```
 
 Where the facts come from is each realizer's business:
@@ -156,11 +158,12 @@ passed through opaquely was considered and rejected, because it would put a reco
    own level. Proposed: no new `BudgetLevel`. A `Bound` carries the list of premise kinds it rests on, and
    a consumer (an integrity profile, a safety image) states which kinds it accepts. "Proved on stated
    premises only" and "proved on measured premises" are then a filter, not two levels.
-2. **The gapped outcome.** A verdict computed with a platform term missing is not a proof. It is
-   represented as a `Bound` resting on a premise of kind `Absent { reason }`, which every consumer's filter
-   rejects by default. That is one mechanism (item 1) rather than two. `BudgetLevel::Unsupervised` keeps
-   its meaning ("a measured budget nothing supervises"), and `BudgetLevel::from` keeps mapping
-   `source: analysed` to `Bound`. An `Unanalysable` verdict carries no `BudgetLevel` at all.
+2. **The gapped outcome.** When a fact the analysis needs is missing, there is no bound. The verdict is
+   `Unbounded` and names every missing fact, whether it is a cost, a release or a platform term. No premise
+   kind stands for a missing fact, so a `Bound` cannot rest on one. `BudgetLevel::Unsupervised` keeps its
+   meaning ("a measured budget nothing supervises"), and `BudgetLevel::from` keeps mapping
+   `source: analysed` to `Bound`. An `Unbounded` or `Unanalysable` verdict carries no `BudgetLevel` at all.
+   (Revised 2026-12-21 to match [proof-plan.md](proof-plan.md) sections 1 and 3; see History.)
 
 nano-ros's `Evidence` (`Declared | Tested | Measured`) maps onto `SourceKind` for costs
 (`Requirement | Measured`, with `Tested` as `Measured` plus the test's identity). It is retired once the
@@ -227,7 +230,8 @@ RTOS kernel servers.
 ## 10. Questions for the sign-off
 
 1. **Where `PosixHost` lives.** Proposed: play_launch, with the `Term`s in the model (section 4).
-2. **Premises on a `Bound`** instead of a new `BudgetLevel`, with a gap as an `Absent` premise.
+2. **Premises on a `Bound`** instead of a new `BudgetLevel`, with a gap as an `Absent` premise. (The second
+   half was replaced on 2026-12-21: a gap makes the verdict `Unbounded`, section 5.)
    Proposed: yes (section 5).
 3. **Canonical spelling in `acknowledged:`:** the kebab id with a numeric alias. Proposed: yes (section 6).
 4. **The `interferers` rename** of nano-ros's `backend` in `sched::rta`. Proposed: yes (section 3).
@@ -262,8 +266,8 @@ Protocol  = SameLevel | Ceiling | MrsP | Inheritance | None
 | `Inheritance` | a third-party lock using priority inheritance | the chain of nested sections; unanalysable when nesting is unbounded |
 | `None` | none | no bound: every verdict that depends on it is `Unanalysable` |
 
-A `hold` that is absent is an `Absent` premise (section 5), never zero. The verdict's `terms` list one term per
-resource that contributed, so the explanation names the lock.
+A `hold` that is absent makes every verdict that needs it `Unbounded`, naming it (section 5); it is never
+zero. The verdict's `terms` list one term per resource that contributed, so the explanation names the lock.
 
 Each protocol's premise is checked by the realizer that states the resource, as section 4 has each realizer
 produce its own terms. The protocol's definition fixes only the blocking term. For example, a Linux
@@ -284,10 +288,10 @@ today's exclusive-group rule, and `Ceiling` is the executor's own ceiling for a 
 
 **A lock a realizer cannot see.** A realizer that cannot observe a library's internal locks (play_launch
 intercepts rcl publish and take, not mutexes; nano-ros has not yet inventoried its RMWs' locks) does not list
-them as resources. It states one `Absent` premise on each affected verdict instead, naming the library:
-"internal locks of <library> not modelled". Consumers reject an `Absent` premise by default (section 5), so the
-verdict stays honest. Both realizers state the omission this way, so neither lists a lock the other leaves
-out. Until a realizer measures those locks, every verdict that crosses such a library carries that premise.
+them as resources. It names one missing fact on each affected verdict instead: "internal locks of <library>
+not modelled". The verdict is then `Unbounded` (section 5), so it stays honest. Both realizers state the
+omission this way, so neither lists a lock the other leaves out. Until a realizer measures those locks, every
+verdict that crosses such a library is `Unbounded`.
 
 ### 11.2 Clusters instead of one core per call
 
@@ -321,8 +325,9 @@ affinity on nano-ros's side; cpusets and `isolcpus` on play_launch's.
 8. **Clusters replace "one core per call"**, with a multi-core cluster unanalysable until a sound analysis for
    its policy is implemented. Proposed: yes.
 9. **Where a lock's hold time comes from.** For an RMW library's internal mutex, each realizer measures its own
-   backend; rlm carries only the term and its premise. A lock a realizer cannot see is one `Absent` premise per
-   verdict, not a listed resource (11.1). Proposed: yes, as section 4 does for platform terms.
+   backend; rlm carries only the term and its premise. A lock a realizer cannot see is one missing fact per
+   verdict, not a listed resource (11.1; worded as an `Absent` premise until 2026-12-21). Proposed: yes, as
+   section 4 does for platform terms.
 
 ## 12. Revision: the analysis engine moves to play_launch (proposed by nano-ros, 2026-12-19)
 
@@ -409,3 +414,8 @@ play_launch's library and on rlm. Nothing in rlm depends on either realizer.
   condition that the analysis library lives in play_launch's ROS-free layer-2 workspace
   (`src/ros-launch-resolve/`), recorded in section 12.1. nano-ros's sign-off is the user's ruling of the same
   day in the nano-ros session. Section 12 is now agreed by both realizers.
+- 2026-12-21: a missing fact makes the verdict `Unbounded`, naming each one, instead of a `Bound` resting on an
+  `Absent` premise. This replaces the second half of question 2, and question 9's wording, with the rule of
+  [proof-plan.md](proof-plan.md) (2026-12-19). Approved by the user in the nano-ros session. play 118 checked
+  that play_launch has no such premise and relies on none. nano-ros's `Meets` with `gaps` has to change with
+  it (section 3).
