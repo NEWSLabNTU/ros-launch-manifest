@@ -16,9 +16,10 @@ The premises are kept apart, so that a result can name each one it rests on:
 | `RouteKeys` | each path and timer behaves as its keys say | yes |
 | `HopsDeliver` | what reflects the change is not lost, and arrives in time | the time only |
 | `TimersStarted` | each timer ticks within a period of the change | no |
-| `OrderKept` | nothing older overtakes it on the way to a cache | no |
+| `NoOtherWriter` | nothing off the route has a part in what reaches a cache | the publishers only |
+| `OrderKept` | no path or hop on the way to a cache swaps two messages | no |
 
-`OrderKept` asks nothing of a route without timers, nor of the part of a
+The last two are apart because a user repairs them differently. Both ask nothing of a route without timers, nor of the part of a
 route after its last timer.
 
 Not here: chains whose routes meet (theorem 3), which need the `sync:` keys.
@@ -66,15 +67,20 @@ def hasTimer : Leg → List (Nat × Leg) → Bool
   | l, [] => l.isTimer
   | l, (_, l') :: r => l.isTimer || hasTimer l' r
 
-/-- Each leg and hop before a timer keeps the order. -/
-def HopsOrdered (σ : Trace) (New : MsgId → Prop) : Leg → List (Nat × Leg) → Prop
+/-- A property of each leg and the hop after it, up to the last timer. -/
+def BeforeTimers (p : Leg → Leg → Prop) : Leg → List (Nat × Leg) → Prop
   | _, [] => True
-  | l, (_, l') :: r => (hasTimer l' r = true → Ordered σ New l l') ∧ HopsOrdered σ New l' r
+  | l, (_, l') :: r => (hasTimer l' r = true → p l l') ∧ BeforeTimers p l' r
 
-/-- Nothing older overtakes the change before the route's last timer: neither
-where the change comes in, nor on the way. -/
+/-- Before the route's last timer, nothing off the route has a part in what
+is taken. -/
+def NoOtherWriter (σ : Trace) (New : MsgId → Prop) : Leg → List (Nat × Leg) → Prop :=
+  BeforeTimers (Alone σ New)
+
+/-- Before the route's last timer the order is kept: where the change comes
+in, and on every path and hop. -/
 def OrderKept (σ : Trace) (New : MsgId → Prop) (l : Leg) (r : List (Nat × Leg)) : Prop :=
-  (hasTimer l r = true → Keeps σ New l.node l.ep) ∧ HopsOrdered σ New l r
+  (hasTimer l r = true → Keeps σ New l.node l.ep) ∧ BeforeTimers (Ordered σ) l r
 
 theorem Leg.holds_of {σ : Trace} {New : MsgId → Prop} {l : Leg} (hk : l.Keys σ)
     (hs : l.Started σ New) (hord : l.isTimer = true → Keeps σ New l.node l.ep) : l.Holds σ New := by
@@ -91,7 +97,8 @@ theorem Leg.holds_of {σ : Trace} {New : MsgId → Prop} {l : Leg} (hk : l.Keys 
 /-- The named premises give what `route_output` asks for. -/
 theorem routeHolds_of {σ : Trace} {New : MsgId → Prop} (hc : σ.Causal) {l : Leg}
     {r : List (Nat × Leg)} (hk : RouteKeys σ l r) (hd : HopsDeliver σ New l r)
-    (hs : TimersStarted σ New l r) (ho : OrderKept σ New l r) : RouteHolds σ New l r := by
+    (hs : TimersStarted σ New l r) (ha : NoOtherWriter σ New l r) (ho : OrderKept σ New l r) :
+    RouteHolds σ New l r := by
   induction r generalizing l with
   | nil => exact Leg.holds_of hk hs ho.1
   | cons p r ih =>
@@ -100,8 +107,8 @@ theorem routeHolds_of {σ : Trace} {New : MsgId → Prop} (hc : σ.Causal) {l : 
     have hl : l.isTimer = true → Keeps σ New l.node l.ep := fun h =>
       hentry (by simp [hasTimer, h])
     have hl' : hasTimer l' r = true → Keeps σ New l'.node l'.ep := fun h =>
-      (hentry (by simp [hasTimer, h])).next hc (hhop h)
-    exact ⟨Leg.holds_of hk.1 hs.1 hl, hd.1, ih hk.2 hd.2 hs.2 ⟨hl', hrest⟩⟩
+      (hentry (by simp [hasTimer, h])).next hc (ha.1 h) (hhop h)
+    exact ⟨Leg.holds_of hk.1 hs.1 hl, hd.1, ih hk.2 hd.2 hs.2 ha.2 ⟨hl', hrest⟩⟩
 
 /-! ## The checks -/
 
@@ -136,7 +143,7 @@ last path by `t + B`. -/
 theorem certified_route {σ : Trace} {New : MsgId → Prop} {l : Leg} {r : List (Nat × Leg)}
     {stated : ι → Option Nat} {is : List ι} {B : Nat} (hwf : σ.WellFormed)
     (keys : RouteKeys σ l r) (deliver : HopsDeliver σ New l r) (started : TimersStarted σ New l r)
-    (order : OrderKept σ New l r) (labels : Labels stated is l r)
+    (alone : NoOtherWriter σ New l r) (order : OrderKept σ New l r) (labels : Labels stated is l r)
     (check : seriesCheck stated B is = true) {i : Nat} {m : MsgId} {t : Nat}
     (take : σ.Has (.take l.node l.ep i m) t) (new : Reflects σ New m) :
     ∃ a m' t', σ.Has (.emit (lastLeg l r).node (lastLeg l r).path a (lastLeg l r).out m') t' ∧
@@ -145,7 +152,7 @@ theorem certified_route {σ : Trace} {New : MsgId → Prop} {l : Leg} {r : List 
   rw [total_of_labels labels] at hs
   obtain rfl := Option.some.inj hs
   obtain ⟨a, m', t', he, hm', h₁, h₂⟩ :=
-    route_output (routeHolds_of hwf.2.2 keys deliver started order) take new
+    route_output (routeHolds_of hwf.2.2 keys deliver started alone order) take new
   exact ⟨a, m', t', he, hm', h₁, Nat.le_trans h₂ (Nat.add_le_add_left hle t)⟩
 
 /-- The same from the graph form, for any route of the graph: the claims at
@@ -153,13 +160,13 @@ its two ends differ by at least what the run takes. -/
 theorem certified_graph_route {σ : Trace} {New : MsgId → Prop} {l : Leg} {r : List (Nat × Leg)}
     {stated : ι → Option Nat} {is : List ι} {edges : List (Edge ι)} {value : Nat → Nat} {u v : Nat}
     (hwf : σ.WellFormed) (keys : RouteKeys σ l r) (deliver : HopsDeliver σ New l r)
-    (started : TimersStarted σ New l r) (order : OrderKept σ New l r) (labels : Labels stated is l r)
-    (check : graphCheck stated edges value = true) (route : IsRoute edges u is v) {i : Nat}
+    (started : TimersStarted σ New l r) (alone : NoOtherWriter σ New l r) (order : OrderKept σ New l r)
+    (labels : Labels stated is l r) (check : graphCheck stated edges value = true) (route : IsRoute edges u is v) {i : Nat}
     {m : MsgId} {t : Nat} (take : σ.Has (.take l.node l.ep i m) t) (new : Reflects σ New m) :
     ∃ a m' t', σ.Has (.emit (lastLeg l r).node (lastLeg l r).path a (lastLeg l r).out m') t' ∧
       Reflects σ New m' ∧ t ≤ t' ∧ t' + value u ≤ t + value v := by
   obtain ⟨s, hs, hle⟩ := graphCheck_total check route
-  obtain ⟨a, m', t', he, hm', h₁, h₂⟩ := certified_route hwf keys deliver started order labels
+  obtain ⟨a, m', t', he, hm', h₁, h₂⟩ := certified_route hwf keys deliver started alone order labels
     (seriesCheck_iff.mpr ⟨s, hs, Nat.le_refl s⟩) take new
   exact ⟨a, m', t', he, hm', h₁, Nat.le_trans (Nat.add_le_add_right h₂ _) (by omega)⟩
 
@@ -268,31 +275,32 @@ theorem fresh_deliver : HopsDeliver fresh (· = 0) front [(0, loop)] := by
 theorem fresh_started : TimersStarted fresh (· = 0) front [(0, loop)] :=
   ⟨trivial, fun _ _ _ _ _ => ⟨0, 0, fresh_tick.mpr ⟨rfl, rfl, rfl⟩, Nat.zero_le _⟩⟩
 
-theorem fresh_order : OrderKept fresh (· = 0) front [(0, loop)] := by
+theorem fresh_alone_order :
+    NoOtherWriter fresh (· = 0) front [(0, loop)] ∧ OrderKept fresh (· = 0) front [(0, loop)] := by
   have emits : ∀ {a m t}, fresh.Has (.emit front.node front.path a front.out m) t → a = 0 ∧ m = 1 ∧ t = 0 := by
     intro a m t he
     rcases fresh_emit.mp he with ⟨_, _, h₁, _, h₂, h₃⟩ | ⟨h, _⟩
     · exact ⟨h₁, h₂, h₃⟩
     · exact absurd h (by decide)
-  refine ⟨fun _ W i m t i' m' t' _ _ ht' _ _ => ?_, fun _ => ⟨fun a E i m t hr => ?_, fun a m t he h => ?_,
-    fun a m u a' m' u' he he' _ i m₁ v t hr ht _ => ?_, fun i m t ht => ?_, fun a m u a' m' u' he he' _ _ _ _ _ _ _ => ?_⟩,
-    trivial⟩
-  · rcases fresh_take.mp ht' with ⟨_, _, _, rfl, _⟩ | ⟨h, _⟩
-    · exact ⟨0, rfl, .refl⟩
-    · exact absurd h (by decide)
+  refine ⟨⟨fun _ => ⟨fun a E i m t hr => ?_, fun a m t he h => ?_, fun i m t ht => ?_⟩, trivial⟩,
+    fun _ W i m t i' m' t' _ _ ht' _ _ => ?_, fun _ => ⟨fun a m u a' m' u' he he' _ i m₁ v t hr ht _ => ?_,
+    fun a m u a' m' u' he he' _ _ _ _ _ _ _ => ?_⟩, trivial⟩
   · rcases fresh_read.mp hr with ⟨_, _, _, h, _⟩ | ⟨h, _⟩
     · exact h
     · exact absurd h (by decide)
   · obtain ⟨_, rfl, _⟩ := emits he
     exact absurd h (by decide)
+  · rcases fresh_take.mp ht with ⟨h, _⟩ | ⟨_, _, _, rfl, rfl⟩
+    · exact absurd h (by decide)
+    · exact ⟨0, 0, fresh_emit.mpr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩)⟩
+  · rcases fresh_take.mp ht' with ⟨_, _, _, rfl, _⟩ | ⟨h, _⟩
+    · exact ⟨0, rfl, .refl⟩
+    · exact absurd h (by decide)
   · obtain ⟨rfl, _, rfl⟩ := emits he
     obtain ⟨rfl, _, rfl⟩ := emits he'
     rcases fresh_read.mp hr with ⟨_, _, _, _, _, _, rfl⟩ | ⟨h, _⟩
     · exact ⟨i, m₁, _, t, hr, Nat.le_refl _, ht, Nat.le_refl _⟩
     · exact absurd h (by decide)
-  · rcases fresh_take.mp ht with ⟨h, _⟩ | ⟨_, _, _, rfl, rfl⟩
-    · exact absurd h (by decide)
-    · exact ⟨0, 0, fresh_emit.mpr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩)⟩
   · obtain ⟨_, _, rfl⟩ := emits he
     exact Nat.zero_le _
 
@@ -348,10 +356,10 @@ theorem fresh_wellFormed : fresh.WellFormed := by
 route, so the theorem is not empty. Its claim of 10 passes the check. -/
 theorem premises_can_hold :
     fresh.WellFormed ∧ RouteKeys fresh front [(0, loop)] ∧ HopsDeliver fresh (· = 0) front [(0, loop)] ∧
-      TimersStarted fresh (· = 0) front [(0, loop)] ∧ OrderKept fresh (· = 0) front [(0, loop)] ∧
-      Labels some [0, 0, 10] front [(0, loop)] ∧ seriesCheck some 10 [0, 0, 10] = true ∧
+      TimersStarted fresh (· = 0) front [(0, loop)] ∧ NoOtherWriter fresh (· = 0) front [(0, loop)] ∧
+      OrderKept fresh (· = 0) front [(0, loop)] ∧ Labels some [0, 0, 10] front [(0, loop)] ∧ seriesCheck some 10 [0, 0, 10] = true ∧
       fresh.Has (.take front.node front.ep 0 0) 0 :=
-  ⟨fresh_wellFormed, fresh_keys, fresh_deliver, fresh_started, fresh_order, ⟨rfl, rfl, rfl⟩, by decide,
+  ⟨fresh_wellFormed, fresh_keys, fresh_deliver, fresh_started, fresh_alone_order.1, fresh_alone_order.2, ⟨rfl, rfl, rfl⟩, by decide,
     fresh_take.mpr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl⟩)⟩
 
 end Example
