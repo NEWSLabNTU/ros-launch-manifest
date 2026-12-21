@@ -23,6 +23,11 @@ finding, filed and fixed in the prose:
 * the publisher in `pub`: 2.1 wrote `pub(T, m, t)`, but 4.3 judges
   `source_latency`, `min_rate`, `max_rate` and two fault classes per
   publisher (#49).
+* `tick`, `release`, `read` and `emit`: 4.3's node-path `max_latency` runs
+  from "the release" of "every activation of P" to "the publish reflecting
+  it", and a chain's asks which output reflects a change. No event said that
+  an activation exists, what it used or what it published. `start` and
+  `end` bound a callback's execution, which is something else (#69).
 * `create`: 4.3's `max_outage`, `availability`, `outages` and `lossless`
   start their clock "when the subscription is created", an instant 2.1 gives
   no event for (#42).
@@ -40,6 +45,7 @@ abbrev TopicName := String
 abbrev CallbackName := String
 abbrev ModeName := String
 abbrev HazardName := String
+abbrev PathName := String
 
 /-- A message's identity. One publish is one message: `WellFormed` asks that
 each identity is published at most once. -/
@@ -66,6 +72,21 @@ inductive Event where
   | start (node : NodeName) (cb : CallbackName)
   /-- `end(N, cb, t)`: the callback ends. -/
   | finish (node : NodeName) (cb : CallbackName)
+  /-- `tick(N, P, k, t)`: nominal release `k` of the timer that triggers path
+  `P` of node `N`. The release itself may come later, by the timer's
+  jitter. -/
+  | tick (node : NodeName) (path : PathName) (k : Nat)
+  /-- `release(N, P, a, t)`: activation `a` of path `P` of node `N` is
+  released: for an input trigger the take of the triggering message, for a
+  timer the instant tick `a` is released. -/
+  | release (node : NodeName) (path : PathName) (act : Nat)
+  /-- `read(N, P, a, E, i, m, t)`: activation `a` uses `m`, which `N` took
+  from instance `i` of its subscriber `E`, as the trigger or from a cache. -/
+  | read (node : NodeName) (path : PathName) (act : Nat) (ep : EndpointName) (inst : Nat)
+      (msg : MsgId)
+  /-- `emit(N, P, a, E, m, t)`: the publish of `m` by publisher `E` of node
+  `N` is activation `a`'s. -/
+  | emit (node : NodeName) (path : PathName) (act : Nat) (ep : EndpointName) (msg : MsgId)
   /-- `mode(M, t)`: the system enters mode `M`. -/
   | mode (m : ModeName)
   /-- `fault(h, t)`: hazard `h`'s fault occurs. -/
@@ -105,9 +126,47 @@ distinct instants (#61), so the mode after any instant is determined. -/
 def OneModePerInstant (σ : Trace) : Prop :=
   ∀ M M' t, σ.Has (.mode M) t → σ.Has (.mode M') t → M = M'
 
+/-- What makes an activation one: it is released once; what it reads its
+node has already taken, and it reads and publishes only after its release;
+its `emit` is a publish by its own node at that instant; and a message is
+published by one activation. So causes come before effects. -/
+def Causal (σ : Trace) : Prop :=
+  (∀ N P a t₁ t₂, σ.Has (.release N P a) t₁ → σ.Has (.release N P a) t₂ → t₁ = t₂) ∧
+  (∀ N P a E i m t, σ.Has (.read N P a E i m) t →
+    (∃ r, r ≤ t ∧ σ.Has (.release N P a) r) ∧ ∃ t', t' ≤ t ∧ σ.Has (.take N E i m) t') ∧
+  (∀ N P a E m t, σ.Has (.emit N P a E m) t →
+    (∃ r, r ≤ t ∧ σ.Has (.release N P a) r) ∧ ∃ T s, σ.Has (.pub N E T m s) t) ∧
+  (∀ N₁ P₁ a₁ E₁ N₂ P₂ a₂ E₂ m t₁ t₂, σ.Has (.emit N₁ P₁ a₁ E₁ m) t₁ →
+    σ.Has (.emit N₂ P₂ a₂ E₂ m) t₂ → N₁ = N₂ ∧ P₁ = P₂ ∧ a₁ = a₂)
+
+/-- A run without activation events is causal. -/
+theorem causal_of_none {σ : Trace} (hr : ∀ N P a t, ¬ σ.Has (.release N P a) t)
+    (hu : ∀ N P a E i m t, ¬ σ.Has (.read N P a E i m) t)
+    (he : ∀ N P a E m t, ¬ σ.Has (.emit N P a E m) t) : σ.Causal :=
+  ⟨fun _ _ _ _ _ h => (hr _ _ _ _ h).elim, fun _ _ _ _ _ _ _ h => (hu _ _ _ _ _ _ _ h).elim,
+    fun _ _ _ _ _ _ h => (he _ _ _ _ _ _ h).elim,
+    fun _ _ _ _ _ _ _ _ _ _ _ h => (he _ _ _ _ _ _ h).elim⟩
+
 /-- The well-formedness every definition relies on. -/
 def WellFormed (σ : Trace) : Prop :=
-  σ.OnePublishPerMessage ∧ σ.OneModePerInstant
+  σ.OnePublishPerMessage ∧ σ.OneModePerInstant ∧ σ.Causal
+
+/-- `m'` was made from `m` in one step: the activation that published `m'`
+used `m`, taken as its trigger or read from a cache before the publish. -/
+def MadeFrom (σ : Trace) (m m' : MsgId) : Prop :=
+  ∃ N P a E i E' t t', σ.Has (.read N P a E i m) t ∧ σ.Has (.emit N P a E' m') t' ∧ t ≤ t'
+
+/-- `m'` carries `m`: it is `m`, or was made from a message that carries it.
+composition-proofs.md A3, for one message. -/
+inductive Carries (σ : Trace) (m : MsgId) : MsgId → Prop where
+  | refl : Carries σ m m
+  | step {m₁ m₂ : MsgId} : Carries σ m m₁ → σ.MadeFrom m₁ m₂ → Carries σ m m₂
+
+theorem Carries.trans {σ : Trace} {m₁ m₂ m₃ : MsgId} (h : σ.Carries m₁ m₂) (h' : σ.Carries m₂ m₃) :
+    σ.Carries m₁ m₃ := by
+  induction h' with
+  | refl => exact h
+  | step _ hs ih => exact .step ih hs
 
 /-- `publish(m)` of 4.3, as a relation: `m`'s publication instant is `t`. A
 relation rather than a function, because a trace that never publishes `m`
@@ -124,6 +183,15 @@ theorem publishTime_unique {σ : Trace} (wf : σ.WellFormed) {m : MsgId} {t₁ t
   obtain ⟨T₁, s₁, p₁⟩ := h₁
   obtain ⟨T₂, s₂, p₂⟩ := h₂
   exact (wf.1 T₁ T₂ m s₁ s₂ t₁ t₂ p₁ p₂).2.2
+
+/-- A cause comes first: what `m'` was made from was taken by the node
+before the node published `m'`. -/
+theorem MadeFrom.taken_before {σ : Trace} (hc : σ.Causal) {m m' : MsgId} (h : σ.MadeFrom m m') :
+    ∃ N E i E' T s t t', σ.Has (.take N E i m) t ∧ σ.Has (.pub N E' T m' s) t' ∧ t ≤ t' := by
+  obtain ⟨N, P, a, E, i, E', t, t', hr, he, hle⟩ := h
+  obtain ⟨_, t₀, h₀, ht⟩ := hc.2.1 N P a E i m t hr
+  obtain ⟨_, T, s, hp⟩ := hc.2.2.1 N P a E' m' t' he
+  exact ⟨N, E, i, E', T, s, t₀, t', ht, hp, Nat.le_trans h₀ hle⟩
 
 end Trace
 

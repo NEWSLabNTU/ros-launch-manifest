@@ -189,7 +189,8 @@ theorem chain_wellFormed (P : Nat) : (chain P).WellFormed := by
       exact ⟨rfl, k, ht, Or.inl ⟨rfl, hm⟩⟩
     · obtain ⟨⟨_, _, rfl, rfl, rfl⟩, rfl⟩ := h
       exact ⟨rfl, k, ht, Or.inr ⟨rfl, hm⟩⟩
-  refine ⟨fun T₁ T₂ m s₁ s₂ t₁ t₂ h₁ h₂ => ?_, fun M M' t h _ => ?_⟩
+  refine ⟨fun T₁ T₂ m s₁ s₂ t₁ t₂ h₁ h₂ => ?_, fun M M' t h _ => ?_,
+    Trace.causal_of_none (fun _ _ _ _ h => ?_) (fun _ _ _ _ _ _ _ h => ?_) (fun _ _ _ _ _ _ h => ?_)⟩
   · obtain ⟨rfl, k₁, ht₁, c₁⟩ := pubs _ _ _ _ h₁
     obtain ⟨rfl, k₂, ht₂, c₂⟩ := pubs _ _ _ _ h₂
     have even : ∀ n k k' : Nat, n = 2 * k → n = 2 * k' → k = k' := by omega
@@ -202,7 +203,7 @@ theorem chain_wellFormed (P : Nat) : (chain P).WellFormed := by
     · exact absurd e₁ (mixed _ _ _ e₂)
     · obtain rfl := odd _ _ _ e₁ e₂
       exact ⟨rfl, ht₁.trans ht₂.symm, ht₁.trans ht₂.symm⟩
-  · rcases h with (h | ⟨_, _, _, h⟩ | ⟨_, _, _, _, h⟩) | (h | ⟨_, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> simp at h
+  all_goals rcases h with (h | ⟨_, _, _, h⟩ | ⟨_, _, _, _, h⟩) | (h | ⟨_, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> simp at h
 
 /-- **So the end meets no `max_outage` at all**, however large the bound, the
 on-time test or the discovery allowance. -/

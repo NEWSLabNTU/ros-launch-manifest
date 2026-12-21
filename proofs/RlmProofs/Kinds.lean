@@ -3,6 +3,7 @@ import RlmProofs.Keys.Outage
 import RlmProofs.Keys.Loss
 import RlmProofs.Keys.Endpoint
 import RlmProofs.Keys.Rates
+import RlmProofs.Keys.Paths
 import RlmProofs.Keys.Safety
 
 /-!
@@ -123,6 +124,10 @@ inductive Fact where
   | sourceLatency (node : NodeName) (ep : EndpointName) (bound : Duration)
   /-- `count` and `created` on endpoint `E` of node `N`. -/
   | endpointCount (node : NodeName) (ep : EndpointName) (count : Nat) (created : Created)
+  /-- A timer path's release jitter on this target (`measured.timers`). -/
+  | timerJitter (node : NodeName) (path : PathName) (jitter : Duration)
+  /-- `paths.reads`: path `P` reads the sampled subscription `E`. -/
+  | reads (node : NodeName) (path : PathName) (ep : EndpointName)
   deriving Repr, DecidableEq
 
 /-- Which fact, without its value: what an analysis asks for, and what a gap
@@ -130,6 +135,8 @@ report names. One constructor per `Fact` constructor. -/
 inductive FactKey where
   | sourceLatency (node : NodeName) (ep : EndpointName)
   | endpointCount (node : NodeName) (ep : EndpointName)
+  | timerJitter (node : NodeName) (path : PathName)
+  | reads (node : NodeName) (path : PathName) (ep : EndpointName)
   deriving Repr, DecidableEq
 
 /-- A Design value: a choice made to reach the goals. A theorem assumes what
@@ -148,6 +155,11 @@ inductive Design where
   /-- The launch file starts node `N`: its executor spins at some point.
   When it spins is a startup transient (proof plan P12), not this key. -/
   | nodeSpins (node : NodeName)
+  /-- `trigger.timer.period` on path `P`. The phase is not stated, so some
+  phase holds. -/
+  | timerPeriod (node : NodeName) (path : PathName) (period : Duration)
+  /-- `trigger.input` on path `P`, without `sync:`. -/
+  | inputTriggered (node : NodeName) (path : PathName) (ins : List EndpointName)
   deriving Repr, DecidableEq
 
 /-- A Requirement: the user's goal, a property every admissible run must
@@ -181,6 +193,8 @@ inductive Requirement where
   /-- `fault_reaction.within` for hazard `H`: each detecting subscriber
   `(node, endpoint)` that states `fault_reaction`, with its own bound. -/
   | reactionWithin (hazard : HazardName) (withins : List (NodeName × EndpointName × Duration))
+  /-- `paths.<p>.max_latency` on a node path, over its outputs. -/
+  | pathLatency (node : NodeName) (path : PathName) (outs : List EndpointName) (bound : Duration)
   deriving Repr, DecidableEq
 
 /-- The modes listed: the predicate the outage-type keys accrue in. -/
@@ -202,11 +216,15 @@ namespace Fact
 def key : Fact → FactKey
   | .sourceLatency N E _ => .sourceLatency N E
   | .endpointCount N E _ _ => .endpointCount N E
+  | .timerJitter N P _ => .timerJitter N P
+  | .reads N P E => .reads N P E
 
 /-- The fact's meaning over a whole run (4.3). -/
 def Holds : Fact → Trace → Prop
   | .sourceLatency N E b, σ => SourceLatency σ N E b
   | .endpointCount N E c cr, σ => EndpointCount σ N E c cr
+  | .timerJitter N P J, σ => ∀ h, TimerJitter σ N P J h
+  | .reads N P E, σ => ReadsLatest σ N P E
 
 end Fact
 
@@ -219,6 +237,8 @@ def Realised : Design → Trace → Prop
   | .maxRatePub N E n d, σ => MaxRatePub σ N E n d
   | .dwell M mn mx, σ => ∀ h, Dwell σ M mn mx h
   | .nodeSpins N, σ => ∃ s, σ.Has (.spin N) s
+  | .timerPeriod N P T, σ => ∃ φ, ∀ h, TimerPeriod σ N P T φ h
+  | .inputTriggered N P ins, σ => InputTriggered σ N P ins
 
 end Design
 
@@ -236,6 +256,7 @@ def Holds : Requirement → Trace → Prop
   | .maxRateSub N E n d, σ => MaxRateSub σ N E n d
   | .ftti H f s, σ => ∀ h, Ftti σ H f s h
   | .reactionWithin H ws, σ => ∀ h, ReactionWithin σ H (withinIn ws) h
+  | .pathLatency N P outs L, σ => ∀ h, PathLatency σ N P outs L h
 
 end Requirement
 
@@ -253,7 +274,8 @@ structure Obligations where
 namespace Obligations
 
 /-- What a run must satisfy for the theorem's premises: it is well-formed
-(one publish per message, one mode entry per instant), it enters only the
+(one publish per message, one mode entry per instant, no effect before its
+cause), it enters only the
 contract's own levels, its facts hold and its designs are realised. The
 levels matter as much: a run that entered a mode in no key's list would stop
 every outage clock for good and meet every `max_outage`. Well-formedness is what makes every whole-run

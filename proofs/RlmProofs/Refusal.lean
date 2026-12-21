@@ -161,22 +161,26 @@ def zeroOutage : Rule ZeroOutage Unit where
     -- no on-time take ever: it would open a gap already 1 ns long
     have never : ∀ x, ¬ Keys.OnTimeTakeAt σ z.node z.ep 0 z.maxLatency x := by
       intro x hx
-      obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2 (x + 1)
+      obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2.1 (x + 1)
       have hgap := (hout (x + 1) tl hinit hof).2 0 x (x + 1) (Nat.le_succ x) hx (Nat.le_succ x)
         ⟨Nat.le_refl _, Or.inl rfl⟩
         (fun t h₁ h₂ => (Nat.not_lt.mpr (Nat.le_of_lt_succ h₂) h₁).elim)
       rw [hall _ tl hinit hof, hzero, Nat.add_sub_cancel_left] at hgap
       exact Nat.not_succ_le_zero 0 hgap
     -- so the first gap outgrows the allowance
-    obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2 (c + (z.allowance.getD 0 + 1))
+    obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2.1 (c + (z.allowance.getD 0 + 1))
     have hgap := (hout _ tl hinit hof).1 0 c (c + (z.allowance.getD 0 + 1)) hcr
       (Nat.le_add_right _ _) ⟨Nat.le_refl _, Or.inl rfl⟩ (fun t _ _ => never t)
     rw [hall _ tl hinit hof, hzero, Nat.add_sub_cancel_left, Nat.zero_add] at hgap
     exact Nat.not_succ_le_self _ hgap
   satisfiable z _ _ := by
-    refine ⟨z.quietRun, ⟨?_, ?_⟩, ?_, ?_, ?_⟩
+    refine ⟨z.quietRun, ⟨?_, ?_, ?_⟩, ?_, ?_, ?_⟩
     · rintro T₁ T₂ m s₁ s₂ t₁ t₂ ⟨N, E, h | ⟨i, _, h⟩⟩ _ <;> simp at h
     · rintro M M' t (h | ⟨i, _, h⟩) _ <;> simp at h
+    · refine Trace.causal_of_none ?_ ?_ ?_
+      · rintro _ _ _ _ (h | ⟨i, _, h⟩) <;> simp at h
+      · rintro _ _ _ _ _ _ _ (h | ⟨i, _, h⟩) <;> simp at h
+      · rintro _ _ _ _ _ _ (h | ⟨i, _, h⟩) <;> simp at h
     · rintro M t (h | ⟨i, _, h⟩) <;> simp at h
     · intro f hf
       obtain rfl : f = .endpointCount z.node z.ep z.count .init := by
@@ -266,7 +270,7 @@ theorem Hop.infeasible {h : Hop} (hlt : h.maxLatency < h.atLeast) (σ : Trace) (
   obtain ⟨c, hcr, _⟩ := (hcount s hs 0).2 Nat.zero_lt_one
   have hout : (Requirement.maxOutage h.node h.ep h.maxLatency h.maxOutage [baseMode] none).Holds σ :=
     hr _ (by simp [Hop.contract])
-  obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2 (c + (h.maxOutage + 1))
+  obtain ⟨tl, hinit, hof⟩ := exists_ofUpTo σ hwf.2.1 (c + (h.maxOutage + 1))
   have hgap := (hout (c + (h.maxOutage + 1)) tl hinit hof).1 0 c (c + (h.maxOutage + 1)) hcr
     (Nat.le_add_right _ _) ⟨Nat.le_refl _, Or.inl rfl⟩ (fun t _ _ => never t)
   have hall : tl.accrued (expectedIn [baseMode]) c (c + (h.maxOutage + 1)) =
@@ -307,7 +311,11 @@ theorem Hop.losesEverything_stays (h : Hop) (M : ModeName) (t : Time) :
   · simp at hk
 
 theorem Hop.losesEverything_wellFormed (h : Hop) : h.losesEverything.WellFormed := by
-  refine ⟨?_, fun M _ t hm => (h.losesEverything_stays M t hm).elim⟩
+  refine ⟨?_, fun M _ t hm => (h.losesEverything_stays M t hm).elim, Trace.causal_of_none ?_ ?_ ?_⟩
+  rotate_left
+  · rintro _ _ _ _ (h | h | ⟨_, h⟩) <;> simp at h
+  · rintro _ _ _ _ _ _ _ (h | h | ⟨_, h⟩) <;> simp at h
+  · rintro _ _ _ _ _ _ (h | h | ⟨_, h⟩) <;> simp at h
   intro T₁ T₂ m s₁ s₂ t₁ t₂ h₁ h₂
   obtain ⟨rfl, rfl, rfl⟩ := Hop.losesEverything_publishes h₁
   obtain ⟨rfl, rfl, rfl⟩ := Hop.losesEverything_publishes h₂

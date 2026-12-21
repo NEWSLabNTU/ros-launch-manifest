@@ -2,6 +2,7 @@ import RlmProofs.Keys.Loss
 import RlmProofs.Keys.Endpoint
 import RlmProofs.Keys.Rates
 import RlmProofs.Keys.Safety
+import RlmProofs.Keys.Paths
 
 /-!
 # The executable model on small traces
@@ -223,5 +224,106 @@ example : MaxRatePub scan.toTrace "lidar" "out" 100 1000000000 :=
 
 example : ¬ MaxRatePub scan.toTrace "lidar" "out" 99 1000000000 := fun h =>
   absurd ((maxRatePubB_iff ..).mpr h) (by decide)
+
+/-- A camera timer (period 10) triggers a `grab` that publishes 1; `detect`
+is triggered by the image and publishes 2; `control`, on a timer of its own
+(period 20, phase 5), reads the last detection and publishes 3. The control
+tick at 5 comes before any detection, so it publishes 9 from nothing. -/
+def pipeline : FTrace where
+  events :=
+    [ ⟨.tick "camera" "grab" 0, 0⟩, ⟨.release "camera" "grab" 0, 1⟩,
+      ⟨.pub "camera" "out" "/image" 1 1, 2⟩, ⟨.emit "camera" "grab" 0 "out" 1, 2⟩,
+      ⟨.tick "control" "loop" 0, 5⟩, ⟨.release "control" "loop" 0, 5⟩,
+      ⟨.pub "control" "cmd" "/cmd" 9 5, 6⟩, ⟨.emit "control" "loop" 0 "cmd" 9, 6⟩,
+      ⟨.take "detector" "image" 0 1, 7⟩, ⟨.release "detector" "detect" 0, 7⟩,
+      ⟨.read "detector" "detect" 0 "image" 0 1, 7⟩,
+      ⟨.pub "detector" "out" "/objects" 2 1, 9⟩, ⟨.emit "detector" "detect" 0 "out" 2, 9⟩,
+      ⟨.take "control" "objects" 0 2, 9⟩,
+      ⟨.tick "camera" "grab" 1, 10⟩,
+      ⟨.tick "control" "loop" 1, 25⟩, ⟨.release "control" "loop" 1, 26⟩,
+      ⟨.read "control" "loop" 1 "objects" 0 2, 26⟩,
+      ⟨.pub "control" "cmd" "/cmd" 3 26, 28⟩, ⟨.emit "control" "loop" 1 "cmd" 3, 28⟩ ]
+  horizon := 28
+
+-- The control timer ticks every 20 from 5, released at most 1 late.
+example : TimerPeriod pipeline.toTrace "control" "loop" 20 5 28 :=
+  (timerPeriodB_iff _ _ _ _ (by decide) _ _).mp (by decide)
+
+example : TimerJitter pipeline.toTrace "control" "loop" 1 28 :=
+  (timerJitterB_iff ..).mp (by decide)
+
+-- Its second release is late, so a jitter of 0 is not a fact of this run.
+example : ¬ TimerJitter pipeline.toTrace "control" "loop" 0 28 := fun h =>
+  absurd ((timerJitterB_iff ..).mpr h) (by decide)
+
+-- The camera misses its second release: tick 1 at 10, nothing by 11.
+example : ¬ TimerJitter pipeline.toTrace "camera" "grab" 1 28 := fun h =>
+  absurd ((timerJitterB_iff ..).mpr h) (by decide)
+
+-- And its third tick, at 20, never comes.
+example : ¬ TimerPeriod pipeline.toTrace "camera" "grab" 10 0 28 := fun h =>
+  absurd ((timerPeriodB_iff _ _ _ _ (by decide) _ _).mpr h) (by decide)
+
+-- `detect` runs once per image, in 2 but not in 1.
+example : InputTriggered pipeline.toTrace "detector" "detect" ["image"] :=
+  (inputTriggeredB_iff ..).mp (by decide)
+
+example : PathLatency pipeline.toTrace "detector" "detect" ["out"] 2 28 :=
+  (pathLatencyB_iff ..).mp (by decide)
+
+example : ¬ PathLatency pipeline.toTrace "detector" "detect" ["out"] 1 28 := fun h =>
+  absurd ((pathLatencyB_iff ..).mpr h) (by decide)
+
+-- `control` takes the detections too, but they do not trigger its loop.
+example : ¬ InputTriggered pipeline.toTrace "control" "loop" ["objects"] := fun h =>
+  absurd ((inputTriggeredB_iff ..).mpr h) (by decide)
+
+example : ReadsLatest pipeline.toTrace "control" "loop" "objects" :=
+  (readsLatestB_iff ..).mp (by decide)
+
+/-- With a newer detection taken at 20, reading the old one at 26 is not
+reading the latest. -/
+def stale : FTrace := { pipeline with events := ⟨.take "control" "objects" 0 4, 20⟩ :: pipeline.events }
+
+example : ¬ ReadsLatest stale.toTrace "control" "loop" "objects" := fun h =>
+  absurd ((readsLatestB_iff ..).mpr h) (by decide)
+
+-- The command at 28 carries the image: through the detection the loop read.
+example : pipeline.toTrace.Carries 1 3 :=
+  .step (m₁ := 2) (.step (m₁ := 1) .refl ⟨"detector", "detect", 0, "image", 0, "out", 7, 9, by
+      simp [Trace.Has, FTrace.toTrace, pipeline]⟩)
+    ⟨"control", "loop", 1, "objects", 0, "cmd", 26, 28, by
+      simp [Trace.Has, FTrace.toTrace, pipeline]⟩
+
+/-- A run with activations can be causal. -/
+theorem pipeline_causal : pipeline.toTrace.Causal := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro N P a t₁ t₂ h₁ h₂
+    simp [Trace.Has, FTrace.toTrace, pipeline] at h₁ h₂
+    rcases h₁ with ⟨⟨rfl, rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl, rfl⟩, rfl⟩ |
+      ⟨⟨rfl, rfl, rfl⟩, rfl⟩ <;> simp_all
+  · intro N P a E i m t h
+    simp [Trace.Has, FTrace.toTrace, pipeline] at h
+    rcases h with ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+    · exact ⟨⟨7, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩,
+        7, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩
+    · exact ⟨⟨26, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩,
+        9, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩
+  · intro N P a E m t h
+    simp [Trace.Has, FTrace.toTrace, pipeline] at h
+    rcases h with ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ |
+      ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+    · exact ⟨⟨1, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩, "/image", 1, by
+        simp [Trace.Has, FTrace.toTrace, pipeline]⟩
+    · exact ⟨⟨5, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩, "/cmd", 5, by
+        simp [Trace.Has, FTrace.toTrace, pipeline]⟩
+    · exact ⟨⟨7, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩, "/objects", 1, by
+        simp [Trace.Has, FTrace.toTrace, pipeline]⟩
+    · exact ⟨⟨26, by decide, by simp [Trace.Has, FTrace.toTrace, pipeline]⟩, "/cmd", 26, by
+        simp [Trace.Has, FTrace.toTrace, pipeline]⟩
+  · intro N₁ P₁ a₁ E₁ N₂ P₂ a₂ E₂ m t₁ t₂ h₁ h₂
+    simp [Trace.Has, FTrace.toTrace, pipeline] at h₁ h₂
+    rcases h₁ with ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ |
+      ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ <;> simp_all
 
 end RlmProofs.Examples

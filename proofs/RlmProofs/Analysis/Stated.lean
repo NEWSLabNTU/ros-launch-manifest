@@ -67,7 +67,7 @@ theorem sourceLatencies_absent_iff {o : Obligations} {N : NodeName} {E : Endpoin
       obtain ⟨_, hk⟩ := env_stated hf
       cases f with
       | sourceLatency N' E' b' => simp [hf] at h
-      | endpointCount N' E' c cr => simp [Fact.key] at hk
+      | _ => simp [Fact.key] at hk
   · intro h
     cases hs : o.sourceLatencies (N, E) with
     | none => exact hs
