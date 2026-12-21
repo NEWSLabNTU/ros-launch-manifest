@@ -132,6 +132,10 @@ added here or removed from here also needs its ledger entry added or removed.
 | P16 | Plan conformance: the image realises the plan | translation validation | C | S (configuration) / L (kernel) | M |
 | P17 | Determinism of the analysis | Lean functions are pure | — | S | L |
 | P18 | = C4, fact monotonicity | monotone frameworks | T | M | L |
+| P19 | Applied scheduling: each thread or task runs with its planned policy, priority and CPU set | translation validation, read back from the kernel | C | S–M | L |
+| P20 | Host premises: preemption model, real-time throttling, interrupts, CPU frequency and memory residency meet the hypotheses of P1, P1a, P7 and P13 | platform assumptions as contract premises (assume-guarantee) | C | M | M |
+| P21 | E2E receive: a receiver detects a corrupted, lost, repeated or misrouted message on a protected topic | AUTOSAR E2E profiles; IEC 61784-3 | C+T | M | M |
+| P22 | Monitor coverage: a monitor sees every event it judges, or reports that it did not (the observation premise of P9) | trace completeness in runtime verification (Bartocci et al. 2018) | T | M | M |
 
 ## 5. Known theory gaps and how each is closed
 

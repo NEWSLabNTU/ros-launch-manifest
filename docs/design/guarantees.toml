@@ -28,6 +28,9 @@
 #                      definition: `module::item` or `Type::method`
 #         monitor-key  a run-time monitor's rule id, e.g. "silence-runtime"
 #                      (play_launch and nano-ros only)
+#         test         a test function's bare name, e.g.
+#                      "rlm_trace_conformance" (play_launch and nano-ros
+#                      only; rlm's own evidence is a rule, symbol or lean-decl)
 #   ref   the name itself
 #
 # scripts/check_guarantees.py checks this file against the proof plan, and
@@ -240,11 +243,13 @@ title = "Event-chain latency, latest and earliest route"
 [property.lean]
 status = "planned"
 [property.static]
-status = "done"
+status = "partial"
+note = "rlm and nano-ros bound the route. On Linux, play_launch charges an unknown read wait as 0 ms, reports it only as info and still judges the chain, so a chain can appear to fit on a total that is too low."
 evidence = [
   { repo = "rlm", kind = "rule", ref = "chain-latency" },
   { repo = "nano-ros", kind = "rule", ref = "rt-chain-misses" },
   { repo = "nano-ros", kind = "rule", ref = "rt-chain-unbounded" },
+  { repo = "play_launch", kind = "rule", ref = "chain-sampling-feasibility" },
 ]
 [property.runtime]
 status = "planned"
@@ -434,9 +439,10 @@ evidence = [
 ]
 [property.runtime]
 status = "partial"
-note = "nano-ros enforces a cooperative budget, which cannot preempt a running callback; play_launch uses SCHED_DEADLINE throttling on Linux."
+note = "nano-ros enforces a cooperative budget, which cannot preempt a running callback. play_launch throttles a node at its budget with SCHED_DEADLINE, only with `reservations: required` (off by default) and a cpuset partition, and for one thread per process, so a multi-threaded executor is not contained."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "enforces_budget" },
+  { repo = "play_launch", kind = "symbol", ref = "sched::apply_reservation" },
 ]
 [property.monitor]
 status = "partial"
@@ -474,9 +480,10 @@ title = "Monitor soundness: a monitor reports every violation it is meant to"
 status = "planned"
 [property.static]
 status = "partial"
-note = "rlm publishes reference trace cases with expected verdicts; nano-ros's monitor is tested against the min_rate cases only."
+note = "rlm publishes reference trace cases with expected verdicts. play_launch's outage, availability, lossless, rate and miss monitors give rlm's verdict on every case; nano-ros's monitor is tested against the min_rate cases only. Monitors with no reference trace, and the time to detect, are not covered."
 evidence = [
   { repo = "rlm", kind = "symbol", ref = "trace_cases" },
+  { repo = "play_launch", kind = "test", ref = "rlm_trace_conformance" },
 ]
 [property.runtime]
 status = "n/a"
@@ -602,7 +609,11 @@ evidence = [
   { repo = "play_launch", kind = "rule", ref = "realization-unmatched" },
 ]
 [property.runtime]
-status = "planned"
+status = "partial"
+note = "With `--block-unauthorized-endpoints` (off by default) play_launch refuses a publisher or subscription on a topic the plan does not name, when the node creates it; services are not covered. nano-ros prevents nothing at run time. Applied scheduling is P19."
+evidence = [
+  { repo = "play_launch", kind = "test", ref = "block_unauthorized_endpoints_writes_allowlist_file" },
+]
 [property.monitor]
 status = "partial"
 note = "play_launch reports a running graph that deviates from the plan; nano-ros compares observed and declared registrations at build time only."
@@ -637,3 +648,80 @@ status = "planned"
 status = "n/a"
 [property.monitor]
 status = "n/a"
+
+[[property]]
+id = "P19"
+title = "Applied scheduling: every thread or task runs with its planned policy, priority and CPU set"
+[property.lean]
+status = "n/a"
+[property.static]
+status = "partial"
+note = "play_launch names a composable whose schedule cannot be applied in the chosen container mode, and refuses it under `--sched-apply strict`. nano-ros's cell is not yet assessed here."
+evidence = [
+  { repo = "play_launch", kind = "symbol", ref = "sched_plan::composable_tasks_not_applied" },
+]
+[property.runtime]
+status = "partial"
+note = "play_launch applies the plan to every thread at spawn, and later threads inherit it. Under `strict` a failed apply fails the member; under the default `warn` the node keeps running with the scheduling it had. nano-ros's cell is not yet assessed here."
+evidence = [
+  { repo = "play_launch", kind = "symbol", ref = "sched::apply_task" },
+]
+[property.monitor]
+status = "planned"
+note = "Scheduling is not read back after it is applied, so a thread that changes its own policy goes unnoticed on Linux."
+
+[[property]]
+id = "P20"
+title = "Host premises: the platform meets what the timing results assume (preemption model, real-time throttling, interrupts, CPU frequency, memory residency)"
+[property.lean]
+status = "n/a"
+[property.static]
+status = "planned"
+note = "These are hypotheses of P1, P1a, P7 and P13. Nothing records them or compares them with the facts the plan was made for; play_launch's design is in its docs/design/host-model-and-rta.md. nano-ros's cell is not yet assessed here."
+[property.runtime]
+status = "planned"
+[property.monitor]
+status = "planned"
+
+[[property]]
+id = "P21"
+title = "E2E receive: a receiver detects a corrupted, lost, repeated or misrouted message on a protected topic"
+[property.lean]
+status = "n/a"
+[property.static]
+status = "partial"
+note = "play_launch refuses a hazard that needs protection on an unprotected topic, a repeated data id and an unstated carrier. Intra-process delivery, which carries no frame, is not covered. nano-ros's cell is not yet assessed here."
+evidence = [
+  { repo = "play_launch", kind = "rule", ref = "e2e-required-undeclared" },
+  { repo = "play_launch", kind = "rule", ref = "e2e-data-id-duplicate" },
+  { repo = "play_launch", kind = "rule", ref = "e2e-carrier-unstated" },
+]
+[property.runtime]
+status = "planned"
+note = "On Linux the sample is delivered whatever the verdict, and the node decides what to do with it. nano-ros's cell is not yet assessed here."
+[property.monitor]
+status = "partial"
+note = "play_launch gives each protected sample a node takes a verdict, checked with injected faults for C++, Python and Rust receivers; a message delivered intra-process has no frame. nano-ros's cell is not yet assessed here."
+evidence = [
+  { repo = "play_launch", kind = "test", ref = "every_receiver_names_exactly_the_faulted_frames" },
+]
+
+[[property]]
+id = "P22"
+title = "Monitor coverage: a monitor sees every event it judges, or reports that it did not"
+[property.lean]
+status = "n/a"
+[property.static]
+status = "n/a"
+[property.runtime]
+status = "partial"
+note = "play_launch's `--enforce-rules strict` refuses to start without its event source; under `warn` the run goes on unmonitored, with a warning. nano-ros's cell is not yet assessed here."
+evidence = [
+  { repo = "play_launch", kind = "test", ref = "strict_refuses_to_start_without_an_event_source" },
+]
+[property.monitor]
+status = "partial"
+note = "play_launch counts events dropped from a full ring buffer, as a lower bound, and reports them at the end of the run; the monitors do not take the loss into account, and intra-process delivery and nodes it did not start are not seen. nano-ros's cell is not yet assessed here."
+evidence = [
+  { repo = "play_launch", kind = "symbol", ref = "drop_counter::dropped_count" },
+]

@@ -41,10 +41,11 @@ COLUMNS = ("lean", "static", "runtime", "monitor")
 STATUSES = ("done", "partial", "planned", "n/a")
 NEEDS_EVIDENCE = ("done", "partial")
 REPOS = ("rlm", "play_launch", "nano-ros")
-KINDS = ("lean-decl", "rule", "symbol", "monitor-key")
+KINDS = ("lean-decl", "rule", "symbol", "monitor-key", "test")
 
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SYMBOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$")
+TEST_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 LEAN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$")
 PLAN_ROW_RE = re.compile(r"^\|\s*(P\d+[a-z]?)\s*\|")
 
@@ -207,7 +208,10 @@ def check(ledger: dict, plan: list[str], sources: dict[Path, str] | None,
                 if kind == "monitor-key" and repo == "rlm":
                     errors.append(f"{tag}: rlm runs no monitors")
                     continue
-                form = {"lean-decl": LEAN_RE, "symbol": SYMBOL_RE}.get(kind, ID_RE)
+                if kind == "test" and repo == "rlm":
+                    errors.append(f"{tag}: cite rlm's own evidence as a rule, symbol or lean-decl")
+                    continue
+                form = {"lean-decl": LEAN_RE, "symbol": SYMBOL_RE, "test": TEST_RE}.get(kind, ID_RE)
                 if not form.match(ref):
                     errors.append(f"{tag}: malformed {kind}")
                     continue
@@ -265,6 +269,15 @@ def self_test() -> int:
     ext = {"property": [dict(good["property"][0], runtime={"status": "done", "evidence": [
         {"repo": "nano-ros", "kind": "symbol", "ref": "anything::here"}]}), good["property"][1]]}
     cases.append(("external pointer: form only", run(ext), 0))
+    ext_test = {"property": [dict(good["property"][0], monitor={"status": "partial", "note": "n", "evidence": [
+        {"repo": "play_launch", "kind": "test", "ref": "a_test_name"}]}), good["property"][1]]}
+    cases.append(("external test pointer", run(ext_test), 0))
+    rlm_test = {"property": [dict(good["property"][0], monitor={"status": "partial", "note": "n", "evidence": [
+        {"repo": "rlm", "kind": "test", "ref": "a_test_name"}]}), good["property"][1]]}
+    cases.append(("test pointer into rlm", run(rlm_test), 1))
+    bad_test = {"property": [dict(good["property"][0], monitor={"status": "partial", "note": "n", "evidence": [
+        {"repo": "nano-ros", "kind": "test", "ref": "mod::name"}]}), good["property"][1]]}
+    cases.append(("test pointer is a bare name", run(bad_test), 1))
     lean = {"property": [dict(good["property"][0], lean={"status": "done", "evidence": [
         {"repo": "rlm", "kind": "lean-decl", "ref": "RlmProofs.thm"}]}), good["property"][1]]}
     cases.append(("lean decl present", run(lean, {"RlmProofs.thm"}), 0))
