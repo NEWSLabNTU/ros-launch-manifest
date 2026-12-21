@@ -60,6 +60,8 @@ inductive Event where
   | take (node : NodeName) (ep : EndpointName) (inst : Nat) (msg : MsgId)
   /-- The endpoint `E` of node `N` is created (4.3's "created"). -/
   | create (node : NodeName) (ep : EndpointName) (inst : Nat)
+  /-- `spin(N, t)`: node `N`'s executor first spins (#57). -/
+  | spin (node : NodeName)
   /-- `start(N, cb, t)`: a callback starts. -/
   | start (node : NodeName) (cb : CallbackName)
   /-- `end(N, cb, t)`: the callback ends. -/

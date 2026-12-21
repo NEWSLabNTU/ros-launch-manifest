@@ -1,4 +1,5 @@
 import RlmProofs.Keys.Loss
+import RlmProofs.Keys.Endpoint
 
 /-!
 # The executable model on small traces
@@ -128,5 +129,25 @@ def twoInstances : FTrace where
 example : ¬ MaxOutage twoInstances.toTrace (modeTimeline twoInstances "run") running
     "planner" "scan" 2000000 15000000 none 20000000 := fun h =>
   absurd ((maxOutageB_iff ..).mpr h) (by decide)
+
+/-- `planner` first spins at 5 ms, after creating both instances. -/
+def spun : FTrace where
+  events := twoInstances.events ++ [⟨.spin "planner", 5000000⟩]
+  horizon := 20000000
+
+-- `count: 2, created: init` holds; `count: 1` is an over-count, `count: 3`
+-- an under-count at the first spin.
+example : EndpointCount spun.toTrace "planner" "scan" 2 .init :=
+  (endpointCountB_iff ..).mp (by decide)
+
+example : ¬ EndpointCount spun.toTrace "planner" "scan" 1 .init := fun h =>
+  absurd ((endpointCountB_iff ..).mpr h) (by decide)
+
+example : ¬ EndpointCount spun.toTrace "planner" "scan" 3 .init := fun h =>
+  absurd ((endpointCountB_iff ..).mpr h) (by decide)
+
+-- `deferred` bounds only the total: 3 allows the two instances.
+example : EndpointCount spun.toTrace "planner" "scan" 3 .deferred :=
+  (endpointCountB_iff ..).mp (by decide)
 
 end RlmProofs.Examples
