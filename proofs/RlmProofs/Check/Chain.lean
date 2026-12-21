@@ -9,7 +9,9 @@ transport. A checker is given a claimed end-to-end bound and tests it.
 * `seriesCheck`: the steps of one route add up to at most the claim.
 * `latestCheck`: every listed route does, so the last output is within it.
 * `earliestCheck`: more than `f` of the listed routes do, so the first output
-  is within it although `f` of them may lose the change.
+  is within it although `f` of them may lose the change. The routes must not
+  pass a point that waits for several inputs (a `sync:` path): there the
+  slowest input counts, and `Joins.lean` has the check for it.
 * `graphCheck`: the latest route without listing routes. The claim is a value
   per point of the graph, tested once per edge, so the work does not grow
   with the number of routes. The graph may have cycles; one whose steps take
@@ -88,7 +90,8 @@ theorem latestCheck_sound {stated : ι → Option Nat} {B : Nat} {routes : List 
     (h : Follows stated r t t') : t' ≤ t + B :=
   seriesCheck_sound (List.all_eq_true.mp hc r hr) h
 
-/-- More than `f` routes are within `B`. -/
+/-- More than `f` routes are within `B`. Only for chains with no `sync:` path;
+see `Example.a_fast_route_is_not_enough` in `Joins.lean`. -/
 def earliestCheck (stated : ι → Option Nat) (f B : Nat) (routes : List (List ι)) : Bool :=
   decide (f < routes.countP (seriesCheck stated B))
 

@@ -10,8 +10,9 @@ the jitter and is taken from the minimum distance. The worst case depends on
 every stream that competes for the CPU, which is what makes the system
 cyclic.
 
-* A path with several triggers has one stream per trigger, so a sum of inputs
-  is covered as its parts. The least distance *between* two of those streams
+* A path has one stream per way back to a stated source, so a sum of inputs
+  is covered as its parts, and a trigger that carries three streams adds three.
+  `worst` is the time from trigger to trigger: the response and the transit. The least distance *between* two of those streams
   is not described.
 * The worst-case response is a premise: a function of the arrivals that does
   not fall when the arrivals get looser. Response-time analysis (M4) supplies

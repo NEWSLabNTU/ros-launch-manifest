@@ -23,3 +23,4 @@ import RlmProofs.Compose.Silence
 import RlmProofs.Check.FixedPoint
 import RlmProofs.Check.Arrivals
 import RlmProofs.Check.Chain
+import RlmProofs.Check.Joins
