@@ -27,6 +27,7 @@ as predicates over σ.
 | `RlmProofs/Check/FixedPoint.lean` | the post-fixed-point check: `f x ≤ x` bounds the least fixed point and shows there is one |
 | `RlmProofs/Check/Arrivals.lean` | the arrival propagation map, its monotonicity and its check; a cycle that passes and one that never does |
 | `RlmProofs/Check/Chain.lean` | checks of a claimed end-to-end bound: one route, all routes, the first output when some routes lose the change |
+| `RlmProofs/Check/Joins.lean` | the same where some points wait for all their inputs (`sync:`) and others go with the first |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
 
