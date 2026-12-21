@@ -44,7 +44,9 @@ nominal period P and release jitter J, a target fact (2.3 rule 6).
   delivered starts its own.
 - **A3 (causality).** A node's output "reflects" an input change iff the
   activation that publishes it took a message carrying the change, directly
-  or through a sampled cache read.
+  or through a sampled cache read. Open (#69): theorem 2 also counts a newer
+  cached value as reflecting the change, which this does not say, and which
+  fails when the cached topic is fed over a fast and a slow branch.
 
 ## Theorem 1: series latency
 
