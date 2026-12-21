@@ -10,7 +10,7 @@ stated assumptions, **conservative** when it is an upper bound but not the
 least one, and **not composable** when no sound rule over the declared bounds
 exists.
 
-Notation follows section 4.3: σ is a timed trace; `pub(T, m, t)`,
+Notation follows section 4.3: σ is a timed trace; `pub(N, E, T, m, t)`,
 `recv(N, E, m, t)`; a node path P has trigger inputs, outputs, and its bound
 `max_latency` L(P), the take-to-publish response time of one activation
 (queueing in the executor included). A hop's transport bound is T(e), the

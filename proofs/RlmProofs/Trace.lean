@@ -20,6 +20,9 @@ finding, filed and fixed in the prose:
 * `take`: 4.3's `max_latency` and `max_outage` are stated over
   `take(N, E, m, t)`, the instant the subscriber's code takes the sample,
   which 2.1 does not list. 2.1's `recv` is kept as the arrival (#41).
+* the publisher in `pub`: 2.1 wrote `pub(T, m, t)`, but 4.3 judges
+  `source_latency`, `min_rate`, `max_rate` and two fault classes per
+  publisher (#49).
 * `create`: 4.3's `max_outage`, `availability`, `outages` and `lossless`
   start their clock "when the subscription is created", an instant 2.1 gives
   no event for (#42).
@@ -44,9 +47,13 @@ abbrev MsgId := Nat
 
 /-- An event of 2.1, without its time. -/
 inductive Event where
-  /-- `pub(T, m, t)`: message `m` is published on topic `T`; `stamp` is the
-  instant its data describes (its `header.stamp`). -/
-  | pub (topic : TopicName) (msg : MsgId) (stamp : Time)
+  /-- `pub(N, E, T, m, t)`: publisher `E` of node `N` publishes message `m`
+  on topic `T`; `stamp` is the instant its data describes (its
+  `header.stamp`). 2.1 wrote `pub(T, m, t)`, without the publisher, which
+  4.3 needs (an origin's `source_latency`, a publisher's `min_rate` and
+  `max_rate`, the `repetition` and `insertion` fault classes); fixed in the
+  prose by #49. -/
+  | pub (node : NodeName) (ep : EndpointName) (topic : TopicName) (msg : MsgId) (stamp : Time)
   /-- `recv(N, E, m, t)`: `m` arrives at endpoint `E` of node `N`. -/
   | recv (node : NodeName) (ep : EndpointName) (msg : MsgId)
   /-- `take(N, E, m, t)`: `N`'s code takes `m` at endpoint `E` (4.3). -/
@@ -81,9 +88,9 @@ namespace Trace
 /-- `σ` holds `e` at `t`. -/
 def Has (σ : Trace) (e : Event) (t : Time) : Prop := σ ⟨e, t⟩
 
-/-- `m` is published on `T` at `t` with stamp `s`. -/
+/-- `m` is published on `T` at `t` with stamp `s`, by some publisher. -/
 def Published (σ : Trace) (T : TopicName) (m : MsgId) (s t : Time) : Prop :=
-  σ.Has (.pub T m s) t
+  ∃ N E, σ.Has (.pub N E T m s) t
 
 /-- The well-formedness every definition relies on. One identity is one
 publish: at most one `pub` event per message. -/
