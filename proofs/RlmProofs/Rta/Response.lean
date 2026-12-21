@@ -45,7 +45,7 @@ section Abstract
 open Classical in
 /-- 1 while a competing job other than `j` is left over from before `t`. -/
 noncomputable def leftover (c : Core n) (r : CoreRun n) (j : Job n) (t : Nat) : Nat :=
-  if ∃ p, p ≠ j ∧ ¬ Behind c r j p ∧ r.release p.task p.index < t ∧ ¬ r.schedule.completed_by p t
+  if ∃ p, p ≠ j ∧ ¬ Behind c j p ∧ r.release p.task p.index < t ∧ ¬ r.schedule.completed_by p t
   then 1 else 0
 
 /-- `j` is delayed whenever it does not have the CPU. -/
@@ -150,11 +150,11 @@ theorem own_is_earlier (h : Obeys c r) {j x : Job n} {t : Nat} (hr : r.runs t = 
     rw [htask]
     exact release_mono h j.task (Nat.le_of_lt hlt)
   have hpend : r.pending j t := ⟨Nat.le_trans hrel (h.only_pending x t hr).1, hnd⟩
-  have hahead : ahead c r j x := by
+  have hahead : ahead c j x := by
     unfold ahead
     dsimp only
     rw [htask]
-    exact Or.inr ⟨rfl, Or.inr ⟨rfl, Or.inr ⟨rfl, hlt⟩⟩⟩
+    exact Or.inr ⟨rfl, Or.inr ⟨rfl, hlt⟩⟩
   -- `x` had not started before `j`: it would have started while `j` waits, or
   -- before `j`'s release, which is no later than its own
   by_cases hs : r.started x t
@@ -163,7 +163,7 @@ theorem own_is_earlier (h : Obeys c r) {j x : Job n} {t : Nat} (hr : r.runs t = 
       fun hc => hnd (completed_mono (Nat.le_of_lt hut) hc)⟩ hahead
   · exact h.start x j t hr hs hpend hahead
 
-theorem before_of_competing {j x : Job n} (h : ¬ Behind c r j x) (hne : x.task ≠ j.task) :
+theorem before_of_competing {j x : Job n} (h : ¬ Behind c j x) (hne : x.task ≠ j.task) :
     before c j.task x.task = true := by
   have := competes_of_competing h
   simpa [competes, hne] using this
@@ -172,19 +172,19 @@ theorem before_of_competing {j x : Job n} (h : ¬ Behind c r j x) (hne : x.task 
 done: at most one job behind it, `q` earlier jobs of its own task, and what
 the tasks `before` it can run, `W m` each. -/
 theorem delay_bound (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r j a b)
-    (hj : a ≤ r.release j.task j.index) (hΔ : a + Δ ≤ b)
+    (hΔ : a + Δ ≤ b)
     (hnd : ¬ r.schedule.completed_by j (a + Δ))
     (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B) {W : Fin n → Nat}
     (hW : ∀ m, before c j.task m = true →
-      cnt (runsSome r fun y => ¬ Behind c r j y ∧ y.task = m) a Δ ≤ W m) :
+      cnt (runsSome r fun y => ¬ Behind c j y ∧ y.task = m) a Δ ≤ W m) :
     cnt (delayed r j) a Δ ≤
       B + countTo (earlierOwn r j a) j.index * (c.task j.task).cost + sumOver n (before c j.task) W := by
   have hnd' : ∀ e < Δ, ¬ r.schedule.completed_by j (a + e) := fun e he hc =>
     hnd (completed_mono (by omega) hc)
-  let own : Nat → Bool := runsSome r fun y => y ≠ j ∧ ¬ Behind c r j y ∧ y.task = j.task
-  let others : Nat → Bool := runsSome r fun y => ¬ Behind c r j y ∧ y.task ≠ j.task
+  let own : Nat → Bool := runsSome r fun y => y ≠ j ∧ ¬ Behind c j y ∧ y.task = j.task
+  let others : Nat → Bool := runsSome r fun y => ¬ Behind c j y ∧ y.task ≠ j.task
   have hsplit : cnt (delayed r j) a Δ ≤
-      cnt (fun t => runsSome r (Behind c r j) t || (own t || others t)) a Δ := by
+      cnt (fun t => runsSome r (Behind c j) t || (own t || others t)) a Δ := by
     refine cnt_mono Δ fun e he hd => ?_
     obtain ⟨y, _, _, hy⟩ := hb.waiting h (Nat.le_add_right a e) (by omega)
     cases hr : r.runs (a + e) with
@@ -193,16 +193,16 @@ theorem delay_bound (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r 
       have hne : z ≠ j := by
         rintro rfl
         simp [delayed, CoreRun.schedule, hr] at hd
-      by_cases hz : Behind c r j z
+      by_cases hz : Behind c j z
       · simp [runsSome_of hr hz]
       · by_cases ht : z.task = j.task
         · have : own (a + e) = true := runsSome_of hr ⟨hne, hz, ht⟩
           simp [this]
         · have : others (a + e) = true := runsSome_of hr ⟨hz, ht⟩
           simp [this]
-  have hor₁ := cnt_or (runsSome r (Behind c r j)) (fun t => own t || others t) a Δ
+  have hor₁ := cnt_or (runsSome r (Behind c j)) (fun t => own t || others t) a Δ
   have hor₂ := cnt_or own others a Δ
-  have hbehind := behind_count h hb hj hΔ hB (p := runsSome r (Behind c r j))
+  have hbehind := behind_count h hb hΔ hB (p := runsSome r (Behind c j))
     fun e _ he => runsSome_iff.mp he
   have hown := (task_count h j.task (earlierOwn r j a) j.index (p := own) (a := a) (Δ := Δ)
     fun e he hpe => by
@@ -213,7 +213,7 @@ theorem delay_bound (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r 
       rw [← ht]
       exact hr).1
   have hcover := cnt_cover (List.finRange n)
-    (fun m t => before c j.task m && runsSome r (fun y => ¬ Behind c r j y ∧ y.task = m) t)
+    (fun m t => before c j.task m && runsSome r (fun y => ¬ Behind c j y ∧ y.task = m) t)
     (p := others) (a := a) Δ fun e _ he => by
       obtain ⟨y, hr, hy, ht⟩ := runsSome_iff.mp he
       refine ⟨y.task, List.mem_finRange _, ?_⟩
@@ -229,7 +229,7 @@ theorem delay_bound (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r 
 /-- What a task runs in a window is what it releases there. -/
 theorem runs_le_demand (h : Obeys c r) {j : Job n} {a b Δ E : Nat} (hb : Busy c r j a b) (m : Fin n)
     (hE : ∀ e < Δ, ∀ y : Job n, r.runs (a + e) = some y → y.task = m → e < E) :
-    cnt (runsSome r fun y => ¬ Behind c r j y ∧ y.task = m) a Δ ≤ demand c m E := by
+    cnt (runsSome r fun y => ¬ Behind c j y ∧ y.task = m) a Δ ≤ demand c m E := by
   refine Nat.le_trans (task_count h m (releasedIn r m a E) (a + E) fun e he hpe => ?_).1
     (released_count h m a E _)
   obtain ⟨y, hr, hy, rfl⟩ := runsSome_iff.mp hpe
@@ -309,12 +309,12 @@ theorem finish (h : Obeys c r) {j : Job n} {B L : Nat} {s f : Nat → Nat}
   · -- before its start: all that is ahead of it
     show countIn (delayed r j) a (a + Δ) ≤ _
     rw [countIn_eq_cnt, ← hqq]
-    exact delay_bound h hbusy ha (Nat.le_of_lt hΔ) hnd hs.blocking fun m _ =>
+    exact delay_bound h hbusy (Nat.le_of_lt hΔ) hnd hs.blocking fun m _ =>
       runs_le_demand h hbusy m fun e he _ _ _ => he
   · -- after: only what preempts it is still released
     show countIn (delayed r j) a (a + Δ) ≤ _
     rw [countIn_eq_cnt]
-    have hbound := delay_bound h hbusy ha (Nat.le_of_lt hΔ) hnd hs.blocking
+    have hbound := delay_bound h hbusy (Nat.le_of_lt hΔ) hnd hs.blocking
       (W := fun m => demand c m (s q + 1) +
         if preempts c j.task m then demand c m Δ - demand c m (s q + 1) else 0) fun m hm => by
       cases hp : preempts c j.task m with

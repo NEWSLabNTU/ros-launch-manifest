@@ -4,8 +4,8 @@ import RlmProofs.Rta.Counting
 /-!
 # The busy interval of a job, and what runs in it
 
-A job is *behind* `j` when its level, then its rank, then its release comes
-after `j`'s (`Behind`). All others compete with `j`: they may keep it waiting.
+A job is *behind* `j` when its level, then its rank comes after `j`'s
+(`Behind`). All others compete with `j`: they may keep it waiting.
 
 An instant is quiet for `j` when no competing job, nor `j`, is left over from
 before it. From a quiet instant on, until the next one:
@@ -20,33 +20,32 @@ namespace RlmProofs.Rta
 
 variable {n : Nat} {c : Core n} {r : CoreRun n}
 
-/-- `l` comes after `j` by level, rank and release. -/
-def Behind (c : Core n) (r : CoreRun n) (j l : Job n) : Prop :=
+/-- `l` comes after `j` by level and rank. -/
+def Behind (c : Core n) (j l : Job n) : Prop :=
   let t := c.task j.task
   let t' := c.task l.task
-  t.level < t'.level ∨ t.level = t'.level ∧ (t.rank < t'.rank ∨ t.rank = t'.rank ∧
-    r.release j.task j.index < r.release l.task l.index)
+  t.level < t'.level ∨ t.level = t'.level ∧ t.rank < t'.rank
 
-theorem Behind.ahead {j l : Job n} (h : Behind c r j l) : ahead c r j l := by
+theorem Behind.ahead {j l : Job n} (h : Behind c j l) : ahead c j l := by
   unfold Behind at h
   unfold RlmProofs.Rta.ahead
   dsimp only at h ⊢
   omega
 
 /-- What competes with `j` is ahead of what is behind `j`. -/
-theorem Behind.of_competing {j p l : Job n} (hp : ¬ Behind c r j p) (hl : Behind c r j l) :
-    Behind c r p l := by
+theorem Behind.of_competing {j p l : Job n} (hp : ¬ Behind c j p) (hl : Behind c j l) :
+    Behind c p l := by
   unfold Behind at *
   dsimp only at hp hl ⊢
   omega
 
-theorem level_le_of_behind {j l : Job n} (h : Behind c r j l) :
+theorem level_le_of_behind {j l : Job n} (h : Behind c j l) :
     (c.task j.task).level ≤ (c.task l.task).level := by
   unfold Behind at h
   dsimp only at h
   omega
 
-theorem level_le_of_competing {j p : Job n} (h : ¬ Behind c r j p) :
+theorem level_le_of_competing {j p : Job n} (h : ¬ Behind c j p) :
     (c.task p.task).level ≤ (c.task j.task).level := by
   unfold Behind at h
   dsimp only at h
@@ -115,11 +114,11 @@ theorem release_le_of_started (h : Obeys c r) {j : Job n} {t : Nat} (hs : r.star
 
 /-- Nothing that competes with `j`, nor `j`, is left over from before `t`. -/
 def Quiet (c : Core n) (r : CoreRun n) (j : Job n) (t : Nat) : Prop :=
-  ∀ p, ¬ Behind c r j p → r.release p.task p.index < t → r.schedule.completed_by p t
+  ∀ p, ¬ Behind c j p → r.release p.task p.index < t → r.schedule.completed_by p t
 
 theorem quiet_zero (j : Job n) : Quiet c r j 0 := fun _ _ h => absurd h (Nat.not_lt_zero _)
 
-theorem not_behind_self (j : Job n) : ¬ Behind c r j j := by
+theorem not_behind_self (j : Job n) : ¬ Behind c j j := by
   unfold Behind
   dsimp only
   omega
@@ -129,7 +128,7 @@ competes with `j` was released at `a`. -/
 structure Busy (c : Core n) (r : CoreRun n) (j : Job n) (a b : Nat) : Prop where
   quiet : Quiet c r j a
   inside : ∀ t, a < t → t < b → ¬ Quiet c r j t
-  begins : a < b → ∃ p, ¬ Behind c r j p ∧ r.release p.task p.index = a ∧ 0 < r.cost p
+  begins : a < b → ∃ p, ¬ Behind c j p ∧ r.release p.task p.index = a ∧ 0 < r.cost p
 
 namespace Busy
 
@@ -137,7 +136,7 @@ variable {j : Job n} {a b : Nat}
 
 /-- Some competing job, released since `a`, is not done at any instant. -/
 theorem waiting (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b) :
-    ∃ p, ¬ Behind c r j p ∧ a ≤ r.release p.task p.index ∧ r.pending p t := by
+    ∃ p, ¬ Behind c j p ∧ a ≤ r.release p.task p.index ∧ r.pending p t := by
   rcases Nat.lt_or_eq_of_le h₁ with hlt | rfl
   · obtain ⟨p, hp⟩ := Classical.not_forall.mp (hb.inside t hlt h₂)
     obtain ⟨hcomp, hp⟩ := Classical.not_imp.mp hp
@@ -152,12 +151,12 @@ theorem waiting (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t)
 
 /-- A competing job that runs in the interval was released in it. -/
 theorem released_since (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) {p : Job n}
-    (hr : r.runs t = some p) (hp : ¬ Behind c r j p) : a ≤ r.release p.task p.index :=
+    (hr : r.runs t = some p) (hp : ¬ Behind c j p) : a ≤ r.release p.task p.index :=
   Nat.not_lt.mp fun hlt => not_done_before h h₁ hr (hb.quiet p hp hlt)
 
 /-- A job behind `j` that runs in the interval had started before it. -/
 theorem behind_started (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b)
-    {l : Job n} (hr : r.runs t = some l) (hl : Behind c r j l) : r.started l a := by
+    {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l) : r.started l a := by
   -- it does not start inside
   have inside : ∀ u, a ≤ u → u < b → r.runs u = some l → r.started l u := fun u h₃ h₄ hu =>
     Classical.byContradiction fun hns => by
@@ -171,11 +170,11 @@ theorem behind_started (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a
 /-- Only one job behind `j` runs in the interval. -/
 theorem one_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     (h₁' : a ≤ t') (h₂' : t' < b) {l l' : Job n} (hr : r.runs t = some l) (hr' : r.runs t' = some l')
-    (hl : Behind c r j l) (hl' : Behind c r j l') : l = l' := by
+    (hl : Behind c j l) (hl' : Behind c j l') : l = l' := by
   -- of two, the one that started second holds a more urgent level than the
   -- first one's threshold, so the first cannot run while a competing job waits
-  have clash : ∀ {t} {x y : Job n}, a ≤ t → t < b → r.runs t = some x → Behind c r j x →
-      Behind c r j y → x ≠ y → ∀ u, r.runs u = some y → r.started x u → u ≤ t → False := by
+  have clash : ∀ {t} {x y : Job n}, a ≤ t → t < b → r.runs t = some x → Behind c j x →
+      Behind c j y → x ≠ y → ∀ u, r.runs u = some y → r.started x u → u ≤ t → False := by
     intro t x y h₁ h₂ hx hbx hby hne u hu hsx hut
     have hrelx : r.release x.task x.index ≤ u := Nat.le_of_lt (release_le_of_started h hsx)
     have hhold := h.hold x y u hu hne hsx ⟨hrelx, not_done_before h hut hx⟩
@@ -202,8 +201,8 @@ theorem one_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a 
   · exact clash h₁' h₂' hr' hl' hl (Ne.symm hne) u hu (after hu' hgt) (by omega)
 
 /-- Its task is one that blocks `j`'s. -/
-theorem behind_blocks (h : Obeys c r) (hb : Busy c r j a b) (hj : a ≤ r.release j.task j.index) {t : Nat}
-    (h₁ : a ≤ t) (h₂ : t < b) {l : Job n} (hr : r.runs t = some l) (hl : Behind c r j l) :
+theorem behind_blocks (h : Obeys c r) (hb : Busy c r j a b) {t : Nat}
+    (h₁ : a ≤ t) (h₂ : t < b) {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l) :
     blocks c j.task l.task := by
   have hs := hb.behind_started h h₁ h₂ hr hl
   have hrel := release_le_of_started h hs
