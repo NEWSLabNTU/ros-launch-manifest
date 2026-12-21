@@ -49,7 +49,8 @@ execution model). Every citation was checked against a primary or bibliographic 
    count or an (m,K) loss fact closes the gap (§4).
 7. **The earliest route under loss has a sound and simple rule.** Under a fault hypothesis
    of at most f simultaneously failing routes, the bound is the (f+1)-th smallest route
-   bound. With no route-independence fact it degrades to the latest route (§4).
+   bound. With no route-independence fact it degrades to the latest route (§4), given that at
+   least one route delivers.
 
 ---
 
@@ -412,9 +413,9 @@ conformance underneath stays a Fact, with RefinedProsa as the far horizon.
 
 | Gap | Status in literature | Proposal | Kind |
 |---|---|---|---|
-| **Silence along a chain (sufficient condition)** | Not covered by known chain results, which assume no loss. Analogous to the non-composability of `max_consecutive` (rlm thm 5). | **Claim: not composable from per-hop `max_outage` alone.** Hops can alternate outages: hop 1 is silent [0, O₁), hop 2 is silent [O₁, O₁+O₂), hop 1 is silent again, and so on, so E's silence is unbounded. A sufficient condition needs a fact that limits outage *frequency*: per hop at most n_j outages in any window W (an outage arrival curve), or a link (m,K) loss fact converted to time. Then E's silence X satisfies X ≤ Σ_j n_j(X')·O_j + (L⁺ − L⁻)(H→E), solved as a fixpoint in X. Worth proving the counterexample first (a cheap theorem that blocks unsound rules). | Engineering once the fact exists; the frequency fact is a design decision |
+| **Silence along a chain (sufficient condition)** | Not covered by known chain results, which assume no loss. Analogous to the non-composability of `max_consecutive` (rlm thm 5). | **Claim: not composable from per-hop `max_outage` alone.** Hops can alternate outages: hop 1 is silent [0, O₁), hop 2 is silent [O₁, O₁+O₂), hop 1 is silent again, and so on, so E's silence is unbounded. (Correction: O₁ and O₂ are bounds each hop meets behind a healthy publisher. In the joined run E breaches its own `max_outage`.) A sufficient condition needs a fact that limits outage *frequency*: per hop at most n_j outages in any window W (an outage arrival curve), or a link (m,K) loss fact converted to time. Then E's silence X satisfies X ≤ Σ_j n_j(X')·O_j + (L⁺ − L⁻)(H→E), solved as a fixpoint in X. Worth proving the counterexample first (a cheap theorem that blocks unsound rules). | Engineering once the fact exists; the frequency fact is a design decision |
 | **Availability composition** | (m,k)/weakly-hard availability results are per stream (Hamdaoui 1995; Bernat 2001). | Down-time(E, window) ≤ Σ_j down-time(H_j, window shifted by latency) + (#outages)·(L⁺ − L⁻). The same outage-count fact as above, so prove both together. | Engineering after the fact |
-| **Earliest route under loss** | Not found. | With a fact "at most f of the n routes lose a given change" (independent or disjoint routes), earliest ≤ the (f+1)-th smallest route bound. With no fact, fall back to latest (max). Simple order-statistics lemma. | Engineering (S) |
+| **Earliest route under loss** | Not found. | With a fact "at most f of the n routes lose a given change" (independent or disjoint routes), earliest ≤ the (f+1)-th smallest route bound. With no fact, fall back to latest (max), given that at least one route delivers. Simple order-statistics lemma. | Engineering (S) |
 | **Service response with retry** | — | §3 P4e, plus the server arrival curve ×attempts. | Engineering (M) |
 | **Weakly-hard miss count** | TWCA, MILP, Bernat. | Adopt TWCA for certifiability; the MILP route only as an untrusted heuristic. | Engineering (M–L), H risk on the model fit |
 | **Arrival propagation fixed point** | CPA global iteration (Henia 2005); RTC. | The checker verifies the analyser's answer x is a **post-fixpoint**, f(x) ≤ x, of the monotone propagation map. By Park induction, the least fixpoint (the true bound) is ≤ x. No convergence proof is needed. Divergence = Unbounded naming the cycle. | Engineering (M); one theorem (monotonicity of f) |

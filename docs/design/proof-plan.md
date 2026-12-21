@@ -141,9 +141,9 @@ added here or removed from here also needs its ledger entry added or removed.
 
 | Gap | Resolution | Kind |
 | --- | --- | --- |
-| Silence along a chain | **Not composable from per-hop `max_outage` alone.** Two hops can take turns being silent, each within its own bound, so the end of the chain stays silent indefinitely. This is the same reason theorem 5 found `max_consecutive` non-composable. Prove this counterexample first, then the sufficient condition under decision 2. | decision 2, then engineering |
+| Silence along a chain | **Not composable from per-hop `max_outage` alone.** Two hops that each meet a bound behind a healthy publisher can, once joined, take turns being silent, so the end of the chain stays silent indefinitely (and breaches its own `max_outage`, which bounds its silence by definition). The premise about a hop has to hold under any traffic. This is the same reason theorem 5 found `max_consecutive` non-composable. Prove this counterexample first, then the sufficient condition under decision 2. | decision 2, then engineering |
 | `availability` composition | Down-time at the end ≤ the sum of upstream down-times, each shifted by its latency, plus the number of outage episodes × the latency's spread. Uses the same fact as the row above. | decision 2, then engineering |
-| Earliest route under loss | If at most f of the routes can lose a given change, the bound is the (f + 1)-th smallest route bound. With no such fact, use the latest route. | engineering (S) |
+| Earliest route under loss | If at most f of the routes can lose a given change, the bound is the (f + 1)-th smallest route bound. With no such fact, use the latest route, which needs a premise of its own: at least one route delivers the change. If every route may lose it, no bound holds, so an analysis that uses the latest route reports that premise. | engineering (S) |
 | Service response with retry | Each retry adds load at the server, so the server's arrival curve grows by the number of attempts. Then the charge in 4.3 follows. | engineering (M) |
 | Weakly-hard miss count | TWCA, for certifiability. A MILP formulation only as an untrusted heuristic. | engineering, H risk on the model fit |
 | Arrival propagation | The post-fixed-point check of section 1. One theorem: the propagation map is monotone. Divergence is Unbounded, naming the cycle. | engineering (M) |
@@ -170,7 +170,9 @@ added here or removed from here also needs its ledger entry added or removed.
    window W. This is what lets silence and availability compose along a chain. The key's name and
    its exact definition of an episode are part of its issue, #38. The proposed episode is a gap between
    on-time takes longer than the topic's nominal gap, meaning the fastest producing timer's period plus its jitter, plus the subscriber's `max_latency` (settled in review of #40). It
-   pairs with a link's `loss` model stated in time.
+   pairs with a link's `loss` model stated in time. Open (#36): an episode defined on the takes
+   at the subscriber depends on what its publisher sends, so the composition needs a per-hop
+   premise that holds under any traffic, probably on the link.
 
 ## 7. Abstractions fixed now
 
