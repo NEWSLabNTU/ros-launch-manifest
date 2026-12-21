@@ -6,8 +6,9 @@ import RlmProofs.Check.Chain
 On a `latest` chain the last input counts at every point: a path without
 `sync:` runs on each of its inputs, and its last output follows the last of
 them. On an `earliest` chain the first input counts, except at a path with
-`sync:`, which waits for its matched set (4.3, register K37). `Join.of` is
-that rule, so a checker takes it from the contract and not from a claim.
+`sync:`, which waits for its matched set (4.3, register K37), and at a point
+that reads a cache fed by several branches: there a slow branch may write an
+older value over a newer one (rlm #69). `Join.of` is that rule, so a checker takes it from the contract and not from a claim.
 
 A list of routes cannot say that: one fast route through a synchronised path
 would pass `earliestCheck` and be wrong (`Example.a_fast_route_is_not_enough`).
@@ -30,15 +31,18 @@ namespace RlmProofs.Check
 
 /-- What a point does with its inputs. -/
 inductive Join where
-  /-- The last of them counts. -/
+  /-- The last of them counts. Every point of a `latest` chain is one, not
+  only its end. On an `earliest` chain: a path with `sync:`, and a reader of a
+  cache that several branches feed. -/
   | last
   /-- The first to come counts. -/
   | first
   deriving DecidableEq, Repr
 
-/-- Which one a point is, from the chain's `route:` and whether the point is
-a path with `sync:`. -/
-def Join.of (latest sync : Bool) : Join := if latest || sync then .last else .first
+/-- Which one a point is, from the chain's `route:`, whether the point is a
+path with `sync:`, and whether it reads a cache fed by several branches. -/
+def Join.of (latest sync sharedCache : Bool) : Join :=
+  if latest || sync || sharedCache then .last else .first
 
 /-- An input of a point: the point it comes from and the step taken. -/
 structure Input (ι : Type) where
@@ -152,8 +156,8 @@ theorem a_fast_route_is_not_enough :
 /-- **Every point of a `latest` chain is `last`.** Point 1 has no `sync:` and
 runs on both inputs, so its last output is at 40: 5 is refused on a `latest`
 chain and passes on an `earliest` one. -/
-example : joinCheck some (meet (Join.of true false)) (fun p => if p = 1 then 5 else 0) = false ∧
-    joinCheck some (meet (Join.of false false)) (fun p => if p = 1 then 5 else 0) = true := by decide
+example : joinCheck some (meet (Join.of true false false)) (fun p => if p = 1 then 5 else 0) = false ∧
+    joinCheck some (meet (Join.of false false false)) (fun p => if p = 1 then 5 else 0) = true := by decide
 
 /-- A second point without inputs is refused, whatever it claims. -/
 example (value : Nat → Nat) (j : Join) :
