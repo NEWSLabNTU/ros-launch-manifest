@@ -21,11 +21,14 @@ computes a start and then a finish. A callback, once started, is preempted
 only by more urgent levels, so `rtct = 1`, and `F` is its start plus 1.
 
 **What differs from Prosa**
-* The processor serves one job at a time, one unit an instant (`served`).
-  Prosa's is any processor state; its model `ideal` is this one.
-* `H_R_is_maximum` ranges over every relative arrival `A < L`. Prosa's ranges
-  over a search space inside `A < L`, where the first bound changes. That
-  makes a check shorter; it is not needed for soundness.
+* A job gets one unit of service in an instant or none (`served`). Prosa's is
+  any processor state. That one job runs at a time is not needed here;
+  `Levels.lean` states it.
+* `H_R_is_maximum` ranges over every relative arrival `A < L`, and lets the
+  second stage end at any `X` up to `A + R`. Prosa's ranges over a search
+  space inside `A < L`, where the first bound changes, and carries the
+  solution from there to the arrivals between. That solution is an `X` here,
+  so this hypothesis asks no more.
 * A job of the task under analysis that arrives is one predicate, `ofTask`.
 
 **Not here:** that a real schedule meets the hypotheses. Slice 2 shows it for
@@ -173,6 +176,36 @@ theorem j_receives_enough_service {s : Schedule Job} {d : Delays Job} {arrives :
   unfold cumulative_interference at hfit
   omega
 
+/-- **One job**: if `F` solves the first stage's inequality and `X ≥ F` the
+second's, the job is done `X` after its busy interval starts. This is the
+section `ProofOfTheorem` of Prosa, with the bounds stated for this job only. -/
+theorem completed_in_busy_interval {s : Schedule Job} {d : Delays Job} {arrives : Job → Prop}
+    (hwc : work_conserving s d arrives) {j : Job} (hj : arrives j) (hpos : 0 < s.cost j)
+    {t₁ t₂ : Nat} (hbusy : busy_interval s d j t₁ t₂) {cost rtct F X : Nat} {ibfP ibfNP : Nat → Nat}
+    (hcost : s.cost j ≤ cost)
+    (hP : ∀ Δ, t₁ + Δ < t₂ → ¬ s.completed_by j (t₁ + Δ) →
+      cumulative_interference d j t₁ (t₁ + Δ) ≤ ibfP Δ)
+    (hNP : rtct ≤ s.service j (t₁ + F) → ∀ Δ, t₁ + Δ < t₂ → ¬ s.completed_by j (t₁ + Δ) →
+      cumulative_interference d j t₁ (t₁ + Δ) ≤ ibfNP Δ)
+    (hFX : F ≤ X) (hF : rtct + ibfP F ≤ F) (hX : cost + ibfNP X ≤ X) :
+    s.completed_by j (t₁ + X) := by
+  by_cases hout : t₂ ≤ t₁ + X
+  · -- the busy interval ends first, and the job with it
+    exact s.completed_mono hout (Classical.byContradiction fun hnc => hbusy.2.2 ⟨hbusy.1.1.2, hnc⟩)
+  -- the first stage
+  have hstage : s.completed_by j (t₁ + F) ∨ rtct ≤ s.service j (t₁ + F) := by
+    by_cases hc : s.completed_by j (t₁ + F)
+    · exact Or.inl hc
+    · exact Or.inr (j_receives_enough_service hwc hj hpos hbusy (by omega)
+        (Nat.le_trans (Nat.add_le_add_left (hP F (by omega) hc) _) hF))
+  rcases hstage with hc | hserv
+  · exact s.completed_mono (Nat.add_le_add_left hFX _) hc
+  -- the second stage
+  apply Classical.byContradiction
+  intro hnc
+  exact hnc (Nat.le_trans hcost (j_receives_enough_service hwc hj hpos hbusy (by omega)
+    (Nat.le_trans (Nat.add_le_add_left (hNP hserv X (by omega) hnc) _) hX)))
+
 /-- **`uniprocessor_response_time_bound`**: `R` bounds the response time of
 every job of the task. -/
 theorem uniprocessor_response_time_bound {s : Schedule Job} {d : Delays Job}
@@ -186,8 +219,8 @@ theorem uniprocessor_response_time_bound {s : Schedule Job} {d : Delays Job}
     (H_job_interference_is_bounded_IBFNP :
       job_interference_is_bounded_by s d ofTask IBF_NP
         (relative_time_to_reach_rtct s d task_rtct IBF_P))
-    (H_R_is_maximum : ∀ A < L, ∃ F ≤ A + R, task_rtct + IBF_P A F ≤ F ∧
-      task_cost + IBF_NP F (A + R) ≤ A + R) :
+    (H_R_is_maximum : ∀ A < L, ∃ X ≤ A + R, ∃ F ≤ X, task_rtct + IBF_P A F ≤ F ∧
+      task_cost + IBF_NP F X ≤ X) :
     ∀ j, ofTask j → s.completed_by j (s.arrival j + R) := by
   intro j hj
   rcases Nat.eq_zero_or_pos (s.cost j) with hzero | hpos
@@ -195,33 +228,15 @@ theorem uniprocessor_response_time_bound {s : Schedule Job} {d : Delays Job}
     rw [hzero]
     exact Nat.zero_le _
   obtain ⟨t₁, t₂, ⟨h₁, h₂⟩, hL, hbusy⟩ := H_bounded_busy_interval_exists j hj hpos
-  obtain ⟨F, hF, hfix, hfix'⟩ := H_R_is_maximum (s.arrival j - t₁) (by omega)
-  have harr : t₁ + (s.arrival j - t₁ + R) = s.arrival j + R := by omega
-  have hA : relative_arrival_time_of_job_is_A s d j (s.arrival j - t₁) := fun u₁ u₂ h => by
-    rw [(busy_interval_is_unique hbusy h).1]
-  by_cases hout : t₂ ≤ s.arrival j + R
-  · -- the busy interval ends first, and the job with it
-    exact s.completed_mono hout (Classical.byContradiction fun hnc => hbusy.2.2 ⟨h₂, hnc⟩)
-  -- the first stage
-  have hstage : s.completed_by j (t₁ + F) ∨ task_rtct ≤ s.service j (t₁ + F) := by
-    by_cases hc : s.completed_by j (t₁ + F)
-    · exact Or.inl hc
-    · have hb := H_job_interference_is_bounded_IBFP t₁ t₂ F j hj hbusy (by omega) hc _ hA
-      exact Or.inr (j_receives_enough_service H_work_conserving (H_arrives j hj) hpos hbusy (by omega)
-        (Nat.le_trans (Nat.add_le_add_left hb _) hfix))
-  rcases hstage with hc | hserv
-  · exact s.completed_mono (by omega) hc
-  -- the second stage
-  apply Classical.byContradiction
-  intro hnc
-  rw [← harr] at hnc
-  have hrtct : relative_time_to_reach_rtct s d task_rtct IBF_P j F := fun u₁ u₂ h => by
-    rw [← (busy_interval_is_unique hbusy h).1]
-    exact ⟨hfix, hserv⟩
-  have hb := H_job_interference_is_bounded_IBFNP t₁ t₂ _ j hj hbusy (by omega) hnc _ hrtct
-  exact hnc (Nat.le_trans (H_valid_job_cost j hj)
-    (j_receives_enough_service H_work_conserving (H_arrives j hj) hpos hbusy (by omega)
-      (Nat.le_trans (Nat.add_le_add_left hb _) hfix')))
+  obtain ⟨X, hX, F, hF, hfix, hfix'⟩ := H_R_is_maximum (s.arrival j - t₁) (by omega)
+  refine s.completed_mono (a := t₁ + X) (by omega) ?_
+  refine completed_in_busy_interval H_work_conserving (H_arrives j hj) hpos hbusy
+    (H_valid_job_cost j hj) (fun Δ hΔ hc => ?_) (fun hserv Δ hΔ hc => ?_) hF hfix hfix'
+  · exact H_job_interference_is_bounded_IBFP t₁ t₂ Δ j hj hbusy hΔ hc _ fun u₁ u₂ h => by
+      rw [(busy_interval_is_unique hbusy h).1]
+  · exact H_job_interference_is_bounded_IBFNP t₁ t₂ Δ j hj hbusy hΔ hc F fun u₁ u₂ h => by
+      rw [← (busy_interval_is_unique hbusy h).1]
+      exact ⟨hfix, hserv⟩
 
 /-! ## The hypotheses can all hold -/
 
@@ -284,7 +299,7 @@ example : alone.completed_by () (alone.arrival () + 5) := by
     (task_cost := 2) (task_rtct := 1) (L := 5) (IBF_P := fun _ _ => 3) (IBF_NP := fun _ _ => 3)
     (fun _ _ => trivial) (fun _ _ => Nat.le_refl _) (fun j t₁ t₂ t _ _ _ _ _ => ?_)
     (fun _ _ _ => ⟨0, 5, busy.1.1, Nat.le_refl _, busy⟩) (fun t₁ t₂ Δ j _ hb h _ _ _ => ?_)
-    (fun t₁ t₂ Δ j _ hb h _ _ _ => ?_) (fun A _ => ⟨4, by omega, Nat.le_refl _, by omega⟩) () trivial
+    (fun t₁ t₂ Δ j _ hb h _ _ _ => ?_) (fun A _ => ⟨5, by omega, 4, by omega, Nat.le_refl _, by omega⟩) () trivial
   · simp [alone, delays]
   all_goals
     cases j

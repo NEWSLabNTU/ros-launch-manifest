@@ -1,0 +1,505 @@
+import RlmProofs.Rta.Demand
+
+/-!
+# The response-time bound of nano-ros's analysis
+
+`rta::busy_period_jobs` computes, for a callback `i`, the length `L` of the
+longest busy period and, for each job `q` of it, a start `s q` and a finish
+`f q`. `Solves` states the inequalities those numbers meet. A checker tests
+them; how they were found does not matter.
+
+`finish` then gives, for every job of a run that obeys the scheduler's rules,
+its place `q` in a busy period and its end. Two bounds follow:
+* `response_from_release`: from the actual release. A path's `max_latency` is
+  judged from there, and chains add the jitter of a timer themselves.
+* `response_from_nominal`: from the nominal release, the bound nano-ros
+  reports: the largest `f q + J - q * T`.
+
+Every result here assumes `Obeys`: that **the executor schedules by rules 1 to
+6** of `Levels.lean`, and the other premises named there.
+-/
+
+namespace RlmProofs.Rta
+
+variable {n : Nat} {c : Core n} {r : CoreRun n}
+
+/-- What `L`, `s` and `f` have to meet for task `i`, with blocking `B`. -/
+structure Solves (c : Core n) (i : Fin n) (B L : Nat) (s f : Nat → Nat) : Prop where
+  /-- `B` covers every task that may block. -/
+  blocking : ∀ m, blocks c i m → (c.task m).cost ≤ B
+  length_pos : 0 < L
+  /-- The busy period. -/
+  length : B + sumOver n (competes c i) (fun m => demand c m L) ≤ L
+  /-- The start of job `q`: everything ahead of it, released up to and at `s q`. -/
+  start : ∀ q < eta (c.task i).period (c.task i).jitter L,
+    B + q * (c.task i).cost + sumOver n (before c i) (fun m => demand c m (s q + 1)) ≤ s q
+  /-- Its finish: once it runs, only what preempts it, released after `s q`. -/
+  finish : ∀ q < eta (c.task i).period (c.task i).jitter L,
+    s q + (c.task i).cost +
+      sumOver n (preempts c i) (fun m => demand c m (f q) - demand c m (s q + 1)) ≤ f q
+
+/-! ## The run as the abstract theorem sees it -/
+
+section Abstract
+
+open Classical in
+/-- 1 while a competing job other than `j` is left over from before `t`. -/
+noncomputable def leftover (c : Core n) (r : CoreRun n) (j : Job n) (t : Nat) : Nat :=
+  if ∃ p, p ≠ j ∧ ¬ Behind c r j p ∧ r.release p.task p.index < t ∧ ¬ r.schedule.completed_by p t
+  then 1 else 0
+
+/-- `j` is delayed whenever it does not have the CPU. -/
+def delayed (r : CoreRun n) (j : Job n) (t : Nat) : Bool := !(r.schedule.served j t)
+
+/-- The delay so far, plus one while more is to come. The abstract theorem
+uses the interfering workload only to tell quiet instants, so its size does
+not matter. -/
+noncomputable def workload (c : Core n) (r : CoreRun n) (j : Job n) (t : Nat) : Nat :=
+  countTo (delayed r j) t + leftover c r j t
+
+noncomputable def delays (c : Core n) (r : CoreRun n) : Delays (Job n) where
+  interference := delayed r
+  interfering_workload j t := workload c r j (t + 1) - workload c r j t
+
+theorem workload_step (j : Job n) (t : Nat) :
+    workload c r j t ≤ workload c r j (t + 1) := by
+  unfold workload
+  have hs : countTo (delayed r j) (t + 1) = countTo (delayed r j) t + (delayed r j t).toNat := rfl
+  rw [hs]
+  by_cases hd : delayed r j t = true
+  · have : leftover c r j t ≤ 1 := by
+      unfold leftover
+      split <;> omega
+    rw [hd, Bool.toNat_true]
+    omega
+  · -- `j` runs, so nothing that is left over gets done
+    have hr : r.runs t = some j := by simpa [delayed, CoreRun.schedule] using hd
+    have : leftover c r j t ≤ leftover c r j (t + 1) := by
+      unfold leftover
+      split
+      · next hex =>
+        obtain ⟨p, hne, hp, hrel, hnc⟩ := hex
+        have hsame : r.schedule.service p (t + 1) = r.schedule.service p t := by
+          rw [service_succ, hr, ite_eq_right (fun he => hne (Option.some.inj he).symm)]
+          rfl
+        rw [ite_eq_left ⟨p, hne, hp, Nat.lt_succ_of_lt hrel, fun hc => hnc (by
+          unfold Schedule.completed_by at hc ⊢
+          rwa [hsame] at hc)⟩]
+        exact Nat.le_refl _
+      · exact Nat.zero_le _
+    omega
+
+theorem sum_workload (j : Job n) (t : Nat) :
+    sumTo ((delays c r).interfering_workload j) t = workload c r j t := by
+  induction t with
+  | zero => simp [sumTo, workload, countTo, leftover]
+  | succ t ih =>
+    have := workload_step (c := c) (r := r) j t
+    simp only [sumTo, ih]
+    simp only [delays]
+    omega
+
+theorem quiet_iff (j : Job n) (t : Nat) :
+    quiet_time r.schedule (delays c r) j t ↔ Quiet c r j t := by
+  unfold quiet_time
+  rw [sum_workload]
+  constructor
+  · rintro ⟨h₁, h₂⟩ p hp hrel
+    apply Classical.byContradiction
+    intro hnc
+    by_cases he : p = j
+    · exact h₂ ⟨he ▸ hrel, he ▸ hnc⟩
+    · have : leftover c r j t = 1 := by
+        unfold leftover
+        exact ite_eq_left ⟨p, he, hp, hrel, hnc⟩
+      have h₃ : countTo (delayed r j) t = workload c r j t := h₁
+      unfold workload at h₃
+      omega
+  · intro hq
+    refine ⟨?_, fun ⟨h₁, h₂⟩ => h₂ (hq j (not_behind_self j) h₁)⟩
+    have : leftover c r j t = 0 := by
+      unfold leftover
+      exact ite_eq_right fun ⟨p, _, hp, hrel, hnc⟩ => hnc (hq p hp hrel)
+    show countTo (delayed r j) t = workload c r j t
+    unfold workload
+    omega
+
+theorem work_conserving_run : work_conserving r.schedule (delays c r) fun _ => True := by
+  intro j _ _ t _ _ _ _ _
+  simp [delays, delayed]
+
+end Abstract
+
+/-! ## What delays a job -/
+
+/-- Its task's jobs released from `a` on, before `j` in order. -/
+def earlierOwn (r : CoreRun n) (j : Job n) (a k : Nat) : Bool :=
+  decide (a ≤ r.release j.task k ∧ k < j.index)
+
+/-- An earlier job of a task is ahead of `j`, and stays so: while `j` waits or
+runs, no later one of its task runs. -/
+theorem own_is_earlier (h : Obeys c r) {j x : Job n} {t : Nat} (hr : r.runs t = some x) (hne : x ≠ j)
+    (htask : x.task = j.task) (hnd : ¬ r.schedule.completed_by j t) : x.index < j.index := by
+  apply Classical.byContradiction
+  intro hge
+  have hlt : j.index < x.index := by
+    rcases Nat.lt_or_eq_of_le (Nat.not_lt.mp hge) with h₁ | h₁
+    · exact h₁
+    · exact absurd (by cases x; cases j; simp_all) hne
+  have hrel : r.release j.task j.index ≤ r.release x.task x.index := by
+    rw [htask]
+    exact release_mono h j.task (Nat.le_of_lt hlt)
+  have hpend : r.pending j t := ⟨Nat.le_trans hrel (h.only_pending x t hr).1, hnd⟩
+  have hahead : ahead c r j x := by
+    unfold ahead
+    dsimp only
+    rw [htask]
+    exact Or.inr ⟨rfl, Or.inr ⟨rfl, Or.inr ⟨rfl, hlt⟩⟩⟩
+  -- `x` had not started before `j`: it would have started while `j` waits, or
+  -- before `j`'s release, which is no later than its own
+  by_cases hs : r.started x t
+  · obtain ⟨u, _, hut, hu, hnu⟩ := first_service (a := 0) (Nat.lt_irrefl _) hs
+    exact h.start x j u hu hnu ⟨Nat.le_trans hrel (h.only_pending x u hu).1,
+      fun hc => hnd (completed_mono (Nat.le_of_lt hut) hc)⟩ hahead
+  · exact h.start x j t hr hs hpend hahead
+
+theorem before_of_competing {j x : Job n} (h : ¬ Behind c r j x) (hne : x.task ≠ j.task) :
+    before c j.task x.task = true := by
+  have := competes_of_competing h
+  simpa [competes, hne] using this
+
+/-- **What delays `j`** in the first `Δ` of its busy interval, while it is not
+done: at most one job behind it, `q` earlier jobs of its own task, and what
+the tasks `before` it can run, `W m` each. -/
+theorem delay_bound (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r j a b)
+    (hj : a ≤ r.release j.task j.index) (hΔ : a + Δ ≤ b)
+    (hnd : ¬ r.schedule.completed_by j (a + Δ))
+    (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B) {W : Fin n → Nat}
+    (hW : ∀ m, before c j.task m = true →
+      cnt (runsSome r fun y => ¬ Behind c r j y ∧ y.task = m) a Δ ≤ W m) :
+    cnt (delayed r j) a Δ ≤
+      B + countTo (earlierOwn r j a) j.index * (c.task j.task).cost + sumOver n (before c j.task) W := by
+  have hnd' : ∀ e < Δ, ¬ r.schedule.completed_by j (a + e) := fun e he hc =>
+    hnd (completed_mono (by omega) hc)
+  let own : Nat → Bool := runsSome r fun y => y ≠ j ∧ ¬ Behind c r j y ∧ y.task = j.task
+  let others : Nat → Bool := runsSome r fun y => ¬ Behind c r j y ∧ y.task ≠ j.task
+  have hsplit : cnt (delayed r j) a Δ ≤
+      cnt (fun t => runsSome r (Behind c r j) t || (own t || others t)) a Δ := by
+    refine cnt_mono Δ fun e he hd => ?_
+    obtain ⟨y, _, _, hy⟩ := hb.waiting h (Nat.le_add_right a e) (by omega)
+    cases hr : r.runs (a + e) with
+    | none => exact absurd hr (h.never_idle y _ hy)
+    | some z =>
+      have hne : z ≠ j := by
+        rintro rfl
+        simp [delayed, CoreRun.schedule, hr] at hd
+      by_cases hz : Behind c r j z
+      · simp [runsSome_of hr hz]
+      · by_cases ht : z.task = j.task
+        · have : own (a + e) = true := runsSome_of hr ⟨hne, hz, ht⟩
+          simp [this]
+        · have : others (a + e) = true := runsSome_of hr ⟨hz, ht⟩
+          simp [this]
+  have hor₁ := cnt_or (runsSome r (Behind c r j)) (fun t => own t || others t) a Δ
+  have hor₂ := cnt_or own others a Δ
+  have hbehind := behind_count h hb hj hΔ hB (p := runsSome r (Behind c r j))
+    fun e _ he => runsSome_iff.mp he
+  have hown := (task_count h j.task (earlierOwn r j a) j.index (p := own) (a := a) (Δ := Δ)
+    fun e he hpe => by
+      obtain ⟨y, hr, hne, hy, ht⟩ := runsSome_iff.mp hpe
+      have hlt := own_is_earlier h hr hne ht (hnd' e he)
+      have hsince := hb.released_since h (Nat.le_add_right a e) hr hy
+      refine ⟨y.index, hlt, decide_eq_true ⟨ht ▸ hsince, hlt⟩, ?_⟩
+      rw [← ht]
+      exact hr).1
+  have hcover := cnt_cover (List.finRange n)
+    (fun m t => before c j.task m && runsSome r (fun y => ¬ Behind c r j y ∧ y.task = m) t)
+    (p := others) (a := a) Δ fun e _ he => by
+      obtain ⟨y, hr, hy, ht⟩ := runsSome_iff.mp he
+      refine ⟨y.task, List.mem_finRange _, ?_⟩
+      rw [before_of_competing hy ht, Bool.true_and]
+      exact runsSome_of hr ⟨hy, rfl⟩
+  have hothers : cnt others a Δ ≤ sumOver n (before c j.task) W := by
+    refine Nat.le_trans hcover (sum_le _ fun m => ?_)
+    cases hm : before c j.task m with
+    | false => simp [cnt_none]
+    | true => simpa using hW m hm
+  omega
+
+/-- What a task runs in a window is what it releases there. -/
+theorem runs_le_demand (h : Obeys c r) {j : Job n} {a b Δ E : Nat} (hb : Busy c r j a b) (m : Fin n)
+    (hE : ∀ e < Δ, ∀ y : Job n, r.runs (a + e) = some y → y.task = m → e < E) :
+    cnt (runsSome r fun y => ¬ Behind c r j y ∧ y.task = m) a Δ ≤ demand c m E := by
+  refine Nat.le_trans (task_count h m (releasedIn r m a E) (a + E) fun e he hpe => ?_).1
+    (released_count h m a E _)
+  obtain ⟨y, hr, hy, rfl⟩ := runsSome_iff.mp hpe
+  have h₁ := hb.released_since h (Nat.le_add_right a e) hr hy
+  have h₂ := (h.only_pending y _ hr).1
+  have h₃ := index_le_release h y.task y.index
+  have h₄ := hE e he y hr rfl
+  exact ⟨y.index, by omega, decide_eq_true ⟨h₁, by omega⟩, hr⟩
+
+theorem before_of_preempts {i m : Fin n} (h : preempts c i m = true) : before c i m = true := by
+  have h := of_decide_eq_true h
+  have := c.threshold_le i
+  exact decide_eq_true ⟨h.1, Or.inl (by omega)⟩
+
+/-- The earlier jobs of its task released since `a` are the last `q` before
+it, and `a + q * T` is at most `J` after its nominal release. -/
+theorem own_count (h : Obeys c r) {j : Job n} {a : Nat} (hj : a ≤ r.release j.task j.index) :
+    a + countTo (earlierOwn r j a) j.index * (c.task j.task).period ≤
+      r.nominal j.task j.index + (c.task j.task).jitter := by
+  -- by the first index released at `a` or later
+  obtain ⟨k₀, hk₀, hrel, hfirst⟩ : ∃ k₀ ≤ j.index, a ≤ r.release j.task k₀ ∧
+      ∀ k < k₀, ¬ a ≤ r.release j.task k := by
+    have : ∀ m, a ≤ r.release j.task m → ∃ k₀ ≤ m, a ≤ r.release j.task k₀ ∧
+        ∀ k < k₀, ¬ a ≤ r.release j.task k := by
+      intro m
+      induction m using Nat.strongRecOn with
+      | ind m ih =>
+        intro hm
+        by_cases hex : ∃ k, k < m ∧ a ≤ r.release j.task k
+        · obtain ⟨k, h₁, h₂⟩ := hex
+          obtain ⟨k₀, h₃, h₄⟩ := ih k h₁ h₂
+          exact ⟨k₀, by omega, h₄⟩
+        · exact ⟨m, Nat.le_refl _, hm, fun k h₁ h₂ => hex ⟨k, h₁, h₂⟩⟩
+    exact this _ hj
+  have hcount : countTo (earlierOwn r j a) j.index ≤ j.index - k₀ := by
+    refine countTo_le_span (fun k k' hk hk' => ?_) _
+    have h₁ := of_decide_eq_true hk
+    have h₂ := of_decide_eq_true hk'
+    have : ¬ k < k₀ := fun hl => hfirst k hl h₁.1
+    omega
+  have h₁ := (h.releases j.task).nominal_apart k₀ (j.index - k₀)
+  have h₂ := (h.releases j.task).late_by k₀
+  have h₃ := Nat.mul_le_mul_right (c.task j.task).period hcount
+  rw [Nat.add_sub_cancel' hk₀] at h₁
+  omega
+
+/-! ## The bound -/
+
+/-- **Every job's end**: it is the job `q` of a busy period that starts at
+`a`, and is done by `a + f q`. Assumes that the executor schedules by rules 1
+to 6 (`Obeys`). -/
+theorem finish (h : Obeys c r) {j : Job n} {B L : Nat} {s f : Nat → Nat}
+    (hs : Solves c j.task B L s f) (hpos : 0 < r.cost j) :
+    ∃ a, ∃ q < eta (c.task j.task).period (c.task j.task).jitter L,
+      a ≤ r.release j.task j.index ∧
+      a + q * (c.task j.task).period ≤ r.nominal j.task j.index + (c.task j.task).jitter ∧
+      r.schedule.completed_by j (a + f q) := by
+  obtain ⟨a, b, ha, hjb, hbL, hbusy, hqb⟩ := exists_busy h hpos hs.length_pos hs.blocking hs.length
+  have hown := own_count h ha
+  have hnom := (h.releases j.task).not_early j.index
+  refine ⟨a, countTo (earlierOwn r j a) j.index, le_eta (c.period_pos _) (by omega), ha, hown, ?_⟩
+  have hq : countTo (earlierOwn r j a) j.index < eta (c.task j.task).period (c.task j.task).jitter L :=
+    le_eta (c.period_pos _) (by omega)
+  have hstart := hs.start _ hq
+  have hfinish := hs.finish _ hq
+  have hcost := h.cost_le j
+  generalize hqq : countTo (earlierOwn r j a) j.index = q at *
+  have habs : busy_interval r.schedule (delays c r) j a b :=
+    ⟨⟨⟨ha, hjb⟩, (quiet_iff j a).mpr hbusy.quiet, fun t h₁ h₂ hqt =>
+      hbusy.inside t h₁ h₂ ((quiet_iff j t).mp hqt)⟩, (quiet_iff j b).mpr hqb⟩
+  refine completed_in_busy_interval (cost := (c.task j.task).cost) (rtct := 1) (F := s q + 1)
+    (ibfP := fun Δ => B + q * (c.task j.task).cost + sumOver n (before c j.task) fun m => demand c m Δ)
+    (ibfNP := fun Δ => s q +
+      sumOver n (preempts c j.task) fun m => demand c m Δ - demand c m (s q + 1))
+    work_conserving_run trivial hpos habs hcost (fun Δ hΔ hnd => ?_) (fun hserv Δ hΔ hnd => ?_)
+    (by omega) (by omega) (by omega)
+  · -- before its start: all that is ahead of it
+    show countIn (delayed r j) a (a + Δ) ≤ _
+    rw [countIn_eq_cnt, ← hqq]
+    exact delay_bound h hbusy ha (Nat.le_of_lt hΔ) hnd hs.blocking fun m _ =>
+      runs_le_demand h hbusy m fun e he _ _ _ => he
+  · -- after: only what preempts it is still released
+    show countIn (delayed r j) a (a + Δ) ≤ _
+    rw [countIn_eq_cnt]
+    have hbound := delay_bound h hbusy ha (Nat.le_of_lt hΔ) hnd hs.blocking
+      (W := fun m => demand c m (s q + 1) +
+        if preempts c j.task m then demand c m Δ - demand c m (s q + 1) else 0) fun m hm => by
+      cases hp : preempts c j.task m with
+      | true =>
+        have := runs_le_demand h hbusy m (Δ := Δ) (E := Δ) fun e he _ _ _ => he
+        simp only [ite_true]
+        omega
+      | false =>
+        -- it does not run once `j` has started, which is by `s q`
+        simp only [Bool.false_eq_true, ite_false, Nat.add_zero]
+        refine runs_le_demand h hbusy m fun e he y hr hy => Nat.not_le.mp fun hle => ?_
+        have hst : r.started j (a + e) := started_mono (by omega) hserv
+        have hm' := of_decide_eq_true hm
+        have hne : j ≠ y := by
+          rintro rfl
+          exact hm'.1 hy.symm
+        have hhold := h.hold j y (a + e) hr hne hst
+          ⟨Nat.le_of_lt (release_le_of_started h hst), fun hc => hnd (completed_mono (by omega) hc)⟩
+        rw [hy] at hhold
+        have : preempts c j.task m = true := decide_eq_true ⟨hm'.1, hhold⟩
+        rw [hp] at this
+        exact absurd this (by decide)
+    rw [hqq] at hbound
+    have hsum : sumOver n (before c j.task) (fun m => demand c m (s q + 1) +
+          if preempts c j.task m then demand c m Δ - demand c m (s q + 1) else 0) =
+        sumOver n (before c j.task) (fun m => demand c m (s q + 1)) +
+          sumOver n (preempts c j.task) fun m => demand c m Δ - demand c m (s q + 1) := by
+      unfold sumOver
+      rw [← sum_add]
+      congr 1
+      refine List.map_congr_left fun m _ => ?_
+      cases hb : before c j.task m with
+      | true => simp
+      | false =>
+        have : preempts c j.task m = false := by
+          cases hp : preempts c j.task m with
+          | false => rfl
+          | true => rw [before_of_preempts hp] at hb; exact absurd hb (by decide)
+        simp [this]
+    rw [hsum] at hbound
+    omega
+
+/-- **From the actual release**: `R` bounds every response when it is at least
+`f q - (q * T - J)` for each job of the busy period, the inner difference cut
+at 0. Assumes that the executor schedules by rules 1 to 6 (`Obeys`). -/
+theorem response_from_release (h : Obeys c r) {i : Fin n} {B L R : Nat} {s f : Nat → Nat}
+    (hs : Solves c i B L s f)
+    (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
+      f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) (k : Nat) :
+    r.schedule.completed_by ⟨i, k⟩ (r.release i k + R) := by
+  rcases Nat.eq_zero_or_pos (r.cost ⟨i, k⟩) with h0 | hpos
+  · show r.cost ⟨i, k⟩ ≤ _
+    rw [h0]
+    exact Nat.zero_le _
+  obtain ⟨a, q, hq, ha, hn, hdone⟩ := finish h (j := ⟨i, k⟩) hs hpos
+  have h₁ := (h.releases i).not_early k
+  have h₂ := hR q hq
+  dsimp only at ha hn
+  exact completed_mono (by omega) hdone
+
+/-- **From the nominal release**: nano-ros's own bound, at least
+`f q + J - q * T` for each job of the busy period. Assumes that the executor
+schedules by rules 1 to 6 (`Obeys`). -/
+theorem response_from_nominal (h : Obeys c r) {i : Fin n} {B L R : Nat} {s f : Nat → Nat}
+    (hs : Solves c i B L s f)
+    (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
+      f q + (c.task i).jitter ≤ R + q * (c.task i).period) (k : Nat) :
+    r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R) := by
+  rcases Nat.eq_zero_or_pos (r.cost ⟨i, k⟩) with h0 | hpos
+  · show r.cost ⟨i, k⟩ ≤ _
+    rw [h0]
+    exact Nat.zero_le _
+  obtain ⟨a, q, hq, _, hn, hdone⟩ := finish h (j := ⟨i, k⟩) hs hpos
+  have h₂ := hR q hq
+  dsimp only at hn
+  exact completed_mono (by omega) hdone
+
+/-! ## An example with numbers -/
+
+namespace Example
+
+/-- Task 0 at the more urgent level: 1 every 4. Task 1: 2 every 10, released
+up to 3 late. Task 2 at the same level as task 1 but a less urgent rank: 3
+every 20. -/
+def core : Core 3 where
+  task
+    | 0 => ⟨0, 0, 0, 1, 4, 0⟩
+    | 1 => ⟨1, 0, 1, 2, 10, 3⟩
+    | 2 => ⟨1, 1, 1, 3, 20, 0⟩
+  period_pos := by decide
+  threshold_le := by decide
+
+/-- Task 1's first job waits for task 2 (3) and for task 0 twice, so it starts
+by 5 and is done by 7. Lateness can bring its second job into the same busy
+period of 10: that one starts by 7, is preempted once, and is done by 10. -/
+theorem solved : Solves core 1 3 10 (fun q => if q = 0 then 5 else 7) (fun q => if q = 0 then 7 else 10) where
+  blocking := by
+    unfold blocks
+    decide
+  length_pos := by decide
+  length := by decide
+  start := by decide
+  finish := by decide
+
+/-- So it is done within 7 of its release, however late that was. -/
+example {r : CoreRun 3} (h : Obeys core r) (k : Nat) :
+    r.schedule.completed_by ⟨1, k⟩ (r.release 1 k + 7) :=
+  response_from_release h solved (by decide) k
+
+/-- And within 10 of its nominal release. -/
+example {r : CoreRun 3} (h : Obeys core r) (k : Nat) :
+    r.schedule.completed_by ⟨1, k⟩ (r.nominal 1 k + 10) :=
+  response_from_nominal h solved (by decide) k
+
+/-- One task: 1 every 2. -/
+def single : Core 1 where
+  task _ := ⟨0, 0, 0, 1, 2, 0⟩
+  period_pos := by decide
+  threshold_le := by decide
+
+/-- Each job runs as it is released. -/
+def run : CoreRun 1 where
+  nominal _ k := 2 * k
+  release _ k := 2 * k
+  cost _ := 1
+  runs t := if t % 2 = 0 then some ⟨0, t / 2⟩ else none
+
+theorem run_service (k t : Nat) : run.schedule.service ⟨0, k⟩ t = if 2 * k < t then 1 else 0 := by
+  induction t with
+  | zero => simp [Schedule.service, countTo, sumTo]
+  | succ t ih =>
+    rw [service_succ, ih]
+    have : run.runs t = some ⟨0, k⟩ ↔ t = 2 * k := by
+      simp only [run]
+      split <;> simp <;> omega
+    simp only [this]
+    (repeat' split) <;> omega
+
+/-- The rules can be obeyed. -/
+theorem run_obeys : Obeys single run := by
+  have hpend : ∀ (j : Job 1) t, run.pending j t → t = 2 * j.index := by
+    rintro ⟨i, k⟩ t ⟨h₁, h₂⟩
+    obtain rfl : i = 0 := Subsingleton.elim _ _
+    unfold Schedule.completed_by at h₂
+    rw [run_service] at h₂
+    simp only [run, CoreRun.schedule] at h₁ h₂ ⊢
+    split at h₂ <;> omega
+  have hrun : ∀ (j : Job 1) t, run.runs t = some j → t = 2 * j.index := by
+    rintro ⟨i, k⟩ t h
+    simp only [run] at h
+    split at h
+    · have := congrArg Job.index (Option.some.inj h)
+      dsimp only at this ⊢
+      omega
+    · exact absurd h (by simp)
+  have huniq : ∀ (j j' : Job 1), j.index = j'.index → j = j' := by
+    rintro ⟨i, k⟩ ⟨i', k'⟩ h
+    obtain rfl : i = i' := Subsingleton.elim _ _
+    simp_all
+  refine ⟨fun _ => ⟨fun k => ?_, fun k => ?_, fun k => ?_⟩, fun _ k => ?_, fun _ => Nat.le_refl _, ?_, ?_, ?_, ?_, ?_⟩
+  · simp only [run, single]; omega
+  · exact Nat.le_refl _
+  · exact Nat.le_add_right _ _
+  · simp only [run]; omega
+  · rintro ⟨i, k⟩ t h
+    obtain rfl : i = 0 := Subsingleton.elim _ _
+    have := hrun _ _ h
+    dsimp only at this
+    refine ⟨Nat.le_of_eq this.symm, fun hc => ?_⟩
+    unfold Schedule.completed_by at hc
+    rw [run_service] at hc
+    simp only [run, CoreRun.schedule] at hc
+    split at hc <;> omega
+  · intro j t h hn
+    have := hpend j t h
+    simp [run, this] at hn
+  · intro j j' t h _ hp ha
+    have := huniq j j' (by have := hrun j t h; have := hpend j' t hp; omega)
+    subst this
+    simp [ahead] at ha
+  · intro _ _ _ _ _ _
+    simp [single]
+  · intro j j' t h hne _ hp
+    exact absurd (huniq j j' (by have := hrun j' t h; have := hpend j t hp; omega)) hne
+
+end Example
+
+end RlmProofs.Rta
