@@ -783,6 +783,12 @@ fn earlier(a: Option<Arrival>, b: Arrival) -> Option<Arrival> {
 ///   the subscription of an edge that is such a read. A hop no declared path
 ///   accounts for may be one, so it is treated as one.
 ///
+/// The last instant is right only if **each hop and path keeps the order** of
+/// what passes through it, and nothing off the route writes the cache. The
+/// cache holds the last value to arrive: with two messages swapped, that can
+/// be the older one, for as long as nothing follows it. No contract key
+/// states either, so a bound through a cache rests on both (rlm #72).
+///
 /// A path that reads two caches uses both values, so the first to be ready
 /// counts between two subscriptions, and the last writer within one.
 #[allow(clippy::too_many_arguments)]

@@ -117,9 +117,20 @@ min_j B_j + L(P), tight too; at a `sync:` path (a) holds under both. (b) is
 about a path that its inputs trigger. Where the branches lead into a cache that
 P samples, directly or after meeting in a path that forwards both, the first
 arrival can be overwritten by an older value (theorem 2, premise K), so the
-earliest route also takes max_j B_j there (#71). A writer of the cache that is
-not on the route breaks K for both routes (#72). The
-same choice applies where the branches end at two publishers of the
+earliest route also takes max_j B_j there (#71). For both routes that rests on
+two premises no contract key states, so a report has to name them (#72):
+
+- **Order.** Each hop and each path keeps the order. By max_j B_j every branch
+  has delivered the change, but the cache holds the last value to *arrive*: if
+  two messages were swapped, that can be the older one, and it stays until the
+  next arrives. Without the order, the bound also needs one more value within
+  some O after max_j B_j, and is O longer; the cache's own `max_outage` gives
+  O, where values keep coming. It then also needs every output of an
+  activation within L(P), not only one.
+- **No other writer.** Nothing off the route writes the cache, directly or by
+  triggering a path upstream of it.
+
+The same choice applies where the branches end at two publishers of the
 chain's output: max over the ends for latest, min for earliest.
 
 ## Theorem 4: rate propagation
