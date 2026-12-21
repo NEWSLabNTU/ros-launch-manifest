@@ -15,8 +15,9 @@ its place `q` in a busy period and its end. Two bounds follow:
 * `response_from_nominal`: from the nominal release, the bound nano-ros
   reports: the largest `f q + J - q * T`.
 
-Every result here assumes `Obeys`: that **the executor schedules by rules 1 to
-6** of `Levels.lean`, and the other premises named there.
+Every result here assumes that **the executor schedules by rules 1 to 6** of
+`Levels.lean` (`Obeys`, and `InRankOrder` for the task's own level), and the
+other premises named there.
 -/
 
 namespace RlmProofs.Rta
@@ -138,7 +139,8 @@ def earlierOwn (r : CoreRun n) (j : Job n) (a k : Nat) : Bool :=
 
 /-- An earlier job of a task is ahead of `j`, and stays so: while `j` waits or
 runs, no later one of its task runs. -/
-theorem own_is_earlier (h : Obeys c r) {j x : Job n} {t : Nat} (hr : r.runs t = some x) (hne : x ≠ j)
+theorem own_is_earlier (h : Obeys c r) {j x : Job n} (ho : InRankOrder c r (c.task j.task).level)
+    {t : Nat} (hr : r.runs t = some x) (hne : x ≠ j)
     (htask : x.task = j.task) (hnd : ¬ r.schedule.completed_by j t) : x.index < j.index := by
   apply Classical.byContradiction
   intro hge
@@ -159,9 +161,9 @@ theorem own_is_earlier (h : Obeys c r) {j x : Job n} {t : Nat} (hr : r.runs t = 
   -- before `j`'s release, which is no later than its own
   by_cases hs : r.started x t
   · obtain ⟨u, _, hut, hu, hnu⟩ := first_service (a := 0) (Nat.lt_irrefl _) hs
-    exact h.start x j u hu hnu ⟨Nat.le_trans hrel (h.only_pending x u hu).1,
-      fun hc => hnd (completed_mono (Nat.le_of_lt hut) hc)⟩ hahead
-  · exact h.start x j t hr hs hpend hahead
+    exact ho x j u hu hnu ⟨Nat.le_trans hrel (h.only_pending x u hu).1,
+      fun hc => hnd (completed_mono (Nat.le_of_lt hut) hc)⟩ (by rw [htask]) rfl hahead
+  · exact ho x j t hr hs hpend (by rw [htask]) rfl hahead
 
 theorem before_of_competing {j x : Job n} (h : ¬ Behind c j x) (hne : x.task ≠ j.task) :
     before c j.task x.task = true := by
@@ -171,7 +173,8 @@ theorem before_of_competing {j x : Job n} (h : ¬ Behind c j x) (hne : x.task �
 /-- **What delays `j`** in the first `Δ` of its busy interval, while it is not
 done: at most one job behind it, `q` earlier jobs of its own task, and what
 the tasks `before` it can run, `W m` each. -/
-theorem delay_bound (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r j a b)
+theorem delay_bound (h : Obeys c r) {j : Job n} (ho : InRankOrder c r (c.task j.task).level)
+    {a b B Δ : Nat} (hb : Busy c r j a b)
     (hΔ : a + Δ ≤ b)
     (hnd : ¬ r.schedule.completed_by j (a + Δ))
     (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B) {W : Fin n → Nat}
@@ -202,12 +205,12 @@ theorem delay_bound (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r 
           simp [this]
   have hor₁ := cnt_or (runsSome r (Behind c j)) (fun t => own t || others t) a Δ
   have hor₂ := cnt_or own others a Δ
-  have hbehind := behind_count h hb hΔ hB (p := runsSome r (Behind c j))
+  have hbehind := behind_count h ho hb hΔ hB (p := runsSome r (Behind c j))
     fun e _ he => runsSome_iff.mp he
   have hown := (task_count h j.task (earlierOwn r j a) j.index (p := own) (a := a) (Δ := Δ)
     fun e he hpe => by
       obtain ⟨y, hr, hne, hy, ht⟩ := runsSome_iff.mp hpe
-      have hlt := own_is_earlier h hr hne ht (hnd' e he)
+      have hlt := own_is_earlier h ho hr hne ht (hnd' e he)
       have hsince := hb.released_since h (Nat.le_add_right a e) hr hy
       refine ⟨y.index, hlt, decide_eq_true ⟨ht ▸ hsince, hlt⟩, ?_⟩
       rw [← ht]
@@ -280,14 +283,15 @@ theorem own_count (h : Obeys c r) {j : Job n} {a : Nat} (hj : a ≤ r.release j.
 
 /-- **Every job's end**: it is the job `q` of a busy period that starts at
 `a`, and is done by `a + f q`. Assumes that the executor schedules by rules 1
-to 6 (`Obeys`). -/
-theorem finish (h : Obeys c r) {j : Job n} {B L : Nat} {s f : Nat → Nat}
+to 6 (`Obeys`, `InRankOrder`). -/
+theorem finish (h : Obeys c r) {j : Job n} (ho : InRankOrder c r (c.task j.task).level)
+    {B L : Nat} {s f : Nat → Nat}
     (hs : Solves c j.task B L s f) (hpos : 0 < r.cost j) :
     ∃ a, ∃ q < eta (c.task j.task).period (c.task j.task).jitter L,
       a ≤ r.release j.task j.index ∧
       a + q * (c.task j.task).period ≤ r.nominal j.task j.index + (c.task j.task).jitter ∧
       r.schedule.completed_by j (a + f q) := by
-  obtain ⟨a, b, ha, hjb, hbL, hbusy, hqb⟩ := exists_busy h hpos hs.length_pos hs.blocking hs.length
+  obtain ⟨a, b, ha, hjb, hbL, hbusy, hqb⟩ := exists_busy h ho hpos hs.length_pos hs.blocking hs.length
   have hown := own_count h ha
   have hnom := (h.releases j.task).not_early j.index
   refine ⟨a, countTo (earlierOwn r j a) j.index, le_eta (c.period_pos _) (by omega), ha, hown, ?_⟩
@@ -309,12 +313,12 @@ theorem finish (h : Obeys c r) {j : Job n} {B L : Nat} {s f : Nat → Nat}
   · -- before its start: all that is ahead of it
     show countIn (delayed r j) a (a + Δ) ≤ _
     rw [countIn_eq_cnt, ← hqq]
-    exact delay_bound h hbusy (Nat.le_of_lt hΔ) hnd hs.blocking fun m _ =>
+    exact delay_bound h ho hbusy (Nat.le_of_lt hΔ) hnd hs.blocking fun m _ =>
       runs_le_demand h hbusy m fun e he _ _ _ => he
   · -- after: only what preempts it is still released
     show countIn (delayed r j) a (a + Δ) ≤ _
     rw [countIn_eq_cnt]
-    have hbound := delay_bound h hbusy (Nat.le_of_lt hΔ) hnd hs.blocking
+    have hbound := delay_bound h ho hbusy (Nat.le_of_lt hΔ) hnd hs.blocking
       (W := fun m => demand c m (s q + 1) +
         if preempts c j.task m then demand c m Δ - demand c m (s q + 1) else 0) fun m hm => by
       cases hp : preempts c j.task m with
@@ -359,8 +363,10 @@ theorem finish (h : Obeys c r) {j : Job n} {B L : Nat} {s f : Nat → Nat}
 
 /-- **From the actual release**: `R` bounds every response when it is at least
 `f q - (q * T - J)` for each job of the busy period, the inner difference cut
-at 0. Assumes that the executor schedules by rules 1 to 6 (`Obeys`). -/
-theorem response_from_release (h : Obeys c r) {i : Fin n} {B L R : Nat} {s f : Nat → Nat}
+at 0. Assumes that the executor schedules by rules 1 to 6 (`Obeys`,
+`InRankOrder`). -/
+theorem response_from_release (h : Obeys c r) {i : Fin n} (ho : InRankOrder c r (c.task i).level)
+    {B L R : Nat} {s f : Nat → Nat}
     (hs : Solves c i B L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) (k : Nat) :
@@ -369,7 +375,7 @@ theorem response_from_release (h : Obeys c r) {i : Fin n} {B L R : Nat} {s f : N
   · show r.cost ⟨i, k⟩ ≤ _
     rw [h0]
     exact Nat.zero_le _
-  obtain ⟨a, q, hq, ha, hn, hdone⟩ := finish h (j := ⟨i, k⟩) hs hpos
+  obtain ⟨a, q, hq, ha, hn, hdone⟩ := finish h (j := ⟨i, k⟩) ho hs hpos
   have h₁ := (h.releases i).not_early k
   have h₂ := hR q hq
   dsimp only at ha hn
@@ -377,8 +383,9 @@ theorem response_from_release (h : Obeys c r) {i : Fin n} {B L R : Nat} {s f : N
 
 /-- **From the nominal release**: nano-ros's own bound, at least
 `f q + J - q * T` for each job of the busy period. Assumes that the executor
-schedules by rules 1 to 6 (`Obeys`). -/
-theorem response_from_nominal (h : Obeys c r) {i : Fin n} {B L R : Nat} {s f : Nat → Nat}
+schedules by rules 1 to 6 (`Obeys`, `InRankOrder`). -/
+theorem response_from_nominal (h : Obeys c r) {i : Fin n} (ho : InRankOrder c r (c.task i).level)
+    {B L R : Nat} {s f : Nat → Nat}
     (hs : Solves c i B L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q + (c.task i).jitter ≤ R + q * (c.task i).period) (k : Nat) :
@@ -387,7 +394,7 @@ theorem response_from_nominal (h : Obeys c r) {i : Fin n} {B L R : Nat} {s f : N
   · show r.cost ⟨i, k⟩ ≤ _
     rw [h0]
     exact Nat.zero_le _
-  obtain ⟨a, q, hq, _, hn, hdone⟩ := finish h (j := ⟨i, k⟩) hs hpos
+  obtain ⟨a, q, hq, _, hn, hdone⟩ := finish h (j := ⟨i, k⟩) ho hs hpos
   have h₂ := hR q hq
   dsimp only at hn
   exact completed_mono (by omega) hdone
@@ -420,14 +427,14 @@ theorem solved : Solves core 1 3 10 (fun q => if q = 0 then 5 else 7) (fun q => 
   finish := by decide
 
 /-- So it is done within 7 of its release, however late that was. -/
-example {r : CoreRun 3} (h : Obeys core r) (k : Nat) :
+example {r : CoreRun 3} (h : Obeys core r) (ho : InRankOrder core r 1) (k : Nat) :
     r.schedule.completed_by ⟨1, k⟩ (r.release 1 k + 7) :=
-  response_from_release h solved (by decide) k
+  response_from_release (i := 1) h ho solved (by decide) k
 
 /-- And within 10 of its nominal release. -/
-example {r : CoreRun 3} (h : Obeys core r) (k : Nat) :
+example {r : CoreRun 3} (h : Obeys core r) (ho : InRankOrder core r 1) (k : Nat) :
     r.schedule.completed_by ⟨1, k⟩ (r.nominal 1 k + 10) :=
-  response_from_nominal h solved (by decide) k
+  response_from_nominal (i := 1) h ho solved (by decide) k
 
 /-- One task: 1 every 2. -/
 def single : Core 1 where
@@ -453,23 +460,27 @@ theorem run_service (k t : Nat) : run.schedule.service ⟨0, k⟩ t = if 2 * k <
     simp only [this]
     (repeat' split) <;> omega
 
+theorem run_pending : ∀ (j : Job 1) t, run.pending j t → t = 2 * j.index := by
+  rintro ⟨i, k⟩ t ⟨h₁, h₂⟩
+  obtain rfl : i = 0 := Subsingleton.elim _ _
+  unfold Schedule.completed_by at h₂
+  rw [run_service] at h₂
+  simp only [run, CoreRun.schedule] at h₁ h₂ ⊢
+  split at h₂ <;> omega
+
+theorem run_index : ∀ (j : Job 1) t, run.runs t = some j → t = 2 * j.index := by
+  rintro ⟨i, k⟩ t h
+  simp only [run] at h
+  split at h
+  · have := congrArg Job.index (Option.some.inj h)
+    dsimp only at this ⊢
+    omega
+  · exact absurd h (by simp)
+
 /-- The rules can be obeyed. -/
 theorem run_obeys : Obeys single run := by
-  have hpend : ∀ (j : Job 1) t, run.pending j t → t = 2 * j.index := by
-    rintro ⟨i, k⟩ t ⟨h₁, h₂⟩
-    obtain rfl : i = 0 := Subsingleton.elim _ _
-    unfold Schedule.completed_by at h₂
-    rw [run_service] at h₂
-    simp only [run, CoreRun.schedule] at h₁ h₂ ⊢
-    split at h₂ <;> omega
-  have hrun : ∀ (j : Job 1) t, run.runs t = some j → t = 2 * j.index := by
-    rintro ⟨i, k⟩ t h
-    simp only [run] at h
-    split at h
-    · have := congrArg Job.index (Option.some.inj h)
-      dsimp only at this ⊢
-      omega
-    · exact absurd h (by simp)
+  have hpend := run_pending
+  have hrun := run_index
   have huniq : ∀ (j j' : Job 1), j.index = j'.index → j = j' := by
     rintro ⟨i, k⟩ ⟨i', k'⟩ h
     obtain rfl : i = i' := Subsingleton.elim _ _
@@ -491,14 +502,21 @@ theorem run_obeys : Obeys single run := by
   · intro j t h hn
     have := hpend j t h
     simp [run, this] at hn
-  · intro j j' t h _ hp ha
-    have := huniq j j' (by have := hrun j t h; have := hpend j' t hp; omega)
-    subst this
-    simp [ahead] at ha
+  · intro _ _ _ _ _ _
+    simp [single]
   · intro _ _ _ _ _ _
     simp [single]
   · intro j j' t h hne _ hp
     exact absurd (huniq j j' (by have := hrun j' t h; have := hpend j t hp; omega)) hne
+
+/-- And inside every level. -/
+theorem run_in_rank_order (l : Nat) : InRankOrder single run l := by
+  intro j j' t h _ hp _ _ ha
+  have h₁ := run_index j t h
+  have h₂ := run_pending j' t hp
+  have h₃ : j.task = j'.task := Subsingleton.elim _ _
+  simp only [ahead, single] at ha
+  omega
 
 end Example
 

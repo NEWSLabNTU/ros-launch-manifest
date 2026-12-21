@@ -35,3 +35,4 @@ import RlmProofs.Rta.Counting
 import RlmProofs.Rta.Busy
 import RlmProofs.Rta.Demand
 import RlmProofs.Rta.Response
+import RlmProofs.Check.Response
