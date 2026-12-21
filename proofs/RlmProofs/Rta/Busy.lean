@@ -155,20 +155,25 @@ theorem released_since (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a
   Nat.not_lt.mp fun hlt => not_done_before h h₁ hr (hb.quiet p hp hlt)
 
 /-- A job behind `j` that runs in the interval had started before it. -/
-theorem behind_started (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b)
+theorem behind_started (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
+    (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l) : r.started l a := by
   -- it does not start inside
   have inside : ∀ u, a ≤ u → u < b → r.runs u = some l → r.started l u := fun u h₃ h₄ hu =>
     Classical.byContradiction fun hns => by
       obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₃ h₄
-      exact h.start l p u hu hns hpend (Behind.of_competing hp hl).ahead
+      have h₅ := level_le_of_competing hp
+      have h₆ := level_le_of_behind hl
+      have h₇ := h.start l p u hu hns hpend
+      exact ho l p u hu hns hpend (by omega) (by omega) (Behind.of_competing hp hl).ahead
   apply Classical.byContradiction
   intro hna
   obtain ⟨u, h₃, h₄, h₅, h₆⟩ := first_service hna (inside t h₁ h₂ hr)
   exact h₆ (inside u h₃ (Nat.lt_trans h₄ h₂) h₅)
 
 /-- Only one job behind `j` runs in the interval. -/
-theorem one_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
+theorem one_behind (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
+    (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     (h₁' : a ≤ t') (h₂' : t' < b) {l l' : Job n} (hr : r.runs t = some l) (hr' : r.runs t' = some l')
     (hl : Behind c j l) (hl' : Behind c j l') : l = l' := by
   -- of two, the one that started second holds a more urgent level than the
@@ -185,9 +190,9 @@ theorem one_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a 
     omega
   apply Classical.byContradiction
   intro hne
-  obtain ⟨u, _, hua, hu, hnu⟩ := first_service (a := 0) (Nat.lt_irrefl _) (hb.behind_started h h₁ h₂ hr hl)
+  obtain ⟨u, _, hua, hu, hnu⟩ := first_service (a := 0) (Nat.lt_irrefl _) (hb.behind_started h ho h₁ h₂ hr hl)
   obtain ⟨u', _, hua', hu', hnu'⟩ :=
-    first_service (a := 0) (Nat.lt_irrefl _) (hb.behind_started h h₁' h₂' hr' hl')
+    first_service (a := 0) (Nat.lt_irrefl _) (hb.behind_started h ho h₁' h₂' hr' hl')
   have after : ∀ {x : Job n} {v w : Nat}, r.runs v = some x → v < w → r.started x w := by
     intro x v w hv hvw
     refine started_mono hvw ?_
@@ -201,10 +206,11 @@ theorem one_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a 
   · exact clash h₁' h₂' hr' hl' hl (Ne.symm hne) u hu (after hu' hgt) (by omega)
 
 /-- Its task is one that blocks `j`'s. -/
-theorem behind_blocks (h : Obeys c r) (hb : Busy c r j a b) {t : Nat}
+theorem behind_blocks (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
+    (hb : Busy c r j a b) {t : Nat}
     (h₁ : a ≤ t) (h₂ : t < b) {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l) :
     blocks c j.task l.task := by
-  have hs := hb.behind_started h h₁ h₂ hr hl
+  have hs := hb.behind_started h ho h₁ h₂ hr hl
   have hrel := release_le_of_started h hs
   obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₁ h₂
   have h₃ := h.preempt l p t hr (started_mono h₁ hs) hpend

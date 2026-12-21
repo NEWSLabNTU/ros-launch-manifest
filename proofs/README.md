@@ -34,9 +34,10 @@ as predicates over σ.
 | `RlmProofs/Compose/Settled.lean` | a cache any number of branches feed: old values stop coming, the last one taken may stay, and `max_outage` bounds how long |
 | `RlmProofs/Rta/Abstract.lean` | the abstract response-time theorem, ported from Prosa: bounds on what delays a job, before and after it starts, bound its response |
 | `RlmProofs/Rta/Arrivals.lean` | how many jobs of a periodic task with jitter a window can hold |
-| `RlmProofs/Rta/Levels.lean` | the scheduler's rules on one core: levels, ranks and preemption thresholds |
+| `RlmProofs/Rta/Levels.lean` | the scheduler's rules on one core: levels, preemption thresholds, and rank order inside a level |
 | `RlmProofs/Rta/{Counting,Busy,Demand}.lean` | busy intervals: at most one blocking job, and a bound on the length |
 | `RlmProofs/Rta/Response.lean` | the response-time bound of nano-ros's analysis, from the actual and from the nominal release |
+| `RlmProofs/Check/Response.lean` | the checker of a response-time bound: it tests an analysis's numbers, or names the premise that leaves a callback unanalysable |
 | `simulate_rta.py` | random cores run by the same rules, each response compared with that bound; not part of CI |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):

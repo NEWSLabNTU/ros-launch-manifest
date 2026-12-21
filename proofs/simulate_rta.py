@@ -7,7 +7,9 @@ Both come from the same rules as the proof. So a run can find an error in the
 theorem or in the formula, but not a wrong rule.
 
 Tasks of equal rank run in the order they are registered, in the order they
-are released, or in any order, chosen for each run.
+are released, or in any order, chosen for each run. In some runs one level
+ignores ranks when it picks the next job, as one that a timer shares does; the
+bounds of the other levels have to hold all the same.
 
 Not part of CI. The same --cores and --seed repeat the same run:
 
@@ -47,7 +49,7 @@ def bounds(ts, i):
     return act, nom
 
 
-def simulate(ts, H, rng):
+def simulate(ts, H, rng, unordered=None):
     jobs = []
     for i, (lv, rk, th, C, T, J) in enumerate(ts):
         nomt = rng.randrange(0, T)
@@ -67,12 +69,13 @@ def simulate(ts, H, rng):
         pend = [j for j in jobs if j[3] <= t and j[6] is None]
         if pend:
             st = [j for j in pend if j[5] > 0]
-            if ties == "any":
+            if ties == "any" or unordered is not None:
                 rng.shuffle(order)
             top = min(
                 pend,
                 key=lambda j: (
-                    *ts[j[0]][:2],
+                    ts[j[0]][0],
+                    0 if ts[j[0]][0] == unordered else ts[j[0]][1],
                     j[3] if ties == "release" else 0,
                     order[j[0]],
                     j[1],
@@ -98,7 +101,7 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     args = ap.parse_args()
     rng = random.Random(args.seed)
-    cores = jobs = reached = over = 0
+    cores = jobs = reached = over = broken = 0
     while cores < args.cores:
         tasks = []
         for _ in range(rng.randint(1, 4)):
@@ -119,8 +122,14 @@ def main():
             continue  # overloaded
         cores += 1
         worst = [0] * len(tasks)
-        for _ in range(4):
-            for i, _, nominal, release, _, _, end in simulate(tasks, 150, rng):
+        for run in range(4):
+            unordered = rng.randint(0, 2) if run == 3 else None
+            for i, _, nominal, release, _, _, end in simulate(tasks, 150, rng, unordered):
+                if tasks[i][0] == unordered:
+                    broken += (
+                        end - release > bound[i][0] or end - nominal > bound[i][1]
+                    )
+                    continue
                 jobs += 1
                 worst[i] = max(worst[i], end - release)
                 if end - release > bound[i][0] or end - nominal > bound[i][1]:
@@ -131,7 +140,8 @@ def main():
         reached += sum(w == b[0] for w, b in zip(worst, bound))
     print(
         f"{cores} cores, {jobs} jobs, {over} over a bound, "
-        f"{reached} tasks reached the bound from the actual release"
+        f"{reached} tasks reached the bound from the actual release; "
+        f"{broken} jobs of a level without rank order went over"
     )
     return 1 if over else 0
 

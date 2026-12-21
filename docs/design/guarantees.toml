@@ -45,7 +45,11 @@
 id = "P1"
 title = "Per-core schedulability: every job of a path completes within its deadline"
 [property.lean]
-status = "planned"
+status = "partial"
+note = "Proved for one core under fixed priority with preemption thresholds, release jitter and blocking: numbers that pass the check bound every response. The check gives no answer for a core with a budget, a mid-run wait, a lock inside the RMW library or work after a pass, nor for a level where a callback can wait one more pass, as beside a timer. That the executor follows the scheduling rules is assumed, and no tool runs the check yet."
+evidence = [
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.answer_sound" },
+]
 [property.static]
 status = "partial"
 note = "nano-ros runs fixed-priority response-time analysis per core, with blocking, jitter and kernel overheads. A miss is a warning unless the image is a safety image or raises the lint, and inter-processor interrupts are not yet charged. A timer that comes due while its level is already running callbacks can wait for all of them, and the analysis does not count that wait, so a deadline can be reported as met that the image misses. The same holds for a callback released again before its level has finished a round."
