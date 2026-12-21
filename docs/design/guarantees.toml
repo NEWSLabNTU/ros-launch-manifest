@@ -46,13 +46,13 @@ id = "P1"
 title = "Per-core schedulability: every job of a path completes within its deadline"
 [property.lean]
 status = "partial"
-note = "Proved for one core under fixed priority with preemption thresholds, release jitter and blocking: numbers that pass the check bound every response. The check gives no answer for a core with a budget, a mid-run wait, a lock inside the RMW library or work after a pass, nor for a level where a callback can wait one more pass, as beside a timer. That the executor follows the scheduling rules is assumed, and no tool runs the check yet."
+note = "Proved for one core under fixed priority with preemption thresholds, release jitter and blocking: numbers that pass the check bound every response. The check gives no answer for a core with a budget, a mid-run wait, a lock inside the RMW library or work after a pass, nor for a level where a callback can wait one more pass, as beside a timer. That the executor follows the scheduling rules is assumed. It does not where several messages of one subscription wait together, and the check does not refuse that case yet. No tool runs the check yet."
 evidence = [
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.answer_sound" },
 ]
 [property.static]
 status = "partial"
-note = "nano-ros runs fixed-priority response-time analysis per core, with blocking, jitter and kernel overheads. A miss is a warning unless the image is a safety image or raises the lint, and inter-processor interrupts are not yet charged. A timer that comes due while its level is already running callbacks can wait for all of them, and the analysis does not count that wait, so a deadline can be reported as met that the image misses. The same holds for a callback released again before its level has finished a round."
+note = "nano-ros runs fixed-priority response-time analysis per core, with blocking, jitter and kernel overheads. A miss is a warning unless the image is a safety image or raises the lint, and inter-processor interrupts are not yet charged. A timer that comes due while its level is already running callbacks can wait for all of them, and the analysis does not count that wait, so a deadline can be reported as met that the image misses. The same holds for a callback released again before its level has finished a round. When several messages of one subscription wait together, the analysis counts one: a plain subscription runs its callback for all of them before a more urgent one can start, and some other kinds run one and leave the rest until something else wakes the level."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "rta::analyse" },
   { repo = "nano-ros", kind = "rule", ref = "rt-deadline-infeasible" },
@@ -78,7 +78,7 @@ title = "An executor level as limited-preemptive fixed-priority scheduling on th
 status = "planned"
 [property.static]
 status = "partial"
-note = "The analysis models levels as fixed priority with preemption thresholds and run-to-completion inside a level, with kernel and cooperative servers and the RMW backend's tasks as interference. There is no general restricted-supply model beyond these server shapes. A timer that comes due while its level is already running callbacks can wait for all of them, and the analysis does not count that wait."
+note = "The analysis models levels as fixed priority with preemption thresholds and run-to-completion inside a level, with kernel and cooperative servers and the RMW backend's tasks as interference. There is no general restricted-supply model beyond these server shapes. A timer that comes due while its level is already running callbacks can wait for all of them, and the analysis does not count that wait. Nor does it count several messages of one subscription waiting together."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "ExecutorPass" },
   { repo = "nano-ros", kind = "symbol", ref = "backend_verdicts" },
@@ -123,7 +123,7 @@ title = "Weakly-hard deadline misses: at most m in any K"
 status = "planned"
 [property.static]
 status = "partial"
-note = "The analysis accepts a response over the deadline when the stated miss tolerance allows it; the (m, K) bound is not derived by a typical-worst-case analysis. It rests on the same response times, which miss a timer's wait for its level."
+note = "The analysis accepts a response over the deadline when the stated miss tolerance allows it; the (m, K) bound is not derived by a typical-worst-case analysis. It rests on the same response times, which miss a timer's wait for its level and several messages of one subscription waiting together."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "MissTolerance" },
 ]
@@ -252,7 +252,7 @@ evidence = [
 ]
 [property.static]
 status = "partial"
-note = "rlm and nano-ros bound the route. On Linux, play_launch charges an unknown read wait as 0 ms, reports it only as info and still judges the chain, so a chain can appear to fit on a total that is too low. On nano-ros the total uses response times that miss a timer's wait for its level, so it can be too low as well."
+note = "rlm and nano-ros bound the route. On Linux, play_launch charges an unknown read wait as 0 ms, reports it only as info and still judges the chain, so a chain can appear to fit on a total that is too low. On nano-ros the total uses response times that miss a timer's wait for its level, and several messages of one subscription waiting together, so it can be too low as well."
 evidence = [
   { repo = "rlm", kind = "rule", ref = "chain-latency" },
   { repo = "nano-ros", kind = "rule", ref = "rt-chain-misses" },
