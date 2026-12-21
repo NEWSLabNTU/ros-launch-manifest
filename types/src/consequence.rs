@@ -323,8 +323,8 @@ pub enum ReactionStart {
     /// The path's trigger includes the subscription: the detection starts
     /// it, and the hop costs its `max_latency`.
     Triggered,
-    /// A timer path: the node evaluates the subscription on its tick (a
-    /// watchdog), so detection waits for the next release. The hop costs
+    /// A timer path that polls the subscription ([`timer_polls`]): the node
+    /// evaluates it on the path's tick (a watchdog), so detection waits for the next release. The hop costs
     /// `sampling_ms` (one period plus the timer's release jitter, as
     /// [`sampling_cost_ms`]) on top of its `max_latency`.
     Polled { sampling_ms: f64 },
@@ -340,21 +340,39 @@ pub enum ReactionStart {
     Read,
     /// None of these: the violation would never start it
     /// (`reaction-unreachable`). A path with no trigger in effect
-    /// (`Unclassified`) is one, as are `once` and `aperiodic` paths, and
+    /// (`Unclassified`) is one, as are `once` and `aperiodic` paths, a timer
+    /// path that does not read the sampled subscription, and
     /// an input-triggered path that neither is triggered by the subscription
     /// nor reads it.
     Unreachable,
 }
 
+/// Whether the timer path `path_name` can evaluate a subscription of its node
+/// on its tick, as far as the contract says.
+///
+/// - A `sampled: true` subscription: only the paths that read it do
+///   (`readers`, from [`crate::NodeDecl::paths_reading`]). A path that writes
+///   `reads:` without it does not, nor does one that writes none while
+///   another path names the subscription.
+/// - Any other subscription: `reads:` cannot name it (`reads-unknown`), so
+///   the contract cannot say that a timer path does not look at it, and the
+///   named path is taken at its word. That is a watchdog whose input's own
+///   callback stores the arrival time.
+pub fn timer_polls(path_name: &str, sampled: bool, readers: &[&str]) -> bool {
+    !sampled || readers.contains(&path_name)
+}
+
 /// How `path`, named by `subscriber`'s `fault_reaction.reaction`, starts.
-/// Both consumers call this: the per-subscriber `reaction-unreachable`
-/// check, the reaction walk's first hop, and `reaction-within`.
-pub fn reaction_start(path: &crate::PathDecl, subscriber: &str) -> ReactionStart {
+/// `polls` is [`timer_polls`] for this path and subscription; it decides
+/// nothing for a path that is not a timer's. Both consumers call this: the
+/// per-subscriber `reaction-unreachable` check, the reaction walk's first
+/// hop, and `reaction-within`.
+pub fn reaction_start(path: &crate::PathDecl, subscriber: &str, polls: bool) -> ReactionStart {
     match path.effective_trigger() {
         EffectiveTrigger::Input(eps) if eps.iter().any(|e| e == subscriber) => {
             ReactionStart::Triggered
         }
-        EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => ReactionStart::Polled {
+        EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 && polls => ReactionStart::Polled {
             sampling_ms: sampling_cost_ms(
                 rate_hz,
                 path.timer_jitter()
@@ -375,8 +393,8 @@ pub fn reaction_start(path: &crate::PathDecl, subscriber: &str) -> ReactionStart
 /// first term of the reaction walk. `None` when the path is unreachable or
 /// states no `max_latency`, and for a reading path ([`ReactionStart::Read`]),
 /// whose wait needs the topics' rates: [`reaction_hop_reading_ms`].
-pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str) -> Option<f64> {
-    reaction_hop_reading_ms(path, subscriber, None)
+pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str, polls: bool) -> Option<f64> {
+    reaction_hop_reading_ms(path, subscriber, polls, None)
 }
 
 /// [`reaction_hop_ms`] with the read wait of a reading path
@@ -387,13 +405,14 @@ pub fn reaction_hop_ms(path: &crate::PathDecl, subscriber: &str) -> Option<f64> 
 pub fn reaction_hop_reading_ms(
     path: &crate::PathDecl,
     subscriber: &str,
+    polls: bool,
     read_wait_ms: Option<f64>,
 ) -> Option<f64> {
     let latency = path
         .max_latency
         .as_ref()
         .and_then(crate::bound::Bound::ms)?;
-    match reaction_start(path, subscriber) {
+    match reaction_start(path, subscriber, polls) {
         ReactionStart::Triggered => Some(latency),
         ReactionStart::Polled { sampling_ms } => Some(latency + sampling_ms),
         ReactionStart::Read => read_wait_ms.map(|w| latency + w),
@@ -441,14 +460,20 @@ mod tests {
         .unwrap();
         let p = &m.nodes["gate"].paths;
         assert_eq!(
-            reaction_start(&p["tick"], "hb"),
+            reaction_start(&p["tick"], "hb", true),
             ReactionStart::Polled { sampling_ms: 102.0 }
         );
-        assert_eq!(reaction_hop_ms(&p["tick"], "hb"), Some(107.0));
-        assert_eq!(reaction_start(&p["on_hb"], "hb"), ReactionStart::Triggered);
-        assert_eq!(reaction_hop_ms(&p["on_hb"], "hb"), Some(1.0));
-        assert_eq!(reaction_start(&p["fwd"], "hb"), ReactionStart::Unreachable);
-        assert_eq!(reaction_hop_ms(&p["fwd"], "hb"), None);
+        assert_eq!(reaction_hop_ms(&p["tick"], "hb", true), Some(107.0));
+        assert_eq!(
+            reaction_start(&p["on_hb"], "hb", true),
+            ReactionStart::Triggered
+        );
+        assert_eq!(reaction_hop_ms(&p["on_hb"], "hb", true), Some(1.0));
+        assert_eq!(
+            reaction_start(&p["fwd"], "hb", true),
+            ReactionStart::Unreachable
+        );
+        assert_eq!(reaction_hop_ms(&p["fwd"], "hb", true), None);
     }
 
     /// autoware-contract #123 (v0.3.61): an input-triggered path that reads
@@ -467,17 +492,61 @@ mod tests {
         )
         .unwrap();
         let p = &m.nodes["dc"].paths;
-        assert_eq!(reaction_start(&p["correct"], "twist"), ReactionStart::Read);
-        assert_eq!(reaction_hop_ms(&p["correct"], "twist"), None);
         assert_eq!(
-            reaction_hop_reading_ms(&p["correct"], "twist", Some(100.0)),
+            reaction_start(&p["correct"], "twist", true),
+            ReactionStart::Read
+        );
+        assert_eq!(reaction_hop_ms(&p["correct"], "twist", true), None);
+        assert_eq!(
+            reaction_hop_reading_ms(&p["correct"], "twist", false, Some(100.0)),
             Some(110.0)
         );
         // Triggered by the cloud, not reading it: still triggered.
         assert_eq!(
-            reaction_start(&p["correct"], "cloud"),
+            reaction_start(&p["correct"], "cloud", true),
             ReactionStart::Triggered
         );
+    }
+
+    /// A timer path is a reaction only when it polls the input: every shape a
+    /// node can give the watched subscription.
+    #[test]
+    fn a_timer_path_that_does_not_read_a_sampled_input_is_no_reaction() {
+        let start = |sampled: bool, tick_reads: &str, other: &str| {
+            let sampled_key = if sampled { "sampled: true, " } else { "" };
+            let m = crate::parse_manifest_str(&format!(
+                "nodes:\n  mrm:\n    sub:\n      availability: {{ {sampled_key}max_outage: 1s, \
+                 fault_reaction: {{ on: omission, reaction: tick, within: 200ms }} }}\n      \
+                 odom: {{ sampled: true }}\n    pub:\n      out: {{}}\n    paths:\n      tick:\n        \
+                 trigger: {{ timer: {{ rate: 10Hz, jitter: 0ms }} }}\n        output: [out]\n        \
+                 max_latency: 5ms\n{tick_reads}{other}"
+            ))
+            .unwrap();
+            let node = &m.nodes["mrm"];
+            let polls = node.timer_polls("tick", "availability");
+            reaction_start(&node.paths["tick"], "availability", polls)
+        };
+        let polled = ReactionStart::Polled { sampling_ms: 100.0 };
+        let other = "      other:\n        trigger: { timer: { rate: 5Hz } }\n        \
+                     reads: [availability]\n        output: [out]\n";
+        // Sampled: it reads the input by naming it, or by default.
+        assert_eq!(start(true, "        reads: [availability]\n", ""), polled);
+        assert_eq!(start(true, "", ""), polled);
+        // It says what it reads, and this is not in it.
+        assert_eq!(
+            start(true, "        reads: [odom]\n", ""),
+            ReactionStart::Unreachable
+        );
+        assert_eq!(
+            start(true, "        reads: []\n", ""),
+            ReactionStart::Unreachable
+        );
+        // It says nothing, and another path is the reader.
+        assert_eq!(start(true, "", other), ReactionStart::Unreachable);
+        // Not sampled: `reads:` cannot name it, so what the path does read
+        // says nothing about it.
+        assert_eq!(start(false, "        reads: [odom]\n", ""), polled);
+        assert_eq!(start(false, "", ""), polled);
     }
 
     #[derive(Default)]

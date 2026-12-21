@@ -1412,6 +1412,16 @@ impl NodeDecl {
     pub fn paths_reading(&self, sub: &str) -> Vec<&str> {
         paths_reading(&self.paths, sub)
     }
+
+    /// Whether the timer path `path` can evaluate the subscription `sub` on
+    /// its tick: [`crate::consequence::timer_polls`] over this node.
+    pub fn timer_polls(&self, path: &str, sub: &str) -> bool {
+        let sampled = self
+            .subscribers
+            .get(sub)
+            .is_some_and(|s| s.state == Some(true));
+        crate::consequence::timer_polls(path, sampled, &self.paths_reading(sub))
+    }
 }
 
 /// The paths that read the sampled subscription `sub` (design issue 65):

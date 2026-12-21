@@ -1679,7 +1679,7 @@ pub const FIELDS: &[Field] = &[
         "reaction",
         Context::OnViolation,
         Kind::Meta,
-        "The path on this node the violation starts: one whose trigger includes the subscription; (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does, that hop costing one period plus the timer's jitter on top of its `max_latency`; or (since v0.3.61) an input-triggered path that `reads:` the subscription, which checks it when its own trigger releases it, that hop costing the reader's read wait (its triggering input's `max_outage`, else its period plus jitter) on top of its `max_latency` (`types::consequence::reaction_start`). A path none of these is `reaction-unreachable`.",
+        "The path on this node the violation starts: one whose trigger includes the subscription; (since v0.3.44) a timer path, which evaluates the subscription on its tick, as a watchdog does, that hop costing one period plus the timer's jitter on top of its `max_latency` (since v0.3.65, where the subscription is `sampled: true`, only a timer path that reads it: one that names it in `reads:`, or, when no path names it, one that writes no `reads:`); or (since v0.3.61) an input-triggered path that `reads:` the subscription, which checks it when its own trigger releases it, that hop costing the reader's read wait (its triggering input's `max_outage`, else its period plus jitter) on top of its `max_latency` (`types::consequence::reaction_start`). A path none of these is `reaction-unreachable`.",
     ),
     live(
         "within",

@@ -25,6 +25,17 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   - `route: latest`, the default, changes in one case: a cached input
     published inside the scope is charged its link too.
 
+- **Fix: a timer path that never reads the input is no fault reaction.**
+  `fault_reaction.reaction` accepted any timer path, so a contract could
+  promise a reaction that no fault starts. Where the subscription is
+  `sampled: true`, the path must now read it: name it in `reads:`, or write no
+  `reads:` while no other path names it. Otherwise it is
+  `reaction-unreachable`, so a contract that passed may now be refused. A
+  subscription that is not sampled is judged as before, because `reads:`
+  cannot name it. **API break:** `consequence::reaction_start`,
+  `reaction_hop_ms` and `reaction_hop_reading_ms` take a `polls` argument;
+  compute it with `consequence::timer_polls` or `NodeDecl::timer_polls`.
+
 ## v0.3.64 - 2026-12-21
 
 No grammar or API change: GRAMMAR_VERSION moves to 0.3.64 at the tag and
