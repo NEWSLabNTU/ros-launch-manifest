@@ -702,7 +702,7 @@ title = "E2E receive: a receiver detects a corrupted, lost, repeated or misroute
 status = "n/a"
 [property.static]
 status = "partial"
-note = "play_launch refuses a hazard that needs protection on an unprotected topic, a repeated data id and an unstated carrier; intra-process delivery, which carries no frame, is not covered. nano-ros takes the companion table of a Rust image from the contract, and refuses a topic with no carrier, the carrier `native`, a subscriber that requires protection on an unprotected topic, and a companion topic the image itself publishes. An image built in C or C++, or by the Zephyr system generator, is refused when it receives a companion topic."
+note = "play_launch refuses a hazard that needs protection on an unprotected topic, a repeated data id and an unstated carrier; intra-process delivery, which carries no frame, is not covered. nano-ros takes the companion table of a Rust image from the contract, and refuses a topic with no carrier, the carrier `native`, a subscriber that requires protection on an unprotected topic, and a companion topic the image itself publishes. An image built in C or C++, or by the Zephyr system generator, is refused when any node of the system receives a companion topic."
 evidence = [
   { repo = "play_launch", kind = "rule", ref = "e2e-required-undeclared" },
   { repo = "play_launch", kind = "rule", ref = "e2e-data-id-duplicate" },
@@ -715,7 +715,7 @@ evidence = [
 ]
 [property.runtime]
 status = "partial"
-note = "nano-ros checks every companion frame of a protected subscription (length, CRC-32 over header and payload, data id, counter gap or repeat, age), refuses a malformed, failing or misrouted frame so it is never delivered as valid, and hands the callback an integrity status with each sample. In nano-ros's own frames the CRC covers the header as well as the payload; a frame that fails it is delivered with that status, and the callback must not trust it. This is tested on Linux with the zenoh backend, not yet live on an RTOS target, nor with an image whose table came from a contract. On Linux, play_launch delivers the sample whatever the verdict and the node decides."
+note = "nano-ros checks every companion frame of a protected subscription (length, CRC-32 over header and payload, data id, counter gap or repeat, age), refuses a malformed, failing or misrouted frame so it is never delivered as valid, and hands the callback an integrity status with each sample. In nano-ros's own frames the CRC covers the header as well as the payload; a frame that fails it is delivered with that status, and the callback must not trust it. Only the zenoh backend checks companion frames; Cyclone DDS, XRCE and uORB refuse such a subscription. This is tested on Linux, not yet live on an RTOS target, nor with an image whose table came from a contract. On Linux, play_launch delivers the sample whatever the verdict and the node decides."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "companion::CompanionVerifier" },
   { repo = "nano-ros", kind = "symbol", ref = "companion::parse" },
