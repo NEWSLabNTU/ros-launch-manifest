@@ -187,13 +187,17 @@ added here or removed from here also needs its ledger entry added or removed.
   repeatedly runs the most urgent queued job: priority bucket, then EDF, then rank, then
   registration order. After each callback it merges what became ready while that callback ran. So
   the model is priority dispatch with a re-pick after each callback, not a snapshot. An arrival
-  waits one more pass of its level in exactly four cases:
+  waits one more pass of its level in these cases:
+  - a timer that comes due after the pass has looked at it: a pass looks at each timer once, at
+    its rank, and the merge skips timers (nano-ros #7428, missed when this was settled);
   - a slot already run in this pass (each entry runs at most once per pass);
   - logical-execution-time semantics, or a trigger narrower than "any";
   - a slot whose backend cannot attribute an arrival (XRCE, uORB, unless re-probing is on);
   - a gated slot (a sporadic budget, or a time-triggered window).
 
-  The analysis charges that pass before the job starts, beside its blocking term. Sources:
+  Where the analysis charges that pass, it does so before the job starts, beside its blocking
+  term. It does not charge it for a timer, nor for a slot already run (nano-ros #7428). Until it
+  does, a checker built on this model answers *unanalysable* for a level that has either. Sources:
   nano-ros RFC-0150 "Executor read points" and RFC-0108 D2; the executor's phase-509 P3 tests pin
   the rule. M5 models exactly this.
 - **Counting windows (nano-ros #7192, #7177, #7154).** Two counts of a stream's releases, used for
