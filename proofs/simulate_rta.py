@@ -6,6 +6,9 @@
 Both come from the same rules as the proof. So a run can find an error in the
 theorem or in the formula, but not a wrong rule.
 
+Tasks of equal rank run in the order they are registered, in the order they
+are released, or in any order, chosen for each run.
+
 Not part of CI. The same --cores and --seed repeat the same run:
 
     python3 proofs/simulate_rta.py --cores 20000 --seed 7
@@ -56,12 +59,25 @@ def simulate(ts, H, rng):
             jobs.append([i, k, nomt, rel, rng.choice([C, C, max(1, C - 1)]), 0, None])
             k += 1
             nomt += T + rng.choice([0, 0, 0, rng.randint(0, T)])
+    # equal ranks: as registered (nano-ros), as released, or in any order
+    ties = rng.choice(["registered", "release", "any"])
+    order = list(range(len(ts)))
     t = 0
     while any(j[6] is None for j in jobs):
         pend = [j for j in jobs if j[3] <= t and j[6] is None]
         if pend:
             st = [j for j in pend if j[5] > 0]
-            top = min(pend, key=lambda j: (ts[j[0]][0], ts[j[0]][1], j[3], j[0], j[1]))
+            if ties == "any":
+                rng.shuffle(order)
+            top = min(
+                pend,
+                key=lambda j: (
+                    *ts[j[0]][:2],
+                    j[3] if ties == "release" else 0,
+                    order[j[0]],
+                    j[1],
+                ),
+            )
             if st:
                 # started jobs: the innermost holds the most urgent threshold
                 hold = min(st, key=lambda j: ts[j[0]][2])

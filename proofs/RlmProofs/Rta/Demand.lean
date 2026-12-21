@@ -88,9 +88,9 @@ theorem released_count (h : Obeys c r) (m : Fin n) (a Δ N : Nat) :
 
 /-- The job behind `j` in a busy interval takes at most the blocking. -/
 theorem behind_count (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r j a b)
-    (hj : a ≤ r.release j.task j.index) (hΔ : a + Δ ≤ b)
+    (hΔ : a + Δ ≤ b)
     (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B) {p : Nat → Bool}
-    (hp : ∀ e < Δ, p (a + e) = true → ∃ l, r.runs (a + e) = some l ∧ Behind c r j l) :
+    (hp : ∀ e < Δ, p (a + e) = true → ∃ l, r.runs (a + e) = some l ∧ Behind c j l) :
     cnt p a Δ ≤ B := by
   by_cases hex : ∃ e, e < Δ ∧ p (a + e) = true
   · obtain ⟨e, he, hpe⟩ := hex
@@ -101,7 +101,7 @@ theorem behind_count (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r
         hr hr' hl hl'
       simp [isRun, hr', this]
     exact Nat.le_trans hsame (Nat.le_trans (cnt_isRun_le_cost h l a Δ)
-      (hB _ (hb.behind_blocks h hj (Nat.le_add_right a e) (by omega) hr hl)))
+      (hB _ (hb.behind_blocks h (Nat.le_add_right a e) (by omega) hr hl)))
   · rw [cnt_none Δ fun e he => by
       cases hpe : p (a + e) with
       | false => rfl
@@ -111,7 +111,7 @@ theorem behind_count (h : Obeys c r) {j : Job n} {a b B Δ : Nat} (hb : Busy c r
 /-- Tasks whose jobs compete with a job of `i`: `i` itself and `before`. -/
 def competes (c : Core n) (i m : Fin n) : Bool := decide (m = i) || before c i m
 
-theorem competes_of_competing {j p : Job n} (h : ¬ Behind c r j p) : competes c j.task p.task = true := by
+theorem competes_of_competing {j p : Job n} (h : ¬ Behind c j p) : competes c j.task p.task = true := by
   unfold Behind at h
   unfold competes before
   dsimp only at h
@@ -134,7 +134,7 @@ theorem runsSome_of {P : Job n → Prop} {t : Nat} {x : Job n} (hr : r.runs t = 
 
 /-- **A busy interval ends by `L`**, when `L` covers the blocking and all that
 competing tasks release in it. -/
-theorem quiet_by (h : Obeys c r) {j : Job n} {a B L : Nat} (hj : a ≤ r.release j.task j.index)
+theorem quiet_by (h : Obeys c r) {j : Job n} {a B L : Nat}
     (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B)
     (hL : B + sumOver n (competes c j.task) (fun m => demand c m L) ≤ L)
     (hb : Busy c r j a (a + L)) : Quiet c r j (a + L) := by
@@ -148,37 +148,37 @@ theorem quiet_by (h : Obeys c r) {j : Job n} {a B L : Nat} (hj : a ≤ r.release
   -- every instant serves a job behind `j` or a competing one
   have hall := cnt_all (p := fun _ => true) (a := a) L fun _ _ => rfl
   have hsplit := cnt_mono (p := fun _ => true)
-    (q := fun t => runsSome r (Behind c r j) t || runsSome r (fun y => ¬ Behind c r j y) t)
+    (q := fun t => runsSome r (Behind c j) t || runsSome r (fun y => ¬ Behind c j y) t)
     (a := a) L fun e he _ => by
       obtain ⟨y, _, _, hy⟩ := hb.waiting h (Nat.le_add_right a e) (Nat.add_lt_add_left he a)
       cases hr : r.runs (a + e) with
       | none => exact absurd hr (h.never_idle y _ hy)
       | some z =>
-        by_cases hz : Behind c r j z
+        by_cases hz : Behind c j z
         · rw [runsSome_of hr hz, Bool.true_or]
-        · rw [runsSome_of (P := fun y => ¬ Behind c r j y) hr hz, Bool.or_true]
-  have hor := cnt_or (fun t => runsSome r (Behind c r j) t)
-    (fun t => runsSome r (fun y => ¬ Behind c r j y) t) a L
-  have hbehind := behind_count h hb hj (Nat.le_refl _) hB
-    (p := fun t => runsSome r (Behind c r j) t) fun e _ he => runsSome_iff.mp he
+        · rw [runsSome_of (P := fun y => ¬ Behind c j y) hr hz, Bool.or_true]
+  have hor := cnt_or (fun t => runsSome r (Behind c j) t)
+    (fun t => runsSome r (fun y => ¬ Behind c j y) t) a L
+  have hbehind := behind_count h hb (Nat.le_refl _) hB
+    (p := fun t => runsSome r (Behind c j) t) fun e _ he => runsSome_iff.mp he
   have hcover := cnt_cover (List.finRange n)
-    (fun m t => runsSome r (fun y => ¬ Behind c r j y ∧ y.task = m) t)
-    (p := fun t => runsSome r (fun y => ¬ Behind c r j y) t) (a := a) L fun e _ he => by
+    (fun m t => runsSome r (fun y => ¬ Behind c j y ∧ y.task = m) t)
+    (p := fun t => runsSome r (fun y => ¬ Behind c j y) t) (a := a) L fun e _ he => by
       obtain ⟨y, hr, hy⟩ := runsSome_iff.mp he
       exact ⟨y.task, List.mem_finRange _, runsSome_of hr ⟨hy, rfl⟩⟩
   -- per task: what it releases, and less for the task of `x`
-  have hindex : ∀ {e : Nat} {y : Job n}, e < L → r.runs (a + e) = some y → ¬ Behind c r j y →
+  have hindex : ∀ {e : Nat} {y : Job n}, e < L → r.runs (a + e) = some y → ¬ Behind c j y →
       y.index < a + L ∧ releasedIn r y.task a L y.index = true := fun {e y} he hr hy => by
     have h₁ := hb.released_since h (Nat.le_add_right a e) hr hy
     have h₂ := (h.only_pending y _ hr).1
     have h₃ := index_le_release h y.task y.index
     exact ⟨by omega, decide_eq_true ⟨h₁, by omega⟩⟩
   have htask : ∀ m, _ := fun m => task_count h m (releasedIn r m a L) (a + L)
-    (p := fun t => runsSome r (fun y => ¬ Behind c r j y ∧ y.task = m) t) (a := a) (Δ := L)
+    (p := fun t => runsSome r (fun y => ¬ Behind c j y ∧ y.task = m) t) (a := a) (Δ := L)
     fun e he hpe => by
       obtain ⟨y, hr, hy, rfl⟩ := runsSome_iff.mp hpe
       exact ⟨y.index, (hindex he hr hy).1, (hindex he hr hy).2, hr⟩
-  have hle : ∀ m, cnt (fun t => runsSome r (fun y => ¬ Behind c r j y ∧ y.task = m) t) a L ≤
+  have hle : ∀ m, cnt (fun t => runsSome r (fun y => ¬ Behind c j y ∧ y.task = m) t) a L ≤
       if competes c j.task m then demand c m L else 0 := fun m => by
     cases hm : competes c j.task m with
     | true => exact Nat.le_trans (htask m).1 (released_count h m a L _)
@@ -187,7 +187,7 @@ theorem quiet_by (h : Obeys c r) {j : Job n} {a B L : Nat} (hj : a ≤ r.release
       obtain ⟨y, _, hy, rfl⟩ := runsSome_iff.mp hrun
       rw [competes_of_competing hy] at hm
       exact absurd hm (by decide)
-  have hstrict : cnt (fun t => runsSome r (fun y => ¬ Behind c r j y ∧ y.task = x.task) t) a L <
+  have hstrict : cnt (fun t => runsSome r (fun y => ¬ Behind c j y ∧ y.task = x.task) t) a L <
       if competes c j.task x.task then demand c x.task L else 0 := by
     rw [competes_of_competing hcomp]
     refine Nat.lt_of_lt_of_le ((htask x.task).2 ⟨x.index, ?_, decide_eq_true ⟨hsince, hrel⟩, ?_⟩)
@@ -248,7 +248,7 @@ theorem exists_busy (h : Obeys c r) {j : Job n} {B L : Nat} (hpos : 0 < r.cost j
       Busy c r j a b ∧ Quiet c r j b := by
   obtain ⟨a, ha, hqa, hlast⟩ := last_upto (P := Quiet c r j) (quiet_zero j) (r.release j.task j.index)
   -- a competing job is released at `a`
-  have hbegins : ∃ p, ¬ Behind c r j p ∧ r.release p.task p.index = a ∧ 0 < r.cost p := by
+  have hbegins : ∃ p, ¬ Behind c j p ∧ r.release p.task p.index = a ∧ 0 < r.cost p := by
     rcases Nat.lt_or_eq_of_le ha with hlt | heq
     · obtain ⟨p, hp⟩ := Classical.not_forall.mp (hlast (a + 1) (Nat.lt_succ_self _) hlt)
       obtain ⟨hcomp, hp⟩ := Classical.not_imp.mp hp
@@ -261,7 +261,7 @@ theorem exists_busy (h : Obeys c r) {j : Job n} {B L : Nat} (hpos : 0 < r.cost j
       exact Nat.zero_le _
     · exact ⟨j, not_behind_self j, heq.symm, hpos⟩
   obtain ⟨b, h₁, h₂, h₃, h₄⟩ := first_within (P := Quiet c r j) (a := a) L hL0 fun hnone =>
-    quiet_by h ha hB hL ⟨hqa, hnone, fun _ => hbegins⟩
+    quiet_by h hB hL ⟨hqa, hnone, fun _ => hbegins⟩
   refine ⟨a, b, ha, Nat.not_le.mp fun hle => hlast b h₁ hle h₃, h₂, ⟨hqa, h₄, fun _ => hbegins⟩, h₃⟩
 
 end RlmProofs.Rta

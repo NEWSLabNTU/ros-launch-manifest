@@ -19,9 +19,13 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
 
 **Named premises of what is built on this**
 * Every cost includes the kernel's overheads.
-* No server, no self-suspension, no lock inside the RMW library, no work after
-  a pass, and no callback that waits one more pass. A checker refuses a core
-  that has one.
+* No server, no self-suspension, no lock inside the RMW library, and no work
+  after a pass. A checker refuses a core that has one.
+* **No callback waits one more pass of its level.** That breaks rule 5: less
+  urgent jobs start while it waits. In nano-ros today it happens to more than
+  the callbacks its analysis marks: a timer that comes due during a pass, and
+  any callback released again in a pass it already ran in. So this premise does
+  not hold for a level with a timer.
 * **The executor schedules by rules 1 to 6**, the fields of `Obeys`. Nothing
   here proves it. Its evidence is nano-ros's: the dispatch rule settled in
   nano-ros #7191 and the tests that pin it.
@@ -81,13 +85,14 @@ def started (r : CoreRun n) (j : Job n) (t : Nat) : Prop := 0 < r.schedule.servi
 end CoreRun
 
 /-- `j` is to start before `j'` when both wait: a more urgent level, else a
-more urgent rank, else the earlier release; and one task's jobs in the order
-of their index, also when jitter releases two at one instant. -/
-def ahead {n : Nat} (c : Core n) (r : CoreRun n) (j j' : Job n) : Prop :=
+more urgent rank; and one task's jobs in the order of their index, also when
+jitter releases two at one instant. Between tasks of equal rank there is no
+rule, so the bound holds for any order. nano-ros takes the one registered
+first, not the one released first. -/
+def ahead {n : Nat} (c : Core n) (j j' : Job n) : Prop :=
   let t := c.task j.task
   let t' := c.task j'.task
-  t.level < t'.level ∨ t.level = t'.level ∧ (t.rank < t'.rank ∨ t.rank = t'.rank ∧
-    (r.release j.task j.index < r.release j'.task j'.index ∨ j.task = j'.task ∧ j.index < j'.index))
+  t.level < t'.level ∨ t.level = t'.level ∧ (t.rank < t'.rank ∨ j.task = j'.task ∧ j.index < j'.index)
 
 /-- **The rules of the scheduler**, 1 to 6. -/
 structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
@@ -102,7 +107,7 @@ structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
   /-- Rule 2. The CPU is never idle while a job waits. -/
   never_idle : ∀ j t, r.pending j t → r.runs t ≠ none
   /-- Rule 5. A job starts only when none that is to start before it waits. -/
-  start : ∀ j j' t, r.runs t = some j → ¬ r.started j t → r.pending j' t → ¬ ahead c r j' j
+  start : ∀ j j' t, r.runs t = some j → ¬ r.started j t → r.pending j' t → ¬ ahead c j' j
   /-- Rule 3. A started job is preempted at once by a level its threshold
   allows. -/
   preempt : ∀ j j' t, r.runs t = some j → r.started j t → r.pending j' t →
