@@ -123,9 +123,24 @@ theorem Streams.propagate_monotone {n : Nat} (s : Streams n) (h : s.WorstMonoton
     have hw := Nat.sub_le_sub_right (h a b hab i) best
     exact ⟨Nat.add_le_add (hab j).1 hw, Nat.add_le_add (hab j).2 hw⟩
 
-/-- The checker: the claimed arrivals satisfy `f x ≤ x`. -/
+/-- At the arrivals `a`, no worst-case response is below the best case. -/
+def Streams.Consistent {n : Nat} (s : Streams n) (a : Arrivals n) : Prop :=
+  ∀ i, match s.source i with
+    | .stated _ => True
+    | .after _ best => best ≤ s.worst a i
+
+instance {n : Nat} (s : Streams n) (a : Arrivals n) : Decidable (s.Consistent a) := by
+  unfold Streams.Consistent
+  have : ∀ i, Decidable (match s.source i with
+      | .stated _ => True
+      | .after _ best => best ≤ s.worst a i) := fun i => by split <;> exact inferInstance
+  exact inferInstance
+
+/-- The checker: the claimed arrivals satisfy `f x ≤ x`, and no worst-case
+response at them is below its best case. Without the second test such a claim
+would be easier to pass, not harder: `worst - best` is 0 in `Nat`. -/
 def Streams.check {n : Nat} (s : Streams n) (x : Arrivals n) : Bool :=
-  decide ((s.propagate x).LE x)
+  decide (s.Consistent x) && decide ((s.propagate x).LE x)
 
 /-! ## What a passing check gives -/
 
@@ -155,7 +170,7 @@ theorem Streams.check_sound {n : Nat} (s : Streams n) (hw : s.WorstMonotone) {x 
     (h : s.check x = true) :
     ∃ y : Arrivals n, s.propagate y = y ∧ y.LE x ∧ (∀ z, (s.propagate z).LE z → y.LE z) ∧
       ∃ k, y = iterate s.propagate (Arrivals.bottom n) k := by
-  have hx : (s.propagate x).LE x := of_decide_eq_true h
+  have hx : (s.propagate x).LE x := of_decide_eq_true (Bool.and_eq_true_iff.mp h).2
   obtain ⟨k, _, hfix, hleast⟩ := least_fixed_point (le := Arrivals.LE) (bot := Arrivals.bottom n)
     (fun a b c h₁ h₂ i => ⟨Nat.le_trans (h₁ i).1 (h₂ i).1, Nat.le_trans (h₁ i).2 (h₂ i).2⟩)
     (s.propagate_monotone hw) (fun _ _ => ⟨Nat.zero_le _, Nat.zero_le _⟩) Arrivals.size
@@ -199,13 +214,19 @@ def growing : Streams 2 where
 /-- **No value passes the check on `growing`**: every turn adds jitter, so
 the arrivals have no bound, and the check cannot be talked into one. -/
 theorem growing_never_passes (x : Arrivals 2) : growing.check x = false := by
-  refine decide_eq_false fun h => ?_
+  refine Bool.eq_false_iff.mpr fun hc => ?_
+  have h : (growing.propagate x).LE x := of_decide_eq_true (Bool.and_eq_true_iff.mp hc).2
   have h₀ := (h 0).1
   have h₁ := (h 1).1
   simp only [Streams.propagate, growing] at h₀ h₁
   have h₀' : (x 1).jitter + 1 ≤ (x 0).jitter := h₀
   have h₁' : (x 0).jitter + 1 ≤ (x 1).jitter := h₁
   omega
+
+/-- A worst case below the best case is refused, although the equations
+alone would accept no jitter at all. -/
+example : (⟨fun i => if i.val = 0 then .stated ⟨0, 0⟩ else .after 0 5, fun _ _ => 3⟩ : Streams 2).check
+    (fun _ => ⟨0, 0⟩) = false := by decide
 
 /-- It is a cycle a contract can describe, not a broken premise: its
 responses are monotone. -/
