@@ -232,6 +232,9 @@ end Requirement
 over this: every fact holds and every design is realised, therefore every
 requirement holds. -/
 structure Obligations where
+  /-- The contract's levels (`modes:`), the only modes a run may enter. A
+  contract with no levels has none, and its runs no mode entries. -/
+  modes : List ModeName
   facts : List Fact
   designs : List Design
   requirements : List Requirement
@@ -239,13 +242,16 @@ structure Obligations where
 namespace Obligations
 
 /-- What a run must satisfy for the theorem's premises: it is well-formed
-(one publish per message, one mode entry per instant), its facts hold and
-its designs are realised. Well-formedness is what makes every whole-run
+(one publish per message, one mode entry per instant), it enters only the
+contract's own levels, its facts hold and its designs are realised. The
+levels matter as much: a run that entered a mode in no key's list would stop
+every outage clock for good and meet every `max_outage`. Well-formedness is what makes every whole-run
 meaning non-vacuous (`exists_ofUpTo`): without it a run with no mode history
 would meet every outage-type requirement for free, and a refusal could never
 be justified by one. -/
 def Assumed (o : Obligations) (σ : Trace) : Prop :=
-  σ.WellFormed ∧ (∀ f ∈ o.facts, f.Holds σ) ∧ (∀ d ∈ o.designs, d.Realised σ)
+  σ.WellFormed ∧ (∀ M t, σ.Has (.mode M) t → M ∈ o.modes) ∧
+    (∀ f ∈ o.facts, f.Holds σ) ∧ (∀ d ∈ o.designs, d.Realised σ)
 
 /-- What the theorem concludes. -/
 def Guaranteed (o : Obligations) (σ : Trace) : Prop :=
