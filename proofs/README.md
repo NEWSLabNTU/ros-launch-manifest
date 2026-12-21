@@ -22,6 +22,7 @@ as predicates over σ.
 | `RlmProofs/GapReports.lean` | C2, honest gap reports: the definition, and two silent defaults it refuses |
 | `RlmProofs/Analysis/Toy.lean` | An executable toy analysis with the real one's shape, proved honest |
 | `RlmProofs/Refusal.lean` | C3, sound refusals: a rule judges part of a contract, a theorem carries it to the whole; one rule end to end |
+| `RlmProofs/Compose/Latency.lean` | theorems 1 and 2: the latency of a route of input-triggered and timer paths, and why a cached value that is overwritten by an older one breaks it |
 | `RlmProofs/Compose/Routes.lean` | the earliest-route lemma: at most `f` routes lose a change, so an output comes within the (f + 1)-th smallest route bound |
 | `RlmProofs/Compose/Silence.lean` | the counterexample: two hops that each meet a `max_outage` on their own, and a chain whose end never takes anything |
 | `RlmProofs/Check/FixedPoint.lean` | the post-fixed-point check: `f x ≤ x` bounds the least fixed point and shows there is one |
