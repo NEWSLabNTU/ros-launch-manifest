@@ -106,8 +106,40 @@ theorem timer_end {s r e t T J L : Nat} (h₁ : s ≤ t + T) (h₂ : r ≤ s + J
 theorem route_end {t t₁ t₂ e c D R : Nat} (h₁ : t₁ ≤ t + c) (h₂ : t₂ ≤ t₁ + D) (h₃ : e ≤ t₂ + R) :
     e ≤ t + (c + D + R) := by omega
 
-/-- **One leg** (theorem 2 for a timer): a value that reflects the change,
-taken at `t`, gives an output that reflects it by `t` plus the leg's cost. -/
+/-- **Theorem 2**, for one take: a timer path that has ticked by `t + T`,
+whose cache takes only values that reflect the change from `t` to the latest
+read, publishes an output that reflects it by `t + T + J + L`. -/
+theorem timer_output {σ : Trace} {New : MsgId → Prop} {N : NodeName} {P : PathName}
+    {E O : EndpointName} {outs : List EndpointName} {T J L i t : Nat} {m : MsgId} (hT : 0 < T)
+    (hper : ∃ φ, ∀ h, TimerPeriod σ N P T φ h) (hjit : ∀ h, TimerJitter σ N P J h)
+    (hreads : ReadsLatest σ N P E) (hlat : ∀ h, PathLatency σ N P outs L h) (hout : O ∈ outs)
+    (ht : σ.Has (.take N E i m) t)
+    (hkeep : ∀ i' m' t', σ.Has (.take N E i' m') t' → t ≤ t' → t' ≤ t + (T + J + L) → Reflects σ New m')
+    (hstart : ∃ k s, σ.Has (.tick N P k) s ∧ s ≤ t + T) :
+    ∃ a m' t', σ.Has (.emit N P a O m') t' ∧ Reflects σ New m' ∧ t ≤ t' ∧ t' ≤ t + (T + J + L) := by
+  obtain ⟨φ, hper⟩ := hper
+  obtain ⟨hlast, hread⟩ := hreads
+  obtain ⟨k, hkt, hnext⟩ := next_tick hT φ t
+  have hsoon : φ + k * T ≤ t + T := by
+    rcases hnext with h | rfl
+    · exact Nat.le_of_lt h
+    · obtain ⟨k', s, hs, hle⟩ := hstart
+      have h₀ : φ + 0 * T ≤ φ + k' * T := by
+        rw [Nat.zero_mul]
+        exact Nat.le_add_right _ _
+      exact Nat.le_trans h₀ ((hper 0).2 k' s hs ▸ hle)
+  obtain ⟨r, hr, h₁, h₂⟩ := (hjit _).1 k _ ((hper _).1 k (Nat.le_refl _)) (Nat.le_refl _)
+  obtain ⟨m', t', he, h₃, h₄⟩ := hlat _ k r hr (Nat.le_refl _) O hout
+  have htr : t ≤ r := Nat.le_trans hkt h₁
+  have hend : t' ≤ t + (T + J + L) := timer_end hsoon h₂ h₄
+  obtain ⟨i₂, m₂, u, hu, h₅, h₆⟩ := hread k O m' t' r he hr ⟨i, m, t, ht, htr⟩
+  obtain ⟨t₂, h₇, htk, hlatest⟩ := hlast k i₂ m₂ u hu
+  have hv₂ : t ≤ t₂ := Nat.not_lt.mp fun hlt => hlatest i m t ht hlt (Nat.le_trans htr h₅)
+  have hm₂ := hkeep i₂ m₂ t₂ htk hv₂ (Nat.le_trans h₇ (Nat.le_trans h₆ hend))
+  exact ⟨k, m', t', he, hm₂.madeFrom ⟨_, _, _, _, _, _, _, _, hu, he, h₆⟩, Nat.le_trans htr h₃, hend⟩
+
+/-- **One leg**: a value that reflects the change, taken at `t`, gives an
+output that reflects it by `t` plus the leg's cost. -/
 theorem Leg.output {σ : Trace} {New : MsgId → Prop} {l : Leg} (hl : l.Holds σ New) {i : Nat}
     {m : MsgId} {t : Nat} (ht : σ.Has (.take l.node l.ep i m) t) (hm : Reflects σ New m) :
     ∃ a m' t', σ.Has (.emit l.node l.path a l.out m') t' ∧ Reflects σ New m' ∧ t ≤ t' ∧
@@ -123,26 +155,9 @@ theorem Leg.output {σ : Trace} {New : MsgId → Prop} {l : Leg} (hl : l.Holds �
     exact ⟨a, m', t', he, hm.madeFrom ⟨_, _, _, _, _, _, _, _, hu, he, h₁⟩, h₁, h₂⟩
   | timer T J =>
     rw [hk] at htrig
-    obtain ⟨hT, ⟨φ, hper⟩, hjit, ⟨hlast, hread⟩, hkeep, hstart⟩ := htrig
-    obtain ⟨k, hkt, hnext⟩ := next_tick hT φ t
-    have hsoon : φ + k * T ≤ t + T := by
-      rcases hnext with h | rfl
-      · exact Nat.le_of_lt h
-      · obtain ⟨k', s, hs, hle⟩ := hstart i m t ht hm
-        have h₀ : φ + 0 * T ≤ φ + k' * T := by
-          rw [Nat.zero_mul]
-          exact Nat.le_add_right _ _
-        exact Nat.le_trans h₀ ((hper 0).2 k' s hs ▸ hle)
-    obtain ⟨r, hr, h₁, h₂⟩ := (hjit _).1 k _ ((hper _).1 k (Nat.le_refl _)) (Nat.le_refl _)
-    obtain ⟨m', t', he, h₃, h₄⟩ := hlat _ k r hr (Nat.le_refl _) l.out hout
-    have htr : t ≤ r := Nat.le_trans hkt h₁
-    have hend : t' ≤ t + (T + J + l.latency) := timer_end hsoon h₂ h₄
-    obtain ⟨i₂, m₂, u, hu, h₅, h₆⟩ := hread k l.out m' t' r he hr ⟨i, m, t, ht, htr⟩
-    obtain ⟨t₂, h₇, htk, hlatest⟩ := hlast k i₂ m₂ u hu
-    have hv₂ : t ≤ t₂ := Nat.not_lt.mp fun hlt => hlatest i m t ht hlt (Nat.le_trans htr h₅)
-    have hm₂ := hkeep i m t i₂ m₂ t₂ ht hm htk hv₂
-      (Nat.le_trans h₇ (Nat.le_trans h₆ hend))
-    exact ⟨k, m', t', he, hm₂.madeFrom ⟨_, _, _, _, _, _, _, _, hu, he, h₆⟩, Nat.le_trans htr h₃, hend⟩
+    obtain ⟨hT, hper, hjit, hreads, hkeep, hstart⟩ := htrig
+    exact timer_output hT hper hjit hreads hlat hout ht
+      (fun i' m' t' ht' h₁ h₂ => hkeep i m t i' m' t' ht hm ht' h₁ h₂) (hstart i m t ht hm)
 
 /-- What the leg `l` publishes that reflects the change is taken at the next
 leg's input within `D`: it is not lost, and on time. -/
