@@ -511,7 +511,11 @@ status = "n/a"
 id = "P11"
 title = "Sound refusals: every refusal has a witness"
 [property.lean]
-status = "planned"
+status = "partial"
+note = "One rule is proved: outage-zero refuses only contracts no run can meet. The proof is about the rule's Lean model, whose premises include that the node is started; the other error rules have no proof."
+evidence = [
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Refusal.zeroOutage" },
+]
 [property.static]
 status = "partial"
 note = "Refusals are covered by conformance cases and a second, Datalog implementation of the rules; there is no witness per refusal."

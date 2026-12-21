@@ -80,6 +80,21 @@ def checkCoverage (root : Name) : CommandElabM Unit := do
     throwError m!"axiom audit: {missing} under {dir}/ are not imported by {root}, so they are neither built nor audited; import them in {root}.lean"
   logInfo m!"axiom audit: every .lean file under {dir}/ is imported by {root}"
 
+/-- Writes the name of each declaration defined in a module under `root` to
+`out`, one per line. -/
+def writeDecls (root : Name) (out : System.FilePath) : CommandElabM Unit := do
+  let env ← getEnv
+  let modules := env.header.moduleNames
+  let mut names : Array String := #[]
+  for (name, _) in env.constants.toList do
+    let some idx := env.getModuleIdxFor? name | continue
+    let some mod := modules[idx.toNat]? | continue
+    if root.isPrefixOf mod then names := names.push name.toString
+  if names.isEmpty then
+    throwError m!"no declarations found in modules under {root}"
+  liftM (m := IO) <| IO.FS.writeFile out ("\n".intercalate names.toList ++ "\n")
+  logInfo m!"{names.size} declaration names written to {out}"
+
 /-- The negative control: succeeds only if the audit flags every name in
 `expected`, and flags nothing else. -/
 def probe (root : Name) (expected : List Name) : CommandElabM Unit := do

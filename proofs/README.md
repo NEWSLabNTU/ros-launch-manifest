@@ -30,6 +30,7 @@ cd proofs
 lake build
 lake env lean AxiomCheck.lean   # fails if a file under RlmProofs/ is not imported, or a declaration uses an axiom beyond the standard three
 lake build AxiomProbes && lake env lean AxiomProbe.lean   # the check's negative control
+lake env lean LeanDecls.lean     # lists every declaration, for the guarantees ledger check
 ```
 
 `AxiomAudit.lean` allows only `propext`, `Quot.sound` and `Classical.choice`.

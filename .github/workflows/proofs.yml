@@ -1,19 +1,24 @@
 name: proofs
 
 # The Lean proofs (proofs/, docs/design/proof-plan.md). Runs only when the
-# proofs, the semantics they formalise, or this file change, so crate-only
-# changes do not pay for the toolchain. Not a required check yet.
+# proofs, the semantics they formalise, the ledger that cites them or this
+# file change, so crate-only changes do not pay for the toolchain. Not a
+# required check yet.
 on:
   pull_request:
     paths:
       - "proofs/**"
       - "docs/design/contract-semantics.md"
+      - "docs/design/guarantees.toml"
+      - "scripts/check_guarantees.py"
       - ".github/workflows/proofs.yml"
   push:
     branches: [main]
     paths:
       - "proofs/**"
       - "docs/design/contract-semantics.md"
+      - "docs/design/guarantees.toml"
+      - "scripts/check_guarantees.py"
       - ".github/workflows/proofs.yml"
 
 permissions:
@@ -60,3 +65,8 @@ jobs:
         run: |
           lake build AxiomProbes
           lake env lean AxiomProbe.lean
+
+      - name: Every Lean declaration the guarantees ledger cites exists
+        run: |
+          lake env lean LeanDecls.lean
+          python3 ../scripts/check_guarantees.py --lean-decls .lake/lean-decls.txt
