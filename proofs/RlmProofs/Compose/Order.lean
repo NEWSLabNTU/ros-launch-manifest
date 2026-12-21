@@ -57,30 +57,34 @@ def InOrder (σ : Trace) (l l' : Leg) : Prop :=
     σ.Has (.emit l.node l.path a' l.out m') u' → ∀ i t i' t', σ.Has (.take l'.node l'.ep i m) t →
       σ.Has (.take l'.node l'.ep i' m') t' → t ≤ t' → u ≤ u'
 
-/-- What one leg and the hop after it need to pass `Keeps` on. -/
-structure Ordered (σ : Trace) (New : MsgId → Prop) (l l' : Leg) : Prop where
+/-- Nothing else has a part in what the next leg takes: the path uses only
+this input, and the subscription gets only this path's output. -/
+structure Alone (σ : Trace) (New : MsgId → Prop) (l l' : Leg) : Prop where
   readsOnly : ReadsOnly σ l
   outside : Outside σ New l
-  pathOrder : PathOrder σ l
   onlyFrom : OnlyFrom σ l l'
+
+/-- The path and the hop after it keep the order. -/
+structure Ordered (σ : Trace) (l l' : Leg) : Prop where
+  pathOrder : PathOrder σ l
   inOrder : InOrder σ l l'
 
 /-- **One leg and one hop keep the change.** -/
 theorem Keeps.next {σ : Trace} {New : MsgId → Prop} {l l' : Leg} (hc : σ.Causal)
-    (hk : Keeps σ New l.node l.ep) (h : Ordered σ New l l') : Keeps σ New l'.node l'.ep := by
+    (hk : Keeps σ New l.node l.ep) (alone : Alone σ New l l') (h : Ordered σ l l') : Keeps σ New l'.node l'.ep := by
   intro _ i m t i' m' t' ht hm ht' hle _
-  obtain ⟨a, u, he⟩ := h.onlyFrom i m t ht
-  obtain ⟨a', u', he'⟩ := h.onlyFrom i' m' t' ht'
+  obtain ⟨a, u, he⟩ := alone.onlyFrom i m t ht
+  obtain ⟨a', u', he'⟩ := alone.onlyFrom i' m' t' ht'
   have hu := h.inOrder a m u a' m' u' he he' i t i' t' ht ht' hle
   -- what `m` was made from reflects the change
   obtain ⟨m₀, hnew, hcar⟩ := hm
   cases hcar with
-  | refl => exact absurd hnew (h.outside a _ u he)
+  | refl => exact absurd hnew (alone.outside a _ u he)
   | step hcar hs =>
     rename_i m₁
     obtain ⟨N, P, b, E, j, E', v, w, hr, hb, _⟩ := hs
     obtain ⟨rfl, rfl, rfl⟩ := hc.2.2.2 _ _ _ _ _ _ _ _ _ _ _ hb he
-    obtain rfl := h.readsOnly _ _ _ _ _ hr
+    obtain rfl := alone.readsOnly _ _ _ _ _ hr
     obtain ⟨_, t₁, hv, htk⟩ := hc.2.1 _ _ _ _ _ _ _ hr
     obtain ⟨j', m₁', v', t₁', hr', hv', htk', hle'⟩ :=
       h.pathOrder _ m u a' m' u' he he' hu j m₁ v t₁ hr htk hv
