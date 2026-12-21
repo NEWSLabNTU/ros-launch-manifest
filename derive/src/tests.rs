@@ -1815,3 +1815,157 @@ fn an_earliest_chain_is_judged_and_derived_on_the_route_that_delivers_first() {
     let synced = total(&build(Some(ChainRoute::Earliest), true));
     assert_eq!(synced.total_ms, 50.0);
 }
+
+/// The one event chain of the model, from topic `input` to `output` in scope
+/// `/p` (a loop where they are one), routed as `(total_ms, its paths)`.
+fn chain_route(model: &SystemModel, input: &str, output: &str) -> (f64, Vec<String>) {
+    let view = view::ModelView::from_model(model);
+    let graph = graph::build_global_graph(&view);
+    let sg = graph::subgraph_for_scope_path(
+        &graph,
+        graph::subtree_scopes(&view, "/p"),
+        &[s(input)],
+        &[s(output)],
+    );
+    let route = view.event_chains[0].route;
+    let found = if input == output {
+        graph::loop_path(&sg, route)
+    } else {
+        graph::critical_path(&sg, route)
+    }
+    .expect("a route");
+    let paths = found
+        .vertices
+        .into_iter()
+        .map(|(n, p)| format!("{n}/{}", p.unwrap_or_else(|| s("?"))))
+        .collect();
+    (found.total_ms, paths)
+}
+
+fn with_route(mut model: SystemModel, chain: &str, route: ChainRoute) -> SystemModel {
+    model
+        .contracts
+        .event_chains
+        .get_mut(chain)
+        .expect("the chain")
+        .route = Some(route);
+    model
+}
+
+/// A loop on `/p/x`: a timer path (100 Hz, 2 ms) publishes it and reads the
+/// cached `/p/m`. `/p/x` triggers a fast branch (5 ms) and a slow one (40 ms).
+fn branches_into_a_cache(route: ChainRoute, wire: impl Fn(Model) -> Model) -> SystemModel {
+    let model = Model::new(&[("/p", None)])
+        .node("/p/fast", "/p", None)
+        .node("/p/slow", "/p", None)
+        .node("/p/loop", "/p", None)
+        .input("/p/fast", "main", &["x"], &["a"], Some(5.0))
+        .input("/p/slow", "main", &["x"], &["a"], Some(40.0))
+        .timer("/p/loop", "tick", 100.0, &["x"], Some(2.0))
+        .state_sub("/p/loop/m")
+        .topic("/p/x", &["/p/loop/x"], &["/p/fast/x", "/p/slow/x"]);
+    let model = wire(model)
+        .scope_path("/p", "around", &["/p/x"], &["/p/x"], Some(100.0))
+        .done();
+    with_route(model, "/p/around", route)
+}
+
+/// rlm #71: on an earliest chain the fastest branch does not bound a value
+/// that waits in a cache. The slow branch can overwrite the new value with
+/// one made from an older input, and the reader finds that one.
+#[test]
+fn an_earliest_chain_takes_the_slowest_branch_into_a_cache() {
+    let direct = branches_into_a_cache(ChainRoute::Earliest, |m| {
+        m.topic("/p/m", &["/p/fast/a", "/p/slow/a"], &["/p/loop/m"])
+    });
+    let (ms, paths) = chain_route(&direct, "/p/x", "/p/x");
+    assert_eq!(ms, 52.0, "40 + a period of 10 + 2");
+    assert_eq!(paths, ["/p/loop/tick", "/p/slow/main", "/p/loop/tick"]);
+}
+
+/// The branches may meet before the cache: a relay (1 ms) without `sync:`
+/// runs on both, so its late run overwrites its early one.
+#[test]
+fn an_earliest_chain_takes_the_slowest_branch_that_met_before_a_cache() {
+    let relayed = branches_into_a_cache(ChainRoute::Earliest, |m| {
+        m.node("/p/relay", "/p", None)
+            .input("/p/relay", "fwd", &["a"], &["m"], Some(1.0))
+            .topic("/p/a", &["/p/fast/a", "/p/slow/a"], &["/p/relay/a"])
+            .topic("/p/m", &["/p/relay/m"], &["/p/loop/m"])
+    });
+    let (ms, paths) = chain_route(&relayed, "/p/x", "/p/x");
+    assert_eq!(ms, 53.0);
+    assert_eq!(
+        paths,
+        [
+            "/p/loop/tick",
+            "/p/slow/main",
+            "/p/relay/fwd",
+            "/p/loop/tick"
+        ]
+    );
+}
+
+/// Two caches do not overwrite each other: a tick uses both values, so the
+/// first branch is enough on an earliest chain, and the last counts on a
+/// latest one.
+#[test]
+fn an_earliest_chain_takes_the_fastest_of_two_caches() {
+    let two = |route| {
+        branches_into_a_cache(route, |m| {
+            m.state_sub("/p/loop/m2")
+                .topic("/p/m", &["/p/fast/a"], &["/p/loop/m"])
+                .topic("/p/m2", &["/p/slow/a"], &["/p/loop/m2"])
+        })
+    };
+    let ms = |route| chain_route(&two(route), "/p/x", "/p/x").0;
+    assert_eq!(ms(ChainRoute::Earliest), 17.0);
+    assert_eq!(ms(ChainRoute::Latest), 52.0);
+}
+
+/// A hop no declared path accounts for may be a read through a cache, so an
+/// earliest chain takes the slowest branch there too.
+#[test]
+fn an_earliest_chain_takes_the_slowest_branch_into_an_unattributed_hop() {
+    let model = Model::new(&[("/p", None)])
+        .node("/p/fast", "/p", None)
+        .node("/p/slow", "/p", None)
+        .node("/p/sink", "/p", None)
+        .input("/p/fast", "main", &["in"], &["a"], Some(5.0))
+        .input("/p/slow", "main", &["in"], &["a"], Some(40.0))
+        .timer("/p/sink", "tick", 100.0, &["out"], Some(1.0))
+        .topic("/in", &[], &["/p/fast/in", "/p/slow/in"])
+        .topic("/p/a", &["/p/fast/a", "/p/slow/a"], &["/p/sink/a"])
+        .topic("/p/out", &["/p/sink/out"], &[])
+        .scope_path("/p", "c", &["/in"], &["/p/out"], Some(20.0))
+        .done();
+    let (_, paths) = chain_route(
+        &with_route(model, "/p/c", ChainRoute::Earliest),
+        "/in",
+        "/p/out",
+    );
+    assert_eq!(paths, ["/p/slow/main", "/p/sink/?"]);
+}
+
+/// play_launch issue 0140: an input published inside the scope starts the
+/// chain at that publication, so its own link (1 ms) is charged on an
+/// earliest chain as on a latest one. The subscriber was a second, free
+/// start, and the earliest chain took it: 11 ms.
+#[test]
+fn an_input_published_in_the_scope_is_charged_its_link_on_either_route() {
+    for route in [ChainRoute::Latest, ChainRoute::Earliest] {
+        let model = Model::new(&[("/p", None)])
+            .node("/p/src", "/p", None)
+            .node("/p/sink", "/p", None)
+            .timer("/p/src", "tick", 100.0, &["in"], Some(3.0))
+            .input("/p/sink", "fwd", &["in"], &["out"], Some(11.0))
+            .topic("/p/in", &["/p/src/in"], &["/p/sink/in"])
+            .topic("/p/out", &["/p/sink/out"], &[])
+            .sub_transport("/p/sink/in", 1.0)
+            .scope_path("/p", "c", &["/p/in"], &["/p/out"], Some(20.0))
+            .done();
+        let (ms, paths) = chain_route(&with_route(model, "/p/c", route), "/p/in", "/p/out");
+        assert_eq!(ms, 12.0, "{route:?}");
+        assert_eq!(paths, ["/p/src/tick", "/p/sink/fwd"], "{route:?}");
+    }
+}

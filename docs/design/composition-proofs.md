@@ -25,7 +25,7 @@ nominal period P and release jitter J, a target fact (2.3 rule 6).
 | Timer boundary: period plus jitter | Proved, where the cache keeps the change and the timer has started | 2 |
 | Fork-join with `sync:`: max over branches | Proved | 3 |
 | Fan-in without `sync:`: max over branches | Conservative | 3 |
-| Fan-in into one cache, earliest route: min over branches | Not sound; take the max (#71) | 2, 3 |
+| Fan-in that leads into a cache, earliest route: min over branches | Not sound; take the max (#71) | 2, 3 |
 | Rate propagation: sum without `sync:`, min with it | Proved (long-run rates) | 4 |
 | Drop along a series route: sum of `max` over a common window | Proved, 1:1 forwarding | 5 |
 | Drop at a resampling node (timer, `sync:`) | Not composable | 5 |
@@ -114,9 +114,11 @@ Since v0.3.54 (register K37) the chain says which bound it states. Under
 and (b)'s max_j B_j + L(P) is that bound, tight. Under `route: earliest`
 t₁ is the first reflecting output, and the derivation takes (b)'s
 min_j B_j + L(P), tight too; at a `sync:` path (a) holds under both. (b) is
-about a path that its inputs trigger. Where the branches feed one cache that P
-samples, the first arrival can be overwritten by an older value (theorem 2,
-premise K), so the earliest route also takes max_j B_j there (#71). The
+about a path that its inputs trigger. Where the branches lead into a cache that
+P samples, directly or after meeting in a path that forwards both, the first
+arrival can be overwritten by an older value (theorem 2, premise K), so the
+earliest route also takes max_j B_j there (#71). A writer of the cache that is
+not on the route breaks K for both routes (#72). The
 same choice applies where the branches end at two publishers of the
 chain's output: max over the ends for latest, min for earliest.
 

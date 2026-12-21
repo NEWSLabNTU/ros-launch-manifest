@@ -14,6 +14,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   sent. Two on-time samples are always some time apart, so no run can meet
   it, whatever the target's discovery allowance. Until now it was accepted
   without a word. A zero bound in a contract with `modes:` is not judged.
+- **Fix: `route: earliest` bounds that were too short** (derived routes; a
+  chain that passed may now be refused).
+  - A value read from a cache now counts from the slowest branch that leads to
+    it, also when the branches met earlier. The slow one can overwrite the new
+    value with one made from an older input, so the fastest branch bounded
+    nothing. A hop no declared path accounts for is treated as such a read.
+  - An input published inside the chain's scope is charged its own link. Its
+    subscriber counted as a second start, which an earliest chain took.
+  - `route: latest`, the default, changes in one case: a cached input
+    published inside the scope is charged its link too.
 
 ## v0.3.64 - 2026-12-21
 
