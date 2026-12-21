@@ -22,6 +22,8 @@ as predicates over σ.
 | `RlmProofs/GapReports.lean` | C2, honest gap reports: the definition, and two silent defaults it refuses |
 | `RlmProofs/Analysis/Toy.lean` | An executable toy analysis with the real one's shape, proved honest |
 | `RlmProofs/Refusal.lean` | C3, sound refusals: a rule judges part of a contract, a theorem carries it to the whole; one rule end to end |
+| `RlmProofs/Compose/Routes.lean` | the earliest-route lemma: at most `f` routes lose a change, so an output comes within the (f + 1)-th smallest route bound |
+| `RlmProofs/Compose/Silence.lean` | the counterexample: two hops that each meet a `max_outage` on their own, and a chain whose end never takes anything |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
 
