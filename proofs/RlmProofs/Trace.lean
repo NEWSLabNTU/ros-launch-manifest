@@ -70,8 +70,9 @@ inductive Event where
   | mode (m : ModeName)
   /-- `fault(h, t)`: hazard `h`'s fault occurs. -/
   | fault (h : HazardName)
-  /-- `detect(h, t)`: the fault is detected. -/
-  | detect (h : HazardName)
+  /-- `detect(h, N, E, i, t)`: the fault is detected by instance `i` of
+  subscriber `E` of node `N`, the detector whose bound ran out (#59). -/
+  | detect (h : HazardName) (node : NodeName) (ep : EndpointName) (inst : Nat)
   /-- `react(h, t)`: the reaction to it happens. -/
   | react (h : HazardName)
   deriving DecidableEq, Repr

@@ -176,11 +176,11 @@ example : ¬ MinRateSub stall.toTrace (modeTimeline stall "run") (fun _ => true)
     "planner" "scan" 20000000 50000000 := fun h =>
   absurd ((minRateSubB_iff ..).mpr h) (by decide)
 
-/-- A fault at 0, detected at 5 ms, the reaction at 8 ms; the system enters
+/-- A fault at 0, detected at 5 ms by `guard`'s subscriber, the reaction at 8 ms; the system enters
 `stopped` at 9 ms and leaves it at 100 ms. -/
 def brake : FTrace where
   events :=
-    [ ⟨.fault "collision", 0⟩, ⟨.detect "collision", 5000000⟩,
+    [ ⟨.fault "collision", 0⟩, ⟨.detect "collision" "guard" "scan" 0, 5000000⟩,
       ⟨.react "collision", 8000000⟩, ⟨.mode "stopped", 9000000⟩,
       ⟨.mode "slow", 100000000⟩ ]
   horizon := 200000000
@@ -193,9 +193,13 @@ example : Ftti brake.toTrace "collision" 20000000 10000000 200000000 :=
 example : ¬ Ftti brake.toTrace "collision" 15000000 10000000 200000000 := fun h =>
   absurd ((fttiB_iff ..).mpr h) (by decide)
 
--- The reaction follows the detection by 3 ms.
-example : ReactionWithin brake.toTrace "collision" 3000000 200000000 :=
+-- The reaction follows the detection by 3 ms: the detecting subscriber's
+-- within of 3 ms holds, 2 ms does not.
+example : ReactionWithin brake.toTrace "collision" (fun _ _ => some 3000000) 200000000 :=
   (reactionWithinB_iff ..).mp (by decide)
+
+example : ¬ ReactionWithin brake.toTrace "collision" (fun _ _ => some 2000000) 200000000 :=
+  fun h => absurd ((reactionWithinB_iff ..).mpr h) (by decide)
 
 -- `stopped` lasts 91 ms: a 50 ms minimum dwell holds, an 80 ms maximum does
 -- not. `slow` is still open at the horizon after 100 ms, so its 150 ms

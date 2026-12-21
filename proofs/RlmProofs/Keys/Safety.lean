@@ -33,10 +33,13 @@ def Ftti (σ : Trace) (H : HazardName) (ftti settle : Duration) (h : Time) : Pro
     ∃ t₂, σ.Has (.react H) t₂ ∧ t₀ ≤ t₂ ∧ t₂ + settle ≤ t₀ + ftti
 
 /-- `fault_reaction.within` for hazard `H` (a Requirement), judged up to
-`h`: each detected violation is followed by a reaction within `within`. -/
-def ReactionWithin (σ : Trace) (H : HazardName) (within : Duration) (h : Time) : Prop :=
-  ∀ t, σ.Has (.detect H) t → t + within ≤ h →
-    ∃ t₂, σ.Has (.react H) t₂ ∧ t ≤ t₂ ∧ t₂ ≤ t + within
+`h`: each detection by a subscriber that states `fault_reaction` is followed
+by a reaction within that subscriber's own `within` (#59). `withinOf`
+gives each subscriber's, none where it states no `fault_reaction`. -/
+def ReactionWithin (σ : Trace) (H : HazardName)
+    (withinOf : NodeName → EndpointName → Option Duration) (h : Time) : Prop :=
+  ∀ N E i t w, σ.Has (.detect H N E i) t → withinOf N E = some w → t + w ≤ h →
+    ∃ t₂, σ.Has (.react H) t₂ ∧ t ≤ t₂ ∧ t₂ ≤ t + w
 
 /-! ## Checkers -/
 
@@ -98,10 +101,31 @@ def fttiB (ft : FTrace) (H : HazardName) (ftti settle : Duration) (h : Time) : B
     !decide (t₀ + ftti ≤ h) ||
       (hazardTimes ft .react H).any fun t₂ => decide (t₀ ≤ t₂) && decide (t₂ + settle ≤ t₀ + ftti)
 
-def reactionWithinB (ft : FTrace) (H : HazardName) (within : Duration) (h : Time) : Bool :=
-  (hazardTimes ft .detect H).all fun t =>
-    !decide (t + within ≤ h) ||
-      (hazardTimes ft .react H).any fun t₂ => decide (t ≤ t₂) && decide (t₂ ≤ t + within)
+/-- The detections of hazard `H`: (node, endpoint, instant). -/
+def detections (ft : FTrace) (H : HazardName) : List (NodeName × EndpointName × Time) :=
+  ft.events.filterMap fun te => match te.ev with
+    | .detect H' N E _ => if H' == H then some (N, E, te.t) else none
+    | _ => none
+
+theorem mem_detections (ft : FTrace) (H : HazardName) (N : NodeName) (E : EndpointName) (t : Time) :
+    (N, E, t) ∈ detections ft H ↔ ∃ i, ft.toTrace.Has (.detect H N E i) t := by
+  simp only [detections, List.mem_filterMap, Trace.Has, FTrace.toTrace]
+  constructor
+  · rintro ⟨⟨ev, t'⟩, hmem, h⟩
+    cases ev <;> simp at h
+    rename_i H' N' E' i
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨i, hmem⟩
+  · rintro ⟨i, hmem⟩
+    exact ⟨⟨.detect H N E i, t⟩, hmem, by simp⟩
+
+def reactionWithinB (ft : FTrace) (H : HazardName)
+    (withinOf : NodeName → EndpointName → Option Duration) (h : Time) : Bool :=
+  (detections ft H).all fun (N, E, t) =>
+    match withinOf N E with
+    | none => true
+    | some w => !decide (t + w ≤ h) ||
+        (hazardTimes ft .react H).any fun t₂ => decide (t ≤ t₂) && decide (t₂ ≤ t + w)
 
 theorem fttiB_iff (ft : FTrace) (H : HazardName) (ftti settle : Duration) (h : Time) :
     fttiB ft H ftti settle h = true ↔ Ftti ft.toTrace H ftti settle h := by
@@ -118,20 +142,30 @@ theorem fttiB_iff (ft : FTrace) (H : HazardName) (ftti settle : Duration) (h : T
       exact Or.inr ⟨t₂, hr, h1, h2⟩
     · exact Or.inl hw
 
-theorem reactionWithinB_iff (ft : FTrace) (H : HazardName) (within : Duration) (h : Time) :
-    reactionWithinB ft H within h = true ↔ ReactionWithin ft.toTrace H within h := by
-  simp only [reactionWithinB, ReactionWithin, List.all_eq_true, List.any_eq_true, Bool.or_eq_true,
-    Bool.not_eq_true', Bool.and_eq_true, decide_eq_true_eq, decide_eq_false_iff_not, mem_hazardTimes]
+theorem reactionWithinB_iff (ft : FTrace) (H : HazardName)
+    (withinOf : NodeName → EndpointName → Option Duration) (h : Time) :
+    reactionWithinB ft H withinOf h = true ↔ ReactionWithin ft.toTrace H withinOf h := by
+  simp only [reactionWithinB, ReactionWithin, List.all_eq_true, Prod.forall]
   constructor
-  · intro H' t hd hw
-    rcases H' t hd with e | ⟨t₂, hr, h1, h2⟩
-    · exact absurd hw e
+  · intro H' N E i t w hd hw hwh
+    have := H' N E t ((mem_detections ..).mpr ⟨i, hd⟩)
+    rw [hw] at this
+    simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, List.any_eq_true,
+      Bool.and_eq_true, decide_eq_true_eq, mem_hazardTimes] at this
+    rcases this with e | ⟨t₂, hr, h1, h2⟩
+    · exact absurd hwh e
     · exact ⟨t₂, hr, h1, h2⟩
-  · intro H' t hd
-    by_cases hw : t + within ≤ h
-    · obtain ⟨t₂, hr, h1, h2⟩ := H' t hd hw
-      exact Or.inr ⟨t₂, hr, h1, h2⟩
-    · exact Or.inl hw
+  · intro H' N E t hd
+    obtain ⟨i, hd⟩ := (mem_detections ..).mp hd
+    cases hw : withinOf N E with
+    | none => rfl
+    | some w =>
+      simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, List.any_eq_true,
+        Bool.and_eq_true, decide_eq_true_eq, mem_hazardTimes]
+      by_cases hwh : t + w ≤ h
+      · obtain ⟨t₂, hr, h1, h2⟩ := H' N E i t w hd hw hwh
+        exact Or.inr ⟨t₂, hr, h1, h2⟩
+      · exact Or.inl hwh
 
 theorem dwellB_iff (ft : FTrace) (M : ModeName) (min : Duration) (max : Option Duration) (h : Time) :
     dwellB ft M min max h = true ↔ Dwell ft.toTrace M min max h := by
