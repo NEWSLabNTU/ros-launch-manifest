@@ -134,6 +134,8 @@ inductive Design where
   the modes whose contract publishes the topic. -/
   | minRatePub (node : NodeName) (ep : EndpointName) (window : Duration)
       (expected : List ModeName)
+  /-- A publisher's `max_rate`, `n` events per `d` nanoseconds (#58). -/
+  | maxRatePub (node : NodeName) (ep : EndpointName) (n : Nat) (d : Duration)
   /-- `modes.dwell { min, max }` on mode `M`. -/
   | dwell (mode : ModeName) (min : Duration) (max : Option Duration)
   /-- The launch file starts node `N`: its executor spins at some point.
@@ -165,6 +167,8 @@ inductive Requirement where
   /-- A subscriber's `min_rate`, as its window `1/f + tol`. -/
   | minRateSub (node : NodeName) (ep : EndpointName) (window : Duration)
       (expected : List ModeName)
+  /-- A subscriber's `max_rate`, `n` events per `d` nanoseconds (#58). -/
+  | maxRateSub (node : NodeName) (ep : EndpointName) (n : Nat) (d : Duration)
   /-- `hazards.ftti` for hazard `H`, with the safe state's `settle`. -/
   | ftti (hazard : HazardName) (ftti settle : Duration)
   /-- `fault_reaction.within` for hazard `H`: each detecting subscriber
@@ -201,6 +205,7 @@ namespace Design
 def Realised : Design → Trace → Prop
   | .deadlineOffered N E d, σ => ∀ h, QosDeadlinePub σ N E d h
   | .minRatePub N E w ex, σ => OverRun σ fun tl h => MinRatePub σ tl (expectedIn ex) N E w h
+  | .maxRatePub N E n d, σ => MaxRatePub σ N E n d
   | .dwell M mn mx, σ => ∀ h, Dwell σ M mn mx h
   | .nodeSpins N, σ => ∃ s, σ.Has (.spin N) s
 
@@ -217,6 +222,7 @@ def Holds : Requirement → Trace → Prop
   | .lossless T subs a, σ => ∀ h, Lossless σ T subs a h
   | .deadlineRequested N E d a, σ => ∀ h, QosDeadlineSub σ N E d a h
   | .minRateSub N E w ex, σ => OverRun σ fun tl h => MinRateSub σ tl (expectedIn ex) N E w h
+  | .maxRateSub N E n d, σ => MaxRateSub σ N E n d
   | .ftti H f s, σ => ∀ h, Ftti σ H f s h
   | .reactionWithin H ws, σ => ∀ h, ReactionWithin σ H (withinIn ws) h
 

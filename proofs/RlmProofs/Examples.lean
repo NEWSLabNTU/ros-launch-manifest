@@ -216,4 +216,12 @@ example : Dwell brake.toTrace "slow" 150000000 none 200000000 :=
 example : ¬ Dwell brake.toTrace "slow" 0 (some 90000000) 200000000 := fun h =>
   absurd ((dwellB_iff ..).mpr h) (by decide)
 
+-- `max_rate` on `lidar`, which publishes 10 ms apart: 100 events per second
+-- (one per 10 ms) holds; 99 per second (one per 10.1 ms) does not.
+example : MaxRatePub scan.toTrace "lidar" "out" 100 1000000000 :=
+  (maxRatePubB_iff ..).mp (by decide)
+
+example : ¬ MaxRatePub scan.toTrace "lidar" "out" 99 1000000000 := fun h =>
+  absurd ((maxRatePubB_iff ..).mpr h) (by decide)
+
 end RlmProofs.Examples

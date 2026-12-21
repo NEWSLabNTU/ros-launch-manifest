@@ -175,4 +175,120 @@ theorem minRateSubB_iff (ft : FTrace) (tl : ModeTimeline) (expected : ModeName �
   · intro H i _
     exact (gapsBoundedB_iff _ _ (fun t => (mem_takeTimes ft N E i t).symm) ..).mpr (H i)
 
+/-! ## `max_rate`
+
+The user's ruling (#58): `max_rate: f` allows at most `1 + f·Δ` events in
+any interval of length `Δ`, a token bucket of depth 1 at rate `f`, with no
+burst. That is the same as any two distinct events being at least `1/f`
+apart: `k` events within `Δ` need `(k − 1)/f ≤ Δ`, and two events closer than
+`1/f` are two events in an interval with room for one. So the definition is
+the spacing form, which needs no counting. Two events at one instant are two
+events in an interval of length 0, so they breach it.
+
+`f` is given as `n` events per `d` nanoseconds, so that a rate in hertz needs
+no rounding: `1/f` apart is `(t₂ − t₁) · n ≥ d`. -/
+
+/-- `max_rate` on a publisher (a Design): any two of its publishes, of
+distinct messages, are at least `d / n` apart. -/
+def MaxRatePub (σ : Trace) (N : NodeName) (E : EndpointName) (n : Nat) (d : Duration) : Prop :=
+  ∀ T₁ T₂ m₁ m₂ s₁ s₂ t₁ t₂, σ.Has (.pub N E T₁ m₁ s₁) t₁ → σ.Has (.pub N E T₂ m₂ s₂) t₂ →
+    m₁ ≠ m₂ → t₁ ≤ t₂ → d ≤ (t₂ - t₁) * n
+
+/-- `max_rate` on a subscriber (a Requirement): per instance, any two takes
+of distinct messages are at least `d / n` apart. -/
+def MaxRateSub (σ : Trace) (N : NodeName) (E : EndpointName) (n : Nat) (d : Duration) : Prop :=
+  ∀ i m₁ m₂ t₁ t₂, σ.Has (.take N E i m₁) t₁ → σ.Has (.take N E i m₂) t₂ →
+    m₁ ≠ m₂ → t₁ ≤ t₂ → d ≤ (t₂ - t₁) * n
+
+/-- The publishes of `(N, E)`, as (message, instant). -/
+def pubMsgs (ft : FTrace) (N : NodeName) (E : EndpointName) : List (MsgId × Time) :=
+  ft.events.filterMap fun te => match te.ev with
+    | .pub N' E' _ m _ => if N' == N && E' == E then some (m, te.t) else none
+    | _ => none
+
+/-- The takes of `(N, E)`, as (instance, message, instant). -/
+def takeMsgs (ft : FTrace) (N : NodeName) (E : EndpointName) : List (Nat × MsgId × Time) :=
+  ft.events.filterMap fun te => match te.ev with
+    | .take N' E' i m => if N' == N && E' == E then some (i, m, te.t) else none
+    | _ => none
+
+theorem mem_pubMsgs (ft : FTrace) (N : NodeName) (E : EndpointName) (m : MsgId) (t : Time) :
+    (m, t) ∈ pubMsgs ft N E ↔ ∃ T s, ft.toTrace.Has (.pub N E T m s) t := by
+  simp only [pubMsgs, List.mem_filterMap, Trace.Has, FTrace.toTrace]
+  constructor
+  · rintro ⟨⟨ev, t'⟩, hmem, h⟩
+    cases ev <;> simp at h
+    rename_i N' E' T m' s
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl⟩ := h
+    exact ⟨T, s, hmem⟩
+  · rintro ⟨T, s, hmem⟩
+    exact ⟨⟨.pub N E T m s, t⟩, hmem, by simp⟩
+
+theorem mem_takeMsgs (ft : FTrace) (N : NodeName) (E : EndpointName) (i : Nat) (m : MsgId) (t : Time) :
+    (i, m, t) ∈ takeMsgs ft N E ↔ ft.toTrace.Has (.take N E i m) t := by
+  simp only [takeMsgs, List.mem_filterMap, Trace.Has, FTrace.toTrace]
+  constructor
+  · rintro ⟨⟨ev, t'⟩, hmem, h⟩
+    cases ev <;> simp at h
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := h
+    exact hmem
+  · intro hmem
+    exact ⟨⟨.take N E i m, t⟩, hmem, by simp⟩
+
+def maxRatePubB (ft : FTrace) (N : NodeName) (E : EndpointName) (n : Nat) (d : Duration) : Bool :=
+  let ps := pubMsgs ft N E
+  ps.all fun (m₁, t₁) => ps.all fun (m₂, t₂) =>
+    !(m₁ != m₂ && decide (t₁ ≤ t₂)) || decide (d ≤ (t₂ - t₁) * n)
+
+def maxRateSubB (ft : FTrace) (N : NodeName) (E : EndpointName) (n : Nat) (d : Duration) : Bool :=
+  let ts := takeMsgs ft N E
+  ts.all fun (i₁, m₁, t₁) => ts.all fun (i₂, m₂, t₂) =>
+    !(i₁ == i₂ && m₁ != m₂ && decide (t₁ ≤ t₂)) || decide (d ≤ (t₂ - t₁) * n)
+
+theorem maxRatePubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (n : Nat) (d : Duration) :
+    maxRatePubB ft N E n d = true ↔ MaxRatePub ft.toTrace N E n d := by
+  simp only [maxRatePubB, MaxRatePub, List.all_eq_true, Prod.forall, Bool.or_eq_true,
+    Bool.not_eq_true', Bool.and_eq_false_iff, bne_eq_false_iff_eq, decide_eq_true_eq,
+    decide_eq_false_iff_not]
+  constructor
+  · intro H T₁ T₂ m₁ m₂ s₁ s₂ t₁ t₂ h₁ h₂ hne hle
+    rcases H m₁ t₁ ((mem_pubMsgs ..).mpr ⟨T₁, s₁, h₁⟩) m₂ t₂ ((mem_pubMsgs ..).mpr ⟨T₂, s₂, h₂⟩)
+      with (e | e) | e
+    · exact absurd e hne
+    · exact absurd hle e
+    · exact e
+  · intro H m₁ t₁ h₁ m₂ t₂ h₂
+    obtain ⟨T₁, s₁, h₁⟩ := (mem_pubMsgs ..).mp h₁
+    obtain ⟨T₂, s₂, h₂⟩ := (mem_pubMsgs ..).mp h₂
+    by_cases hne : m₁ = m₂
+    · exact Or.inl (Or.inl hne)
+    · by_cases hle : t₁ ≤ t₂
+      · exact Or.inr (H T₁ T₂ m₁ m₂ s₁ s₂ t₁ t₂ h₁ h₂ hne hle)
+      · exact Or.inl (Or.inr hle)
+
+theorem maxRateSubB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (n : Nat) (d : Duration) :
+    maxRateSubB ft N E n d = true ↔ MaxRateSub ft.toTrace N E n d := by
+  simp only [maxRateSubB, MaxRateSub, List.all_eq_true, Prod.forall, Bool.or_eq_true,
+    Bool.not_eq_true', Bool.and_eq_false_iff, bne_eq_false_iff_eq, beq_eq_false_iff_ne,
+    decide_eq_true_eq, decide_eq_false_iff_not]
+  constructor
+  · intro H i m₁ m₂ t₁ t₂ h₁ h₂ hne hle
+    rcases H i m₁ t₁ ((mem_takeMsgs ..).mpr h₁) i m₂ t₂ ((mem_takeMsgs ..).mpr h₂)
+      with ((e | e) | e) | e
+    · exact absurd rfl e
+    · exact absurd e hne
+    · exact absurd hle e
+    · exact e
+  · intro H i₁ m₁ t₁ h₁ i₂ m₂ t₂ h₂
+    have h₁ := (mem_takeMsgs ..).mp h₁
+    have h₂ := (mem_takeMsgs ..).mp h₂
+    by_cases hi : i₁ = i₂
+    · subst hi
+      by_cases hne : m₁ = m₂
+      · exact Or.inl (Or.inl (Or.inr hne))
+      · by_cases hle : t₁ ≤ t₂
+        · exact Or.inr (H i₁ m₁ m₂ t₁ t₂ h₁ h₂ hne hle)
+        · exact Or.inl (Or.inr hle)
+    · exact Or.inl (Or.inl (Or.inl hi))
+
 end RlmProofs.Keys
