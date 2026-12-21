@@ -22,9 +22,10 @@ nominal period P and release jitter J, a target fact (2.3 rule 6).
 | Rule (contract-theory.md) | Status | Theorem |
 |---|---|---|
 | Series latency: sum of hop and path bounds | Proved | 1 |
-| Timer boundary: period plus jitter | Proved | 2 |
+| Timer boundary: period plus jitter | Proved, where the cache keeps the change and the timer has started | 2 |
 | Fork-join with `sync:`: max over branches | Proved | 3 |
 | Fan-in without `sync:`: max over branches | Conservative | 3 |
+| Fan-in into one cache, earliest route: min over branches | Not sound; take the max (#71) | 2, 3 |
 | Rate propagation: sum without `sync:`, min with it | Proved (long-run rates) | 4 |
 | Drop along a series route: sum of `max` over a common window | Proved, 1:1 forwarding | 5 |
 | Drop at a resampling node (timer, `sync:`) | Not composable | 5 |
@@ -44,9 +45,9 @@ nominal period P and release jitter J, a target fact (2.3 rule 6).
   delivered starts its own.
 - **A3 (causality).** A node's output "reflects" an input change iff the
   activation that publishes it took a message carrying the change, directly
-  or through a sampled cache read. Open (#69): theorem 2 also counts a newer
-  cached value as reflecting the change, which this does not say, and which
-  fails when the cached topic is fed over a fast and a slow branch.
+  or through a sampled cache read. A newer value counts only if it carries the
+  change's input message or a later one that shows the change too. Being newer
+  in the cache is not enough (theorem 2, premise K).
 
 ## Theorem 1: series latency
 
@@ -68,13 +69,23 @@ maximum it charged before is an upper bound and was conservative.
 
 *Statement.* If N's path P is timer-triggered with period P and release jitter
 J, and reads its input from a sampled cache, then a value written into the
-cache at t is reflected in an output of P by t + P + J + L(P).
+cache at t is reflected in an output of P by t + P + J + L(P), given two
+premises (#69):
+
+- **K (the cache keeps the change).** Every value taken into the cache from t
+  to t + P + J + L(P), the latest read, reflects the change as well. A cache
+  fed by a fast and a slow branch can break this: the slow branch overwrites
+  the new value with one made from an older input.
+- **S (the timer has started).** Some tick is at or before t + P. A change
+  that arrives before the timer has started belongs to the startup transient,
+  not to this bound.
 
 *Proof.* Nominal releases are at kP + φ; the actual release of tick k lies in
 [kP + φ, kP + φ + J] (definition of J). Let k be the least index with
-kP + φ ≥ t; then kP + φ < t + P, so tick k is released by t + P + J. Tick k
-reads the cache after t, so it reads the value (or a newer one, which also
-reflects the change under A3), and publishes within L(P) (A1). If some
+kP + φ ≥ t. If k > 0 then kP + φ < t + P; if k = 0 it is the first tick, by
+t + P under S. So tick k is released by t + P + J. Tick k reads the cache
+after t, so it reads the value or a newer one, which also reflects the change
+under K, and publishes within L(P) (A1). If some
 earlier tick k−1 is released late, after t, it reads the value sooner, which
 only shortens the bound. ∎
 
@@ -102,7 +113,10 @@ Since v0.3.54 (register K37) the chain says which bound it states. Under
 `route: latest` (the default) t₁ is the time every branch has delivered,
 and (b)'s max_j B_j + L(P) is that bound, tight. Under `route: earliest`
 t₁ is the first reflecting output, and the derivation takes (b)'s
-min_j B_j + L(P), tight too; at a `sync:` path (a) holds under both. The
+min_j B_j + L(P), tight too; at a `sync:` path (a) holds under both. (b) is
+about a path that its inputs trigger. Where the branches feed one cache that P
+samples, the first arrival can be overwritten by an older value (theorem 2,
+premise K), so the earliest route also takes max_j B_j there (#71). The
 same choice applies where the branches end at two publishers of the
 chain's output: max over the ends for latest, min for earliest.
 
