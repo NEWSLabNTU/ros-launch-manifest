@@ -3,22 +3,25 @@ import RlmProofs.Check.Chain
 /-!
 # Checking a chain in which some points wait for all their inputs
 
-A path without `sync:` runs on whichever input comes, so on an earliest
-chain the first arrival counts. A path with `sync:` waits for its matched
-set, so there the last one counts, on an earliest chain too (4.3, register
-K37). A list of routes cannot say that: one fast route through a
-synchronised path would pass `earliestCheck` and be wrong
-(`Example.a_fast_route_is_not_enough`).
+On a `latest` chain the last input counts at every point: a path without
+`sync:` runs on each of its inputs, and its last output follows the last of
+them. On an `earliest` chain the first input counts, except at a path with
+`sync:`, which waits for its matched set (4.3, register K37). `Join.of` is
+that rule, so a checker takes it from the contract and not from a claim.
 
-Here each point of the graph states which of the two it is, and the claim is
-one value per point, tested once per edge. `joinCheck_sound` covers any
-mixture of the two.
+A list of routes cannot say that: one fast route through a synchronised path
+would pass `earliestCheck` and be wrong (`Example.a_fast_route_is_not_enough`).
 
+Here each point of the graph is one of the two, and the claim is one value per
+point, tested once per edge. `joinCheck_sound` covers any mixture of the two.
+
+* Point 0 is the start, and the only one. A point left without inputs by
+  mistake is refused.
 * The points are numbered so that every edge goes up. Without that, two
   points that wait for the first arrival could each justify the other's
   value, with no input behind either.
-* An edge with no stated bound fails the check at a point that waits for
-  all, and cannot justify the value of one that takes the first.
+* An edge with no stated bound fails the check where the last input
+  counts, and cannot justify the value where the first does.
 * No route may lose the change. The check is for the case where every edge
   delivers; `earliestCheck` is the one with losses.
 -/
@@ -27,19 +30,22 @@ namespace RlmProofs.Check
 
 /-- What a point does with its inputs. -/
 inductive Join where
-  /-- It waits for all of them: a `sync:` path, or the end of a `latest`
-  chain. -/
+  /-- The last of them counts. -/
   | last
-  /-- It goes with the first to come. -/
+  /-- The first to come counts. -/
   | first
   deriving DecidableEq, Repr
+
+/-- Which one a point is, from the chain's `route:` and whether the point is
+a path with `sync:`. -/
+def Join.of (latest sync : Bool) : Join := if latest || sync then .last else .first
 
 /-- An input of a point: the point it comes from and the step taken. -/
 structure Input (ι : Type) where
   src : Nat
   step : ι
 
-/-- The chain's points `0 .. n - 1`. A point with no input is a start. -/
+/-- The chain's points `0 .. n - 1`, from the start, point 0. -/
 structure Joins (ι : Type) where
   n : Nat
   join : Nat → Join
@@ -57,17 +63,17 @@ def Input.within (stated : ι → Option Nat) (value : Nat → Nat) (B : Nat) (e
 def joinCheck (stated : ι → Option Nat) (g : Joins ι) (value : Nat → Nat) : Bool :=
   (List.range g.n).all fun p =>
     (g.inputs p).all (fun e => decide (e.src < p)) &&
-      ((g.inputs p).isEmpty || match g.join p with
+      (p == 0 || !(g.inputs p).isEmpty && match g.join p with
         | .last => (g.inputs p).all (Input.within stated value (value p))
         | .first => (g.inputs p).any (Input.within stated value (value p)))
 
-/-- `at_ p` is when the change is out at point `p`. A start has it at `t`.
-A point that waits for all has it once some input, the last, has come; one
-that takes the first, no later than any input. An input comes within its
+/-- `at_ p` is when the change is out at point `p`. The start has it at `t`.
+Where the last input counts, it is out once some input, the last, has come;
+where the first counts, no later than any input. An input comes within its
 step's bound of its source, when the bound is stated. -/
 def Arrives (stated : ι → Option Nat) (g : Joins ι) (t : Nat) (at_ : Nat → Nat) : Prop :=
   ∀ p < g.n,
-    if (g.inputs p).isEmpty then at_ p = t
+    if p = 0 then at_ p = t
     else
       let comes := fun e : Input ι => ∀ b, stated e.step = some b → at_ p ≤ at_ e.src + b
       match g.join p with
@@ -100,10 +106,14 @@ theorem joinCheck_sound {stated : ι → Option Nat} {g : Joins ι} {value : Nat
       have hlt : e.src < p := of_decide_eq_true (List.all_eq_true.mp hup e he)
       ih e.src hlt (Nat.lt_trans hlt hp)
     have hr := hrun p hp
-    by_cases hemp : (g.inputs p).isEmpty = true
-    · simp only [hemp, ite_true] at hr
-      omega
-    · simp only [hemp, Bool.false_or, Bool.false_eq_true, ite_false] at hr hjoin
+    by_cases h₀ : p = 0
+    · simp only [h₀, ite_true] at hr
+      rw [h₀, hr]
+      exact Nat.le_add_right _ _
+    · have hne : (p == 0) = false := by simpa using h₀
+      rw [hne, Bool.false_or, Bool.and_eq_true] at hjoin
+      have hjoin := hjoin.2
+      simp only [h₀, ite_false] at hr
       cases hj : g.join p with
       | last =>
         simp only [hj] at hr hjoin
@@ -136,8 +146,19 @@ theorem a_fast_route_is_not_enough :
   refine ⟨by decide, fun p => if p = 1 then 40 else 0, fun p hp => ?_, by decide⟩
   have hp' : p = 0 ∨ p = 1 := by simp only [meet] at hp; omega
   rcases hp' with rfl | rfl
-  · simp [meet]
+  · simp
   · exact ⟨⟨0, 40⟩, by simp [meet], fun b hb => by simp at hb; subst hb; simp⟩
+
+/-- **Every point of a `latest` chain is `last`.** Point 1 has no `sync:` and
+runs on both inputs, so its last output is at 40: 5 is refused on a `latest`
+chain and passes on an `earliest` one. -/
+example : joinCheck some (meet (Join.of true false)) (fun p => if p = 1 then 5 else 0) = false ∧
+    joinCheck some (meet (Join.of false false)) (fun p => if p = 1 then 5 else 0) = true := by decide
+
+/-- A second point without inputs is refused, whatever it claims. -/
+example (value : Nat → Nat) (j : Join) :
+    joinCheck (fun _ : Nat => some 0) ⟨2, fun _ => j, fun _ => []⟩ value = false := by
+  simp [joinCheck, List.range, List.range.loop]
 
 /-- Two points that take the first arrival, each fed by the other: refused,
 whatever they claim. -/
