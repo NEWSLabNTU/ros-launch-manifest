@@ -1,4 +1,4 @@
-import RlmProofs.Keys.Outage
+import RlmProofs.Keys.Loss
 
 /-!
 # The executable model on small traces
@@ -97,5 +97,18 @@ example : ¬ MaxOutage lateStart.toTrace (modeTimeline lateStart "run") running
 example : MaxOutage lateStart.toTrace (modeTimeline lateStart "run") running
     "planner" "scan" 2000000 10000000 (some 20000000) 45000000 :=
   (maxOutageB_iff ..).mp (by decide)
+
+-- `lossless` on `/scan` in `stall`: both samples are taken on time against
+-- 12 ms. Against 5 ms the second (taken 12 ms after its publish) is lost.
+example : Lossless stall.toTrace "/scan" [⟨"planner", "scan", 12000000⟩] none 100000000 :=
+  (losslessB_iff ..).mp (by decide)
+
+example : ¬ Lossless stall.toTrace "/scan" [⟨"planner", "scan", 5000000⟩] none 100000000 :=
+  fun h => absurd ((losslessB_iff ..).mpr h) (by decide)
+
+-- Judged up to 14 ms, the second sample (published at 10 ms) is not yet
+-- settled against 5 ms: it could still be taken on time.
+example : Lossless stall.toTrace "/scan" [⟨"planner", "scan", 5000000⟩] none 14000000 :=
+  (losslessB_iff ..).mp (by decide)
 
 end RlmProofs.Examples

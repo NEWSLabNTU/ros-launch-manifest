@@ -5,4 +5,5 @@ import RlmProofs.Kinds
 import RlmProofs.Finite
 import RlmProofs.Keys.Latency
 import RlmProofs.Keys.Outage
+import RlmProofs.Keys.Loss
 import RlmProofs.Examples
