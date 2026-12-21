@@ -33,7 +33,9 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
     platform file's mechanism is `application`, no message arrives and nothing
     else releases the path. Name the path that evaluates the timeout: a timer
     path, or one that `reads:` the input. The timer's wait is then counted, so
-    a hazard may also exceed its `ftti`. This covers `omission` and `loss`;
+    a hazard may also exceed its `ftti`. If the old path's `max_latency`
+    already had the tick folded into it, take the tick out when you change the
+    trigger to a timer, or it is counted twice. This covers `omission` and `loss`;
     the other classes and mechanisms are judged as before.
   - **A timer path that never reads the input.** Where the subscription is
     `sampled: true`, the path must name it in `reads:`, or write no `reads:`

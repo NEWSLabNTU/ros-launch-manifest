@@ -2561,7 +2561,9 @@ Name the path that evaluates the timeout, not the callback that stores the
 message. Where the platform file's mechanism is `application`, the node
 itself has to notice the silence, and an input that went silent releases
 nothing. So since v0.3.65 a path the input triggers is
-`reaction-unreachable` for `omission` and `loss` there. It stays a reaction
+`reaction-unreachable` for `omission` and `loss` there. When you rewrite
+such a path as a timer path, its `max_latency` must cover only the work after
+the tick: the wait for the tick is added to it. It stays a reaction
 to the classes noticed on a message that arrives (`late`, `reported`,
 `repetition`, `resequencing`, `insertion`), and under `qos` or
 `diagnostics`, where an event callback or the updater can start it.
