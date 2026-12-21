@@ -25,3 +25,5 @@ import RlmProofs.Check.FixedPoint
 import RlmProofs.Check.Arrivals
 import RlmProofs.Check.Chain
 import RlmProofs.Check.Joins
+import RlmProofs.Compose.Order
+import RlmProofs.Compose.Certified
