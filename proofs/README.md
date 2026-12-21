@@ -24,6 +24,9 @@ as predicates over σ.
 | `RlmProofs/Refusal.lean` | C3, sound refusals: a rule judges part of a contract, a theorem carries it to the whole; one rule end to end |
 | `RlmProofs/Compose/Routes.lean` | the earliest-route lemma: at most `f` routes lose a change, so an output comes within the (f + 1)-th smallest route bound |
 | `RlmProofs/Compose/Silence.lean` | the counterexample: two hops that each meet a `max_outage` on their own, and a chain whose end never takes anything |
+| `RlmProofs/Check/FixedPoint.lean` | the post-fixed-point check: `f x ≤ x` bounds the least fixed point and shows there is one |
+| `RlmProofs/Check/Arrivals.lean` | the arrival propagation map, its monotonicity and its check; a cycle that passes and one that never does |
+| `RlmProofs/Check/Chain.lean` | checks of a claimed end-to-end bound: one route, all routes, the first output when some routes lose the change |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
 

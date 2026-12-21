@@ -20,3 +20,6 @@ import RlmProofs.GapReports
 import RlmProofs.Refusal
 import RlmProofs.Compose.Routes
 import RlmProofs.Compose.Silence
+import RlmProofs.Check.FixedPoint
+import RlmProofs.Check.Arrivals
+import RlmProofs.Check.Chain
