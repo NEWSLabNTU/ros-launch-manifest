@@ -32,6 +32,7 @@ as predicates over σ.
 | `RlmProofs/Compose/Order.lean` | when a cache keeps the change: one route feeds it, and each path and hop keeps the order |
 | `RlmProofs/Compose/Certified.lean` | a passing chain check bounds the run: the final statement for one route, each premise it rests on named |
 | `RlmProofs/Compose/Settled.lean` | a cache any number of branches feed: old values stop coming, the last one taken may stay, and `max_outage` bounds how long |
+| `RlmProofs/Rta/Abstract.lean` | the abstract response-time theorem, ported from Prosa: bounds on what delays a job, before and after it starts, bound its response |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
 
