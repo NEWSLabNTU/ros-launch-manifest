@@ -6,6 +6,30 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.64 - 2026-12-21
+
+No grammar or API change: GRAMMAR_VERSION moves to 0.3.64 at the tag and
+the workspace version stays 0.37.0.
+
+- **Four new proof-plan properties**, proposed from play_launch's Linux
+  ledger: P19 applied scheduling (each thread or task runs with its planned
+  policy, priority and CPU set), P20 host premises (the platform facts that
+  P1, P1a, P7 and P13 assume), P21 E2E receive (a receiver detects a
+  corrupted, lost, repeated or misrouted message on a protected topic) and
+  P22 monitor coverage (a monitor sees every event it judges, or reports
+  that it did not). Each has a ledger row; nano-ros's side of them is not
+  yet assessed, and the notes say so.
+- **A `test` evidence kind** for the guarantees ledger: a test function's
+  bare name in play_launch or nano-ros. rlm's own evidence stays a rule,
+  symbol or lean-decl.
+- **Ledger corrections.** P4b static is partial: on Linux an unknown read
+  wait is charged 0 ms and the chain is still judged. P7 runtime cites
+  play_launch's `sched::apply_reservation`, which is off by default and
+  covers one thread per process. P9 static cites play_launch's
+  `rlm_trace_conformance`, which runs every rlm trace case. P16 runtime is
+  partial: play_launch can refuse an undeclared topic's endpoint when it is
+  created, with `--block-unauthorized-endpoints` (off by default).
+
 ## v0.3.63 - 2026-12-20
 
 GRAMMAR_VERSION 0.3.63 (E2E protection). The workspace version moves to
