@@ -19,7 +19,15 @@ Build and check (the toolchain version is pinned in `lean-toolchain`):
 ```sh
 cd proofs
 lake build
-lake env lean AxiomCheck.lean   # fails if any declaration depends on sorryAx
+lake env lean AxiomCheck.lean   # fails if a declaration uses an axiom beyond the standard three
+lake build AxiomProbes && lake env lean AxiomProbe.lean   # the check's negative control
 ```
+
+`AxiomAudit.lean` allows only `propext`, `Quot.sound` and `Classical.choice`.
+So it refuses `sorry`, a user `axiom`, and `native_decide` (which trusts the
+compiler, not the kernel). It selects declarations by the module that defines
+them, so private declarations and ones outside the namespace are covered.
+`AxiomProbes.lean` holds one probe per forbidden axiom, and `AxiomProbe.lean`
+passes only if the audit flags every probe and nothing else.
 
 No Mathlib at M0: the definitions need only Lean's core library.

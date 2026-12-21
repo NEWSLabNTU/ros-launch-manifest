@@ -14,10 +14,16 @@ theorem has the shape
 
   certify ok → (∀ facts hold of σ) → (∀ requirements hold of σ)
 
-and the types keep a requirement out of the premises: a `Requirement`
-offers no way to become a `Fact`, and a theorem whose hypotheses are
-`Fact.Holds` cannot be handed one. Designs are premises only as what the
-build realised (`Design.Realised`), never as the goal they serve.
+and the types keep a requirement out of the premises by accident: a theorem
+whose hypotheses are `Fact.Holds` cannot be handed a `Requirement`. They do
+not yet stop a deliberate conversion. These are structures of a key and a
+predicate, so `Fact.mk r.key r.holds` type-checks, and so would any public
+function that builds a `Fact` from an arbitrary predicate. The next M0 step
+closes this: each kind becomes a closed set of the keys 4.3 defines, one
+constructor per key carrying the stated number, and the predicate is that
+key's definition, so no predicate can be passed in from outside. Designs are
+premises only as what the build realised (`Design.Realised`), never as the
+goal they serve; the same change closes `Design.realised`.
 
 Each kind wraps a predicate over traces, the key's meaning from 4.3, rather
 than a bare number, so the number and its meaning cannot drift apart: the

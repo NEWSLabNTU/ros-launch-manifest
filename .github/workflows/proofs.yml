@@ -50,5 +50,13 @@ jobs:
       - name: Build
         run: lake build
 
-      - name: No declaration depends on sorryAx
+      - name: Every declaration uses only the standard axioms
         run: lake env lean AxiomCheck.lean
+
+      # The negative control: the audit must flag every probe (a sorry, a
+      # user axiom, native_decide, a private declaration, one outside the
+      # namespace) and nothing else.
+      - name: The axiom audit catches each forbidden axiom
+        run: |
+          lake build AxiomProbes
+          lake env lean AxiomProbe.lean

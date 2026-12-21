@@ -1,5 +1,14 @@
 name = "rlm-proofs"
-defaultTargets = ["RlmProofs"]
+defaultTargets = ["RlmProofs", "AxiomAudit"]
 
 [[lean_lib]]
 name = "RlmProofs"
+
+# The axiom audit, run by AxiomCheck.lean and AxiomProbe.lean.
+[[lean_lib]]
+name = "AxiomAudit"
+
+# The audit's negative control. Built only on request (`lake build
+# AxiomProbes`): it holds a `sorry` on purpose.
+[[lean_lib]]
+name = "AxiomProbes"
