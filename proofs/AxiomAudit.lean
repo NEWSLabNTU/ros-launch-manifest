@@ -57,6 +57,29 @@ def check (root : Name) : CommandElabM Unit := do
   else
     throwError m!"axiom audit: {bad.size} declaration(s) in {root} use a forbidden axiom: {bad}"
 
+/-- The module name a source file under `root`'s directory defines, e.g.
+`RlmProofs/Keys/Latency.lean` gives `RlmProofs.Keys.Latency`. -/
+def moduleOfPath (p : System.FilePath) : Name :=
+  let parts := (p.withExtension "").components
+  parts.foldl (fun n c => Name.mkStr n c) Name.anonymous
+
+/-- Fails unless every `.lean` file under the directory `root` (relative to
+the working directory) is a module the environment imported. A file the
+library does not import is neither built nor audited, so a `sorry` in it
+would sit in the tree with CI green. -/
+def checkCoverage (root : Name) : CommandElabM Unit := do
+  let dir : System.FilePath := root.toString
+  let files ← liftM (m := IO) <| System.FilePath.walkDir dir
+  let mods := (← getEnv).header.moduleNames
+  let mut missing : Array Name := #[]
+  for f in files do
+    if f.extension == some "lean" then
+      let m := moduleOfPath f
+      unless mods.contains m do missing := missing.push m
+  unless missing.isEmpty do
+    throwError m!"axiom audit: {missing} under {dir}/ are not imported by {root}, so they are neither built nor audited; import them in {root}.lean"
+  logInfo m!"axiom audit: every .lean file under {dir}/ is imported by {root}"
+
 /-- The negative control: succeeds only if the audit flags every name in
 `expected`, and flags nothing else. -/
 def probe (root : Name) (expected : List Name) : CommandElabM Unit := do
