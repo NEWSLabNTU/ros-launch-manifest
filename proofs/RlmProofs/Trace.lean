@@ -57,9 +57,9 @@ inductive Event where
   /-- `recv(N, E, m, t)`: `m` arrives at endpoint `E` of node `N`. -/
   | recv (node : NodeName) (ep : EndpointName) (msg : MsgId)
   /-- `take(N, E, m, t)`: `N`'s code takes `m` at endpoint `E` (4.3). -/
-  | take (node : NodeName) (ep : EndpointName) (msg : MsgId)
+  | take (node : NodeName) (ep : EndpointName) (inst : Nat) (msg : MsgId)
   /-- The endpoint `E` of node `N` is created (4.3's "created"). -/
-  | create (node : NodeName) (ep : EndpointName)
+  | create (node : NodeName) (ep : EndpointName) (inst : Nat)
   /-- `start(N, cb, t)`: a callback starts. -/
   | start (node : NodeName) (cb : CallbackName)
   /-- `end(N, cb, t)`: the callback ends. -/

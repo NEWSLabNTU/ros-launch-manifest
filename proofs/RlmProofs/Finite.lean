@@ -43,13 +43,13 @@ namespace Event
 
 
 /-- The fields of a `take` event. -/
-def takeOf? : Event → Option (NodeName × EndpointName × MsgId)
-  | .take N E m => some (N, E, m)
+def takeOf? : Event → Option (NodeName × EndpointName × Nat × MsgId)
+  | .take N E i m => some (N, E, i, m)
   | _ => none
 
 /-- The fields of a `create` event. -/
-def createOf? : Event → Option (NodeName × EndpointName)
-  | .create N E => some (N, E)
+def createOf? : Event → Option (NodeName × EndpointName × Nat)
+  | .create N E i => some (N, E, i)
   | _ => none
 
 end Event

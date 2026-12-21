@@ -10,9 +10,10 @@ time against `L` when `m` was published at some `tp ≤ t` with
 def OnTime (σ : Trace) (L : Duration) (m : MsgId) (t : Time) : Prop :=
   ∃ T s tp, σ.Published T m s tp ∧ tp ≤ t ∧ t - tp ≤ L
 
-/-- `sub.max_latency` as a requirement on every take at `(N, E)`. -/
+/-- `sub.max_latency` as a requirement on every take at `(N, E)`, from any
+of its instances. -/
 def MaxLatency (σ : Trace) (N : NodeName) (E : EndpointName) (L : Duration) : Prop :=
-  ∀ m t, σ.Has (.take N E m) t → OnTime σ L m t
+  ∀ i m t, σ.Has (.take N E i m) t → OnTime σ L m t
 
 def onTimeB (ft : FTrace) (L : Duration) (m : MsgId) (t : Time) : Bool :=
   ft.events.any fun te =>
@@ -23,7 +24,7 @@ def onTimeB (ft : FTrace) (L : Duration) (m : MsgId) (t : Time) : Bool :=
 def maxLatencyB (ft : FTrace) (N : NodeName) (E : EndpointName) (L : Duration) : Bool :=
   ft.events.all fun te =>
     match te.ev with
-    | .take N' E' m => !(N' == N && E' == E) || onTimeB ft L m te.t
+    | .take N' E' _ m => !(N' == N && E' == E) || onTimeB ft L m te.t
     | _ => true
 
 theorem onTimeB_iff (ft : FTrace) (L : Duration) (m : MsgId) (t : Time) :
@@ -42,16 +43,16 @@ theorem maxLatencyB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (L : Dur
     maxLatencyB ft N E L = true ↔ MaxLatency ft.toTrace N E L := by
   simp only [maxLatencyB, MaxLatency, List.all_eq_true, Trace.Has, FTrace.toTrace]
   constructor
-  · intro h m t hmem
-    have := h ⟨.take N E m, t⟩ hmem
+  · intro h i m t hmem
+    have := h ⟨.take N E i m, t⟩ hmem
     simpa [onTimeB_iff] using this
   · rintro h ⟨ev, t⟩ hmem
     cases ev <;> simp
-    rename_i N' E' m
+    rename_i N' E' i m
     by_cases hN : N' = N
     · by_cases hE : E' = E
       · subst hN; subst hE
-        exact Or.inr ((onTimeB_iff ..).mpr (h m t hmem))
+        exact Or.inr ((onTimeB_iff ..).mpr (h i m t hmem))
       · exact Or.inl (Or.inr hE)
     · exact Or.inl (Or.inl hN)
 
@@ -105,7 +106,7 @@ sample taken at `(N, E)` was published at most `A` after the instant its
 data describes. The composed bound over a launch tree (register K38) is a
 theorem about this predicate, not part of it. -/
 def MaxPublishAge (σ : Trace) (N : NodeName) (E : EndpointName) (A : Duration) : Prop :=
-  ∀ m t, σ.Has (.take N E m) t →
+  ∀ i m t, σ.Has (.take N E i m) t →
     ∀ T s tp, σ.Published T m s tp → s ≤ tp ∧ tp - s ≤ A
 
 def publishAgeOkB (ft : FTrace) (A : Duration) (m : MsgId) : Bool :=
@@ -117,7 +118,7 @@ def publishAgeOkB (ft : FTrace) (A : Duration) (m : MsgId) : Bool :=
 def maxPublishAgeB (ft : FTrace) (N : NodeName) (E : EndpointName) (A : Duration) : Bool :=
   ft.events.all fun te =>
     match te.ev with
-    | .take N' E' m => !(N' == N && E' == E) || publishAgeOkB ft A m
+    | .take N' E' _ m => !(N' == N && E' == E) || publishAgeOkB ft A m
     | _ => true
 
 theorem publishAgeOkB_iff (ft : FTrace) (A : Duration) (m : MsgId) :
@@ -142,17 +143,17 @@ theorem maxPublishAgeB_iff (ft : FTrace) (N : NodeName) (E : EndpointName) (A : 
     maxPublishAgeB ft N E A = true ↔ MaxPublishAge ft.toTrace N E A := by
   simp only [maxPublishAgeB, MaxPublishAge, List.all_eq_true, Trace.Has, FTrace.toTrace]
   constructor
-  · intro h m t hmem
-    have := h ⟨.take N E m, t⟩ hmem
+  · intro h i m t hmem
+    have := h ⟨.take N E i m, t⟩ hmem
     simp at this
     exact (publishAgeOkB_iff ft A m).mp this
   · rintro h ⟨ev, t⟩ hmem
     cases ev <;> simp
-    rename_i N' E' m
+    rename_i N' E' i m
     by_cases hN : N' = N
     · by_cases hE : E' = E
       · subst hN; subst hE
-        exact Or.inr ((publishAgeOkB_iff ft A m).mpr (h m t hmem))
+        exact Or.inr ((publishAgeOkB_iff ft A m).mpr (h i m t hmem))
       · exact Or.inl (Or.inr hE)
     · exact Or.inl (Or.inl hN)
 

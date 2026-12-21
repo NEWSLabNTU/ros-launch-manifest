@@ -18,9 +18,9 @@ the first sample after 3 ms and the second after 12 ms. -/
 def scan : FTrace where
   events :=
     [ ⟨.pub "lidar" "out" "/scan" 1 0, 0⟩,
-      ⟨.take "planner" "scan" 1, 3000000⟩,
+      ⟨.take "planner" "scan" 0 1, 3000000⟩,
       ⟨.pub "lidar" "out" "/scan" 2 10000000, 10000000⟩,
-      ⟨.take "planner" "scan" 2, 22000000⟩ ]
+      ⟨.take "planner" "scan" 0 2, 22000000⟩ ]
   horizon := 30000000
 
 example : scan.Complete := by decide
@@ -44,11 +44,11 @@ nothing after the take at 22 ms. From 25 ms the system is in `parked`, a mode
 with no path publishing `/scan`, so outage stops accruing there. -/
 def stall : FTrace where
   events :=
-    [ ⟨.create "planner" "scan", 0⟩,
+    [ ⟨.create "planner" "scan" 0, 0⟩,
       ⟨.pub "lidar" "out" "/scan" 1 0, 0⟩,
-      ⟨.take "planner" "scan" 1, 3000000⟩,
+      ⟨.take "planner" "scan" 0 1, 3000000⟩,
       ⟨.pub "lidar" "out" "/scan" 2 10000000, 10000000⟩,
-      ⟨.take "planner" "scan" 2, 22000000⟩,
+      ⟨.take "planner" "scan" 0 2, 22000000⟩,
       ⟨.mode "parked", 25000000⟩ ]
   horizon := 100000000
 
@@ -80,11 +80,11 @@ example : ¬ MaxOutage stall.toTrace (modeTimeline stall "run") running
 every 10 ms: the wait for the publisher to be matched. -/
 def lateStart : FTrace where
   events :=
-    [ ⟨.create "planner" "scan", 0⟩,
+    [ ⟨.create "planner" "scan" 0, 0⟩,
       ⟨.pub "lidar" "out" "/scan" 1 29000000, 29000000⟩,
-      ⟨.take "planner" "scan" 1, 30000000⟩,
+      ⟨.take "planner" "scan" 0 1, 30000000⟩,
       ⟨.pub "lidar" "out" "/scan" 2 39000000, 39000000⟩,
-      ⟨.take "planner" "scan" 2, 40000000⟩ ]
+      ⟨.take "planner" "scan" 0 2, 40000000⟩ ]
   horizon := 45000000
 
 -- The first gap is 30 ms. A 10 ms bound fails it with no allowance stated
@@ -110,5 +110,23 @@ example : ¬ Lossless stall.toTrace "/scan" [⟨"planner", "scan", 5000000⟩] n
 -- settled against 5 ms: it could still be taken on time.
 example : Lossless stall.toTrace "/scan" [⟨"planner", "scan", 5000000⟩] none 14000000 :=
   (losslessB_iff ..).mp (by decide)
+
+/-- `count: 2`: two instances of the subscription, created at 0; only
+instance 0 ever takes. -/
+def twoInstances : FTrace where
+  events :=
+    [ ⟨.create "planner" "scan" 0, 0⟩,
+      ⟨.create "planner" "scan" 1, 0⟩,
+      ⟨.pub "lidar" "out" "/scan" 1 0, 0⟩,
+      ⟨.take "planner" "scan" 0 1, 1000000⟩,
+      ⟨.pub "lidar" "out" "/scan" 2 10000000, 10000000⟩,
+      ⟨.take "planner" "scan" 0 2, 11000000⟩ ]
+  horizon := 20000000
+
+-- Each instance is judged on its own (#55): the live instance 0 does not
+-- hide the silent instance 1, whose first gap is the whole 20 ms.
+example : ¬ MaxOutage twoInstances.toTrace (modeTimeline twoInstances "run") running
+    "planner" "scan" 2000000 15000000 none 20000000 := fun h =>
+  absurd ((maxOutageB_iff ..).mpr h) (by decide)
 
 end RlmProofs.Examples
