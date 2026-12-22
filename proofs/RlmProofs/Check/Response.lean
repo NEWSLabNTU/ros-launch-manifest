@@ -1,4 +1,5 @@
 import RlmProofs.Rta.Passes
+import RlmProofs.Rta.Bursts
 
 /-!
 # Checking a response-time bound
@@ -24,7 +25,10 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 * on its own level only: a callback that shares the level and can run for
   several messages in one dispatch (nano-ros #7449). A burst holds up a more
   urgent callback for as long as it lasts, and a pass then starts several jobs
-  of one callback, which `Rta/Passes.lean` does not allow.
+  of one callback, which `Rta/Passes.lean` does not allow. `answerAll`, which
+  reads every task's numbers at once, judges such a level after all when each
+  callback that may burst responds within strictly less than its period
+  (`Rta/Bursts.lean`), unless a callback of it can also wait one more pass.
 
 **A level where a callback waits one more pass** (nano-ros #7428) breaks rank
 order, so its callbacks are checked by the bound that counts passes
@@ -250,6 +254,135 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
           | actual => exact response_from_release_passes hrun P hsol hR k
       · exact absurd ha (by simp)
 
+/-! ## The check over a whole core
+
+A level whose subscriptions take several messages in one dispatch is judged
+only by reading every task's numbers at once: each task's bound rests on the
+bursting tasks' bounds being below their periods (`Rta/Bursts.lean`). So
+`answerAll` takes the numbers of every task. -/
+
+/-- Whether a task may take several messages in one dispatch: unless stated
+not to. -/
+def maybeBursts (f : CoreFacts n) (m : Fin n) : Bool := f.bursts m != some false
+
+/-- Why task `i` cannot be judged by `answerAll`: as `excluded`, but a level
+with a burst is judged, unless a callback of it can also wait one more pass. -/
+def excludedAll (f : CoreFacts n) (i : Fin n) : Option Why :=
+  if ¬ ∀ m, f.budgeted m = some false then some .budget
+  else if ¬ ∀ m, f.suspends m = some false then some .suspension
+  else if f.locks ≠ some false then some .lock
+  else if f.tail ≠ some false then some .tail
+  else if noneOn f.task f.bursts (f.task i).level = false ∧
+      noneOn f.task f.waits (f.task i).level = false then some .burst
+  else none
+
+/-- On a level `l` with a burst: every task of it passes from the nominal
+release, and every one that may burst responds within less than its period. -/
+def burstLevelPasses (c : Core n) (f : CoreFacts n) (w : Fin n → Found) (R : Fin n → Nat)
+    (l : Nat) : Bool :=
+  (List.finRange n).all fun m => !(decide ((c.task m).level = l)) ||
+    (solves c m (fun _ => 0) (w m) .nominal (R m) &&
+      (!(maybeBursts f m) || decide (R m < (c.task m).period)))
+
+/-- **The check of every task's claim**, `R m` from the release `o` names. On
+a level with a burst every claim is checked from the nominal release, which
+bounds the actual one too. -/
+def answerAll (f : CoreFacts n) (w : Fin n → Found) (o : Origin) (R : Fin n → Nat) (i : Fin n) :
+    Answer :=
+  match excludedAll f i with
+  | some why => .unanalysable why
+  | none => match f.core? with
+    | none => .unanalysable .invalid
+    | some c =>
+      if noneOn f.task f.bursts (f.task i).level then
+        if solves c i (behindCount f c i (w i).length) (w i) o (R i) then .bounded else .not_shown
+      else if burstLevelPasses c f w R (f.task i).level then .bounded else .not_shown
+
+/-- The premises of `answerAll`: those of `answer`, and on a level with a burst
+and no callback that waits, rank order except as a burst allows. -/
+structure RunsAll (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop extends Runs f c r where
+  in_bursts : ∀ l, noneOn f.task f.bursts l = false → noneOn f.task f.waits l = true →
+    RankOrderUnlessBurst c r (maybeBursts f) l
+
+theorem excluded_of_all {f : CoreFacts n} {i : Fin n} (h : excludedAll f i = none)
+    (hb : noneOn f.task f.bursts (f.task i).level = true) : excluded f i = none := by
+  unfold excludedAll at h
+  unfold excluded
+  simp_all
+
+/-- **What `bounded` means, over the whole core**: every job of the callback
+is done within `R i` of the release the claim counts from, in every run of
+that core. Assumes `RunsAll`. -/
+theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R : Fin n → Nat}
+    {i : Fin n} (ha : answerAll f w o R i = .bounded) :
+    ∃ c : Core n, c.task = f.task ∧ ∀ r, RunsAll f c r → ∀ k,
+      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R i) := by
+  unfold answerAll at ha
+  split at ha
+  · exact absurd ha (by simp)
+  · next hex =>
+    split at ha
+    · exact absurd ha (by simp)
+    · next c hc =>
+      have htask : c.task = f.task := by
+        unfold CoreFacts.core? at hc
+        split at hc
+        · rw [← Option.some.inj hc]
+        · exact absurd hc (by simp)
+      split at ha
+      · -- no burst on the level: `answer`'s own argument
+        next hnb =>
+        have hans : answer f i (w i) o (R i) = .bounded := by
+          unfold answer
+          rw [excluded_of_all hex hnb]
+          simp only [hc]
+          exact ha
+        obtain ⟨c', ht, hall⟩ := answer_sound hans
+        exact ⟨c', ht, fun r hr => hall r hr.toRuns⟩
+      · next hnb =>
+        split at ha
+        · next hpass =>
+          refine ⟨c, htask, fun r hr k => ?_⟩
+          have hwaits : noneOn f.task f.waits (f.task i).level = true := by
+            unfold excludedAll at hex
+            (repeat' split at hex) <;> first | (cases hex; done) | skip
+            next h₁ h₂ h₃ h₄ h₅ =>
+            simp only [Bool.not_eq_true] at hnb
+            simpa [hnb] using h₅
+          -- the executor's rules, from what `excludedAll` let through
+          have hrun : Obeys c r := by
+            unfold excludedAll at hex
+            (repeat' split at hex) <;> first | (cases hex; done) | skip
+            next h₁ h₂ h₃ h₄ _ =>
+            exact hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
+              (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
+          have hlev : ∀ m, (c.task m).level = (c.task i).level →
+              solves c m (fun _ => 0) (w m) .nominal (R m) = true ∧
+                (maybeBursts f m = true → R m < (c.task m).period) := fun m hm => by
+            unfold burstLevelPasses at hpass
+            have := List.all_eq_true.mp hpass m (List.mem_finRange m)
+            rw [htask] at hm
+            simp only [htask, hm, decide_true, Bool.not_true, Bool.false_or, Bool.and_eq_true,
+              Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at this
+            refine ⟨this.1, fun hb => ?_⟩
+            rcases this.2 with h | h
+            · rw [hb] at h
+              exact absurd h (by decide)
+            · simpa [htask] using h
+          have hrub := hr.in_bursts (c.task i).level (by rw [htask]; simpa using hnb)
+            (by rw [htask]; exact hwaits)
+          have hall := Rta.response_from_nominal_bursts hrun hrub
+            (B := fun m => (w m).blocking) (L := fun m => (w m).length)
+            (s := fun m q => (w m).starts.getD q 0) (f := fun m q => (w m).ends.getD q 0)
+            (fun m hm => (solves_iff (hlev m hm).1).1)
+            (fun m hm q hq => (solves_iff (hlev m hm).1).2 q hq)
+            (fun m hm hb => (hlev m hm).2 hb) i k rfl
+          cases o with
+          | nominal => exact hall
+          | actual =>
+            exact completed_mono (Nat.add_le_add_right ((hrun.releases i).not_early k) _) hall
+        · exact absurd ha (by simp)
+
 /-! ## The example of `Rta/Response.lean`, checked -/
 
 namespace ResponseExample
@@ -301,11 +434,35 @@ example : answer { facts with bursts := fun i => some (i = 2) } 1 found .nominal
 /-- A premise nobody states counts as broken. -/
 example : answer { facts with locks := none } 1 found .nominal 10 = .unanalysable .lock := by decide
 
+/-- Over the whole core, task 2 may take a burst of messages: task 1 is
+judged, since task 2's own bound of 7 is below its period of 20. -/
+def foundAll : Fin 3 → Found
+  | 1 => found
+  | 2 => ⟨0, 10, [4], [7]⟩
+  | _ => ⟨0, 1, [0], [1]⟩
+
+example : answerAll { facts with bursts := fun i => some (i = 2) } foundAll .nominal
+    (fun i => if i = 1 then 10 else if i = 2 then 7 else 1) 1 = .bounded := by decide
+/-- Task 2's bound equal to its period is not enough: a message done just as the
+next arrives lets the same dispatch take that one too. -/
+example : answerAll { facts with bursts := fun i => some (i = 2) } foundAll .nominal
+    (fun i => if i = 1 then 10 else if i = 2 then 20 else 1) 1 = .not_shown := by decide
+/-- With a callback of the level that also waits one more pass, still no answer. -/
+example : answerAll { facts with bursts := fun i => some (i = 2), waits := fun i => some (i = 1) }
+    foundAll .nominal (fun i => if i = 1 then 10 else if i = 2 then 7 else 1) 1 =
+    .unanalysable .burst := by decide
+
 /-- The premises can hold: the run of `Rta/Response.lean`. -/
 example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
     fun _ => some false, fun _ => some false, some false, some false⟩ Rta.Example.single r :=
   ⟨Rta.Example.run, fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
     fun l _ ho => by simp [orderly, noneOn] at ho⟩
+
+/-- And those of the check over the whole core. -/
+example : ∃ r, RunsAll (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
+    fun _ => some false, fun _ => some false, some false, some false⟩ Rta.Example.single r :=
+  ⟨Rta.Example.run, ⟨fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
+    fun l _ ho => by simp [orderly, noneOn] at ho⟩, fun l hb _ => by simp [noneOn] at hb⟩
 
 end ResponseExample
 

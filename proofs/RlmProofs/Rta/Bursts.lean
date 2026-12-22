@@ -107,13 +107,14 @@ theorem bounded_with_bursts (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
     · refine hstep x hx (no_two_waiting h hrun hbelow fun y hy hyd => ih y hy (by omega))
 
 /-- **From the nominal release, on a level whose subscriptions burst.** Every
-task of level `l` solves the check with its own numbers, and every task that
+task of level `l` solves the check with its own numbers (`Solves.shared` gives
+them from `Solves`), and every task that
 bursts has a bound below its period: then every job of the level meets its
 bound. Assumes that the executor schedules by rules 1 to 4 and 6 (`Obeys`) and,
 inside level `l`, by rank except as `RankOrderUnlessBurst` allows. -/
 theorem response_from_nominal_bursts (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
     (hrun : RankOrderUnlessBurst c r bursts l) {B L R : Fin n → Nat} {s f : Fin n → Nat → Nat}
-    (hs : ∀ i, (c.task i).level = l → Solves c i (B i) (L i) (s i) (f i))
+    (hs : ∀ i, (c.task i).level = l → SolvesShared c i (B i) (fun _ => 0) (L i) (s i) (f i))
     (hR : ∀ i, (c.task i).level = l → ∀ q < eta (c.task i).period (c.task i).jitter (L i),
       f i q + (c.task i).jitter ≤ R i + q * (c.task i).period)
     (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period) :
@@ -121,6 +122,6 @@ theorem response_from_nominal_bursts (h : Obeys c r) {bursts : Fin n → Bool} {
   intro i k hi
   refine bounded_with_bursts h hrun hbelow (fun x hx ho => ?_) ⟨i, k⟩ hi
   have ho' : InRankOrderBefore c r (c.task x.task).level (due r R x) := hx ▸ ho
-  exact response_from_nominal_shared h (order_of_rank h ho') (hs x.task hx).shared (hR x.task hx)
+  exact response_from_nominal_shared h (order_of_rank h ho') (hs x.task hx) (hR x.task hx)
 
 end RlmProofs.Rta
