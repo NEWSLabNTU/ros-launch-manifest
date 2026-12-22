@@ -75,7 +75,7 @@ evidence = [
 ]
 [property.monitor]
 status = "partial"
-note = "nano-ros judges each job's response against its deadline; where no ready stamp exists, the response is measured from dispatch start, a lower bound, so such a miss can go unreported. play_launch does not monitor a job's response on Linux."
+note = "nano-ros judges each job's response against its deadline; where no ready stamp exists, the response is measured from dispatch start, a lower bound, so such a miss can go unreported. Time a message spent in the transport before the executor saw it ready is not covered: the monitor is not an end-to-end measure. play_launch does not monitor a job's response on Linux."
 evidence = [
   { repo = "nano-ros", kind = "monitor-key", ref = "deadline-miss-runtime" },
 ]
