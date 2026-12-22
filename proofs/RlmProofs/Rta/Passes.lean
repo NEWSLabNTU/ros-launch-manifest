@@ -18,7 +18,11 @@ the parameter:
   the rule holds where the analysis allows no burst (nano-ros #7449);
 * a callback's own jobs start in order (`own`);
 * a job waiting at the front of a pass is not overtaken in it by one behind
-  it, unless its callback has already started a job in that pass (`front`).
+  it, unless its slot has already started a job in that pass (`front`). A
+  slot is a callback: the tasks of one slot are its arrival streams, which
+  share its queue, so a pass that serves one stream's message may leave
+  another's waiting (nano-ros #7564). The count is the same, since the job
+  that pass started is a competing job released in the interval.
 
 `once` and `front` hold before an instant `T` only, and each allows the starts
 an exception `E` names, none by default. `Bursts.lean` names the later
@@ -159,10 +163,21 @@ theorem front_exists (pass : Nat → Nat) (u : Nat) :
 def StartsAt (r : CoreRun n) (x : Job n) (u : Nat) : Prop := r.runs u = some x ∧ ¬ r.started x u
 
 /-- **The rules of a level that works in passes**, over a run, with the pass
-of each instant as the parameter. -/
+of each instant as the parameter.
+
+`slot` names the dispatch slot of each task: tasks of one slot are the arrival
+streams of one callback, which share its queue (nano-ros #7564). By default
+every task is its own slot. -/
 structure Passes (c : Core n) (r : CoreRun n) (l T : Nat)
-    (E : Job n → Nat → Prop := fun _ _ => False) where
+    (E : Job n → Nat → Prop := fun _ _ => False) (slot : Fin n → Nat := fun m => m.val) where
   pass : Nat → Nat
+  /-- The tasks of one slot are streams of one callback: one level, one rank. -/
+  slot_same : ∀ {p q : Fin n}, slot p = slot q →
+      (c.task p).level = (c.task q).level ∧ (c.task p).rank = (c.task q).rank := by
+    intro p q h
+    have := Fin.ext h
+    subst this
+    exact ⟨rfl, rfl⟩
   mono : ∀ {t t' : Nat}, t ≤ t' → pass t ≤ pass t'
   /-- A task of the level starts at most once a pass, before `T`: a second
   start in a pass is one `E` allows. -/
@@ -171,11 +186,11 @@ structure Passes (c : Core n) (r : CoreRun n) (l T : Nat)
   /-- A callback's jobs start in the order of their index, before `T`. -/
   own : ∀ i, (c.task i).level = l → OwnInOrderBefore r i T
   /-- A job waiting at the front of a pass is not overtaken in it by one behind
-  it, unless its callback has already started a job in that pass, or `E`
-  allows the start. -/
+  it, unless its slot has already started a job in that pass (its own, or one
+  of a stream sharing its queue), or `E` allows the start. -/
   front : ∀ {x y : Job n} {f u : Nat}, StartsAt r x u → u < T → (c.task x.task).level = l → f ≤ u →
     pass f = pass u → (∀ t < f, pass t ≠ pass u) → r.pending y f → ¬ r.started y u →
-    (∀ z v, StartsAt r z v → z.task = y.task → f ≤ v → v < u → False) →
+    (∀ z v, StartsAt r z v → slot z.task = slot y.task → f ≤ v → v < u → False) →
     Behind c y x → E x u
 
 theorem started_after {x : Job n} {v w : Nat} (hv : r.runs v = some x) (hvw : v < w) :
@@ -198,7 +213,7 @@ theorem starts_unique {x : Job n} {u v : Nat} (hu : StartsAt r x u) (hv : Starts
   · exact absurd (after hv.1 h) hu.2
 
 /-- Two jobs of a task of the level start in different passes before `T`. -/
-theorem Passes.once_ne {l T : Nat} {E : Job n → Nat → Prop} (P : Passes c r l T E) {x y : Job n} {u v : Nat}
+theorem Passes.once_ne {l T : Nat} {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) {x y : Job n} {u v : Nat}
     (hx : StartsAt r x u) (hy : StartsAt r y v) (hu : u < T) (hv : v < T)
     (hl : (c.task x.task).level = l) (ht : x.task = y.task) (hne : x ≠ y)
     (hE : ∀ z w, E z w → z.task ≠ x.task) : P.pass u ≠ P.pass v := by
@@ -224,7 +239,7 @@ variable {j : Job n} {a b : Nat}
 before a job behind `j` starts in it: one that was waiting at its front, or
 one of the same callback that the pass started first. It was released in the
 interval and is done by then. -/
-theorem front_job {l T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b)
+theorem front_job {l T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) (hb : Busy c r j a b)
     (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {x : Job n} {u : Nat} (hx : StartsAt r x u) (hxb : Behind c j x)
     (hxl : (c.task x.task).level = l) (hub : u < b) (hpass : P.pass a < P.pass u)
@@ -244,11 +259,13 @@ theorem front_job {l T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : 
       rintro rfl
       exact hw hxb
     exact held_off h hx.1 hxl hwl hne hs ⟨hrw, hnd⟩
-  by_cases hz : ∃ z v, StartsAt r z v ∧ z.task = y.task ∧ f ≤ v ∧ v < u
+  by_cases hz : ∃ z v, StartsAt r z v ∧ slot z.task = slot y.task ∧ f ≤ v ∧ v < u
   · obtain ⟨z, v, hzv, hzt, hfv, hvu⟩ := hz
     have hzc : ¬ Behind c j z := by
+      obtain ⟨hzl, hzr⟩ := P.slot_same hzt
       unfold Behind at hy ⊢
-      rw [hzt]
+      dsimp only at hy ⊢
+      rw [hzl, hzr]
       exact hy
     have hzrel := hb.released_since h (by omega) hzv.1 hzc
     have hpv : P.pass v = P.pass u := Nat.le_antisymm (P.mono (Nat.le_of_lt hvu)) (hfp ▸ P.mono hfv)
@@ -367,7 +384,7 @@ theorem indices_le_starts {m : Fin n} :
     exact congrArg Job.index this
 
 /-- Two jobs of a task start in different passes. -/
-theorem passes_differ {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b) (hbT : b ≤ T)
+theorem passes_differ {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) (hb : Busy c r j a b) (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} {t t' : Nat}
     (ht : startAt c r j m a b t = true) (ht' : startAt c r j m a b t' = true) (hne : t ≠ t')
     (hE : ∀ z w, E z w → z.task ≠ m) :
@@ -380,7 +397,7 @@ theorem passes_differ {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P 
   exact hne (starts_unique hx hx')
 
 /-- At most one of them starts in the pass the interval begins in. -/
-theorem first_pass_one {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b) (hbT : b ≤ T)
+theorem first_pass_one {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) (hb : Busy c r j a b) (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} (hE : ∀ z w, E z w → z.task ≠ m) :
     countTo (fun t => startAt c r j m a b t && decide (P.pass t = P.pass a)) b ≤ 1 := by
   have := count_le_of_inj (P := fun t => startAt c r j m a b t && decide (P.pass t = P.pass a))
@@ -392,7 +409,7 @@ theorem first_pass_one {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P
   simpa [countTo_single 0] using this
 
 /-- Each start in a later pass uses up a competing job, which finishes before it. -/
-theorem later_pass_finish {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b)
+theorem later_pass_finish {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) (hb : Busy c r j a b)
     (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} {t : Nat} (hE : ∀ z w, E z w → z.task ≠ m)
     (ht : (startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) = true) :
@@ -409,7 +426,7 @@ theorem later_pass_finish {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop}
     runs_of_completes hne hce, hce⟩⟩
 
 /-- So starts in later passes are no more than the finishes. -/
-theorem later_passes_le {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b)
+theorem later_passes_le {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) (hb : Busy c r j a b)
     (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} (hE : ∀ z w, E z w → z.task ≠ m) :
     countTo (fun t => startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) b ≤
@@ -499,7 +516,7 @@ The count needs `once` and `front` only for the task it counts: a start that
 whatever bounds it (nano-ros #7464, #7528: under option C a subscription runs
 several of its waiting messages in one pass). -/
 theorem order_of_passes_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job n → Nat → Prop}
-    (P : Passes c r (c.task i).level T E) (L : Nat) (B : Fin n → Bool)
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level T E slot) (L : Nat) (B : Fin n → Bool)
     (hE : ∀ y v, E y v → B y.task = true) (W : Fin n → Nat)
     (hW : ∀ (j : Job n) a b, j.task = i → Busy c r j a b → b ≤ a + L → b ≤ T →
       ∀ m, B m = true → cnt (lateBehind c r j a m) a (b - a) ≤ W m) :

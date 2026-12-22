@@ -364,7 +364,7 @@ bound. Assumes that the executor schedules by rules 1 to 4 and 6 (`Obeys`)
 and, inside level `l`, by `Passes` except as `E` allows, before every instant,
 where `E` names only a task that bursts. -/
 theorem response_from_nominal_passes_option_c (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
-    {E : Job n → Nat → Prop} (P : ∀ T, Passes c r l T E)
+    {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : ∀ T, Passes c r l T E slot)
     (hE : ∀ y v, E y v → bursts y.task = true)
     {B L R : Fin n → Nat} {s f : Fin n → Nat → Nat}
     (hs : ∀ i, (c.task i).level = l →
