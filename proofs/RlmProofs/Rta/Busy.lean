@@ -12,8 +12,10 @@ before it. From a quiet instant on, until the next one:
 * some competing job always waits or runs, so the CPU is never idle
   (`waiting`);
 * every competing job that runs was released since (`released_since`);
-* at most one job behind `j` runs. It had started before, and its task is one
-  that `blocks` `j`'s (`one_behind`, `behind_blocks`).
+* of the jobs behind `j` that had started before the interval, at most one
+  runs in it, and its task is one that `blocks` `j`'s (`one_early_behind`,
+  `early_behind_blocks`). With rank order no other job behind `j` runs in it
+  (`behind_started`).
 -/
 
 namespace RlmProofs.Rta
@@ -171,13 +173,12 @@ theorem behind_started (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).lev
   obtain ⟨u, h₃, h₄, h₅, h₆⟩ := first_service hna (inside t h₁ h₂ hr)
   exact h₆ (inside u h₃ (Nat.lt_trans h₄ h₂) h₅)
 
-/-- Only one job behind `j` runs in the interval. -/
-theorem one_behind (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
-    (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
+/-- Of the jobs behind `j` that had started when the interval began, only one
+runs in it. -/
+theorem one_early_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     (h₁' : a ≤ t') (h₂' : t' < b) {l l' : Job n} (hr : r.runs t = some l) (hr' : r.runs t' = some l')
-    (hl : Behind c j l) (hl' : Behind c j l') : l = l' := by
-  -- of two, the one that started second holds a more urgent level than the
-  -- first one's threshold, so the first cannot run while a competing job waits
+    (hl : Behind c j l) (hl' : Behind c j l') (hs : r.started l a) (hs' : r.started l' a) :
+    l = l' := by
   have clash : ∀ {t} {x y : Job n}, a ≤ t → t < b → r.runs t = some x → Behind c j x →
       Behind c j y → x ≠ y → ∀ u, r.runs u = some y → r.started x u → u ≤ t → False := by
     intro t x y h₁ h₂ hx hbx hby hne u hu hsx hut
@@ -190,9 +191,8 @@ theorem one_behind (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
     omega
   apply Classical.byContradiction
   intro hne
-  obtain ⟨u, _, hua, hu, hnu⟩ := first_service (a := 0) (Nat.lt_irrefl _) (hb.behind_started h ho h₁ h₂ hr hl)
-  obtain ⟨u', _, hua', hu', hnu'⟩ :=
-    first_service (a := 0) (Nat.lt_irrefl _) (hb.behind_started h ho h₁' h₂' hr' hl')
+  obtain ⟨u, _, hua, hu, hnu⟩ := first_service (a := 0) (Nat.lt_irrefl _) hs
+  obtain ⟨u', _, hua', hu', hnu'⟩ := first_service (a := 0) (Nat.lt_irrefl _) hs'
   have after : ∀ {x : Job n} {v w : Nat}, r.runs v = some x → v < w → r.started x w := by
     intro x v w hv hvw
     refine started_mono hvw ?_
@@ -206,11 +206,9 @@ theorem one_behind (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
   · exact clash h₁' h₂' hr' hl' hl (Ne.symm hne) u hu (after hu' hgt) (by omega)
 
 /-- Its task is one that blocks `j`'s. -/
-theorem behind_blocks (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
-    (hb : Busy c r j a b) {t : Nat}
-    (h₁ : a ≤ t) (h₂ : t < b) {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l) :
-    blocks c j.task l.task := by
-  have hs := hb.behind_started h ho h₁ h₂ hr hl
+theorem early_behind_blocks (h : Obeys c r) (hb : Busy c r j a b) {t : Nat}
+    (h₁ : a ≤ t) (h₂ : t < b) {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l)
+    (hs : r.started l a) : blocks c j.task l.task := by
   have hrel := release_le_of_started h hs
   obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₁ h₂
   have h₃ := h.preempt l p t hr (started_mono h₁ hs) hpend

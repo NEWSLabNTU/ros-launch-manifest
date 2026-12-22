@@ -26,8 +26,10 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
   It happens to a timer that comes due during a pass, and to any callback
   released again in a pass it already ran in, so the premise does not hold for
   a level that a timer shares. nano-ros bounds such a level by counting passes
-  (nano-ros #7428), which nothing here covers. Only the bounds of that level's
-  own tasks need the premise.
+  (nano-ros #7428). `Response.lean`'s general bounds (`*_shared`) replace this
+  premise with `Order`: a task's own jobs in order, and a count of what starts
+  behind them. No model of passes gives that count yet. Only the bounds of
+  that level's own tasks need either premise.
 * **One dispatch runs one job.** A nano-ros subscription runs its callback for
   every message that waits (nano-ros #7449), so the later ones of a burst go
   ahead of a more urgent callback of the level. That breaks `InRankOrder` too.

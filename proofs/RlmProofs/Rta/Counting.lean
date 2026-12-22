@@ -69,6 +69,9 @@ theorem cnt_mono {p q : Nat → Bool} {a : Nat} (Δ : Nat)
     | false => exact Nat.zero_le _
     | true => rw [hs hp]; exact Nat.le_refl _
 
+theorem cnt_prefix (p : Nat → Bool) (a : Nat) {Δ Δ' : Nat} (h : Δ ≤ Δ') : cnt p a Δ ≤ cnt p a Δ' :=
+  sumTo_mono _ h
+
 theorem cnt_or (p q : Nat → Bool) (a Δ : Nat) :
     cnt (fun t => p t || q t) a Δ ≤ cnt p a Δ + cnt q a Δ := by
   induction Δ with
