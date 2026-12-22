@@ -234,10 +234,10 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
             rw [hor]
             rfl
           rw [hX] at hsol
-          have ho := order_of_rank (L := w.length) hrun (hr.in_order _ hor)
+          have ho := fun T => order_of_rank (L := w.length) (T := T) hrun ((hr.in_order _ hor).before T)
           cases o with
-          | nominal => exact response_from_nominal_shared hrun ho hsol hR k
-          | actual => exact response_from_release_shared hrun ho hsol hR k
+          | nominal => exact response_from_nominal_shared hrun (ho _) hsol hR
+          | actual => exact response_from_release_shared hrun (ho _) hsol hR
         | false =>
           have hX : behindCount f c i w.length = passCount c i w.length := by
             unfold behindCount

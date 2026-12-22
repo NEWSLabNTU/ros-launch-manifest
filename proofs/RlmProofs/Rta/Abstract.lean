@@ -166,11 +166,11 @@ theorem busy_interval_is_unique {s : Schedule Job} {d : Delays Job} {j : Job} {t
 interval, the job makes that progress. -/
 theorem j_receives_enough_service {s : Schedule Job} {d : Delays Job} {arrives : Job → Prop}
     (hwc : work_conserving s d arrives) {j : Job} (hj : arrives j) (hpos : 0 < s.cost j)
-    {t₁ t₂ Δ progress : Nat} (hbusy : busy_interval s d j t₁ t₂) (hin : t₁ + Δ ≤ t₂)
+    {t₁ t₂ Δ progress : Nat} (hbusy : busy_interval_prefix s d j t₁ t₂) (hin : t₁ + Δ ≤ t₂)
     (hfit : progress + cumulative_interference d j t₁ (t₁ + Δ) ≤ Δ) :
     progress ≤ s.service j (t₁ + Δ) := by
   have hadd := countIn_add (p := s.served j) (q := d.interference j) (a := t₁) Δ fun t h₁ h₂ => by
-    have := hwc j t₁ t₂ t hj hpos hbusy.1 h₁ (by omega)
+    have := hwc j t₁ t₂ t hj hpos hbusy h₁ (by omega)
     cases hi : d.interference j t <;> cases hs : s.served j t <;> simp_all
   have hle : countIn (s.served j) t₁ (t₁ + Δ) ≤ s.service j (t₁ + Δ) := Nat.sub_le _ _
   unfold cumulative_interference at hfit
@@ -196,11 +196,36 @@ theorem completed_in_busy_interval {s : Schedule Job} {d : Delays Job} {arrives 
   have hstage : s.completed_by j (t₁ + F) ∨ rtct ≤ s.service j (t₁ + F) := by
     by_cases hc : s.completed_by j (t₁ + F)
     · exact Or.inl hc
-    · exact Or.inr (j_receives_enough_service hwc hj hpos hbusy (by omega)
+    · exact Or.inr (j_receives_enough_service hwc hj hpos hbusy.1 (by omega)
         (Nat.le_trans (Nat.add_le_add_left (hP F (by omega) hc) _) hF))
   rcases hstage with hc | hserv
   · exact s.completed_mono (Nat.add_le_add_left hFX _) hc
   -- the second stage
+  apply Classical.byContradiction
+  intro hnc
+  exact hnc (Nat.le_trans hcost (j_receives_enough_service hwc hj hpos hbusy.1 (by omega)
+    (Nat.le_trans (Nat.add_le_add_left (hNP hserv X (by omega) hnc) _) hX)))
+
+/-- **One job, in a busy prefix**: the same, for an interval that need not
+have ended, as long as it lasts past `t₁ + X`. Nothing after `t₁ + X` is read. -/
+theorem completed_in_busy_prefix {s : Schedule Job} {d : Delays Job} {arrives : Job → Prop}
+    (hwc : work_conserving s d arrives) {j : Job} (hj : arrives j) (hpos : 0 < s.cost j)
+    {t₁ t₂ : Nat} (hbusy : busy_interval_prefix s d j t₁ t₂) {cost rtct F X : Nat}
+    {ibfP ibfNP : Nat → Nat}
+    (hcost : s.cost j ≤ cost) (hlong : t₁ + X < t₂)
+    (hP : ∀ Δ, t₁ + Δ < t₂ → ¬ s.completed_by j (t₁ + Δ) →
+      cumulative_interference d j t₁ (t₁ + Δ) ≤ ibfP Δ)
+    (hNP : rtct ≤ s.service j (t₁ + F) → ∀ Δ, t₁ + Δ < t₂ → ¬ s.completed_by j (t₁ + Δ) →
+      cumulative_interference d j t₁ (t₁ + Δ) ≤ ibfNP Δ)
+    (hFX : F ≤ X) (hF : rtct + ibfP F ≤ F) (hX : cost + ibfNP X ≤ X) :
+    s.completed_by j (t₁ + X) := by
+  have hstage : s.completed_by j (t₁ + F) ∨ rtct ≤ s.service j (t₁ + F) := by
+    by_cases hc : s.completed_by j (t₁ + F)
+    · exact Or.inl hc
+    · exact Or.inr (j_receives_enough_service hwc hj hpos hbusy (by omega)
+        (Nat.le_trans (Nat.add_le_add_left (hP F (by omega) hc) _) hF))
+  rcases hstage with hc | hserv
+  · exact s.completed_mono (Nat.add_le_add_left hFX _) hc
   apply Classical.byContradiction
   intro hnc
   exact hnc (Nat.le_trans hcost (j_receives_enough_service hwc hj hpos hbusy (by omega)

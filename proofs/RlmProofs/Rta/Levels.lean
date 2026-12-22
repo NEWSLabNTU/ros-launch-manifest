@@ -34,6 +34,9 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
 * **One dispatch runs one job.** A nano-ros subscription runs its callback for
   every message that waits (nano-ros #7449), so the later ones of a burst go
   ahead of a more urgent callback of the level. That breaks `InRankOrder` too.
+  `Bursts.lean` replaces it with `RankOrderUnlessBurst`, which allows exactly
+  that, and recovers rank order where every task that bursts responds within
+  less than its period (`response_from_nominal_bursts`).
 * **The executor schedules by rules 1 to 6**: the fields of `Obeys`, and
   `InRankOrder` for the level. Nothing here proves it. Its evidence is nano-ros's: the dispatch rule settled in
   nano-ros #7191 and the tests that pin it.
@@ -133,6 +136,16 @@ it costs the other levels nothing. -/
 def InRankOrder {n : Nat} (c : Core n) (r : CoreRun n) (l : Nat) : Prop :=
   ∀ j j' t, r.runs t = some j → ¬ r.started j t → r.pending j' t →
     (c.task j.task).level = l → (c.task j'.task).level = l → ¬ ahead c j' j
+
+/-- Rule 5 inside level `l`, before the instant `T` only. A bound for a job due
+by `T` needs no more (`Response.lean`). -/
+def InRankOrderBefore {n : Nat} (c : Core n) (r : CoreRun n) (l T : Nat) : Prop :=
+  ∀ j j' t, t < T → r.runs t = some j → ¬ r.started j t → r.pending j' t →
+    (c.task j.task).level = l → (c.task j'.task).level = l → ¬ ahead c j' j
+
+theorem InRankOrder.before {n : Nat} {c : Core n} {r : CoreRun n} {l : Nat} (h : InRankOrder c r l)
+    (T : Nat) : InRankOrderBefore c r l T :=
+  fun j j' t _ => h j j' t
 
 /-- The tasks that may block task `i`: they are not to start before its jobs,
 and once started they hold `i`'s level or a more urgent one. -/

@@ -469,9 +469,9 @@ def passCount (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
 behind it on its level starts at most once more than the competing jobs
 released in the interval, and those are at most `eta` of each competing task
 over `L`. -/
-theorem order_of_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level) (L : Nat) :
-    Order c r i L (passCount c i L) := by
-  refine ⟨P.own i rfl, fun j a b hj hb hbL m => ?_⟩
+theorem order_of_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level) (L T : Nat) :
+    Order c r i L (passCount c i L) T := by
+  refine ⟨(P.own i rfl).before T, fun j a b hj hb hbL _ m => ?_⟩
   subst hj
   by_cases hm : (c.task m).level = (c.task j.task).level ∧ (c.task j.task).rank < (c.task m).rank
   rotate_left
@@ -511,7 +511,7 @@ theorem response_from_nominal_passes (h : Obeys c r) {i : Fin n} (P : Passes c r
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q + (c.task i).jitter ≤ R + q * (c.task i).period) (k : Nat) :
     r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R) :=
-  response_from_nominal_shared h (order_of_passes h P L) hs hR k
+  response_from_nominal_shared h (order_of_passes h P L _) hs hR
 
 /-- **From the actual release, on a level that works in passes.** Assumes the
 same. -/
@@ -520,6 +520,6 @@ theorem response_from_release_passes (h : Obeys c r) {i : Fin n} (P : Passes c r
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) (k : Nat) :
     r.schedule.completed_by ⟨i, k⟩ (r.release i k + R) :=
-  response_from_release_shared h (order_of_passes h P L) hs hR k
+  response_from_release_shared h (order_of_passes h P L _) hs hR
 
 end RlmProofs.Rta
