@@ -163,12 +163,13 @@ condition as above, so the pass count holds there. -/
 
 /-- The pass rules, with no exception, before `T`. -/
 def passes_drop (h : Obeys c r) {bursts : Fin n → Bool} {l T : Nat} {R : Fin n → Nat}
-    (P : Passes c r l T (BurstAt r bursts))
+    {slot : Fin n → Nat} (P : Passes c r l T (BurstAt r bursts) slot)
     (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period)
     (hdone : ∀ x : Job n, (c.task x.task).level = l → due r R x < T →
       r.schedule.completed_by x (due r R x)) :
-    Passes c r l T where
+    Passes c r l T (fun _ _ => False) slot where
   pass := P.pass
+  slot_same := P.slot_same
   mono := P.mono
   once := fun hx hy huv hvT hl ht hp =>
     no_burst h hbelow hdone hvT (ht ▸ hl) hy.1 (P.once hx hy huv hvT hl ht hp)
@@ -182,7 +183,7 @@ every task that bursts has a bound below its period. Assumes that the
 executor schedules by rules 1 to 4 and 6 (`Obeys`) and, inside level `l`, by
 `Passes` except as `BurstAt` allows, before every instant. -/
 theorem response_from_nominal_passes_bursts (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
-    (P : ∀ T, Passes c r l T (BurstAt r bursts))
+    {slot : Fin n → Nat} (P : ∀ T, Passes c r l T (BurstAt r bursts) slot)
     {B L R : Fin n → Nat} {s f : Fin n → Nat → Nat}
     (hs : ∀ i, (c.task i).level = l → SolvesShared c i (B i) (passCountMin c i (L i)) (L i) (s i) (f i))
     (hR : ∀ i, (c.task i).level = l → ∀ q < eta (c.task i).period (c.task i).jitter (L i),
@@ -190,7 +191,7 @@ theorem response_from_nominal_passes_bursts (h : Obeys c r) {bursts : Fin n → 
     (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period) :
     ∀ i k, (c.task i).level = l → r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R i) := by
   intro i k hi
-  refine bounded_by_due (fun T => Nonempty (Passes c r l T))
+  refine bounded_by_due (fun T => Nonempty (Passes c r l T (fun _ _ => False) slot))
     (fun T hd => ⟨passes_drop h (P T) hbelow hd⟩) (fun x hx ⟨Q⟩ => ?_) ⟨i, k⟩ hi
   subst hx
   exact response_from_nominal_passes_min h Q (hs x.task rfl) (hR x.task rfl)
