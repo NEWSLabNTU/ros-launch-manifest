@@ -36,4 +36,5 @@ import RlmProofs.Rta.Busy
 import RlmProofs.Rta.Demand
 import RlmProofs.Rta.Response
 import RlmProofs.Rta.Passes
+import RlmProofs.Rta.Bursts
 import RlmProofs.Check.Response

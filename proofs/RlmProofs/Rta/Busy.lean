@@ -157,8 +157,8 @@ theorem released_since (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a
   Nat.not_lt.mp fun hlt => not_done_before h h₁ hr (hb.quiet p hp hlt)
 
 /-- A job behind `j` that runs in the interval had started before it. -/
-theorem behind_started (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).level)
-    (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b)
+theorem behind_started {T : Nat} (h : Obeys c r) (ho : InRankOrderBefore c r (c.task j.task).level T)
+    (hb : Busy c r j a b) (hbT : b ≤ T) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l) : r.started l a := by
   -- it does not start inside
   have inside : ∀ u, a ≤ u → u < b → r.runs u = some l → r.started l u := fun u h₃ h₄ hu =>
@@ -167,11 +167,15 @@ theorem behind_started (h : Obeys c r) (ho : InRankOrder c r (c.task j.task).lev
       have h₅ := level_le_of_competing hp
       have h₆ := level_le_of_behind hl
       have h₇ := h.start l p u hu hns hpend
-      exact ho l p u hu hns hpend (by omega) (by omega) (Behind.of_competing hp hl).ahead
+      exact ho l p u (by omega) hu hns hpend (by omega) (by omega) (Behind.of_competing hp hl).ahead
   apply Classical.byContradiction
   intro hna
   obtain ⟨u, h₃, h₄, h₅, h₆⟩ := first_service hna (inside t h₁ h₂ hr)
   exact h₆ (inside u h₃ (Nat.lt_trans h₄ h₂) h₅)
+
+/-- A busy interval cut short is one too. -/
+theorem cut (hb : Busy c r j a b) {b' : Nat} (hb' : b' ≤ b) : Busy c r j a b' :=
+  ⟨hb.quiet, fun t h₁ h₂ => hb.inside t h₁ (by omega), fun h₁ => hb.begins (by omega)⟩
 
 /-- Of the jobs behind `j` that had started when the interval began, only one
 runs in it. -/
