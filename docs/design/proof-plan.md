@@ -76,7 +76,7 @@ reference formulation and as an untrusted cross-check, not as a trusted dependen
 | --- | --- | --- |
 | C1 | **Monitor soundness.** If a fact or requirement is violated on σ, its run-time monitor reports it within its detection time Δ. A fact no monitor can observe is labelled an *assumption* in every report. | Without it, the guarantee covers only the traces that happen to satisfy the facts. |
 | C2 | **Honest gap reports.** Every Unbounded result names at least one missing fact, and no Bounded result depends on a fact that was never stated. | The maintainer's rule: name what is missing, never pass silently. |
-| C3 | **Sound refusals.** A rule refuses a contract with an error of one of two kinds, and says which (section 3.1). *Infeasible*: no trace on which the facts hold and the designs are realised meets the requirements. *Design misfit*: one such trace, with the designs used to their stated limits, misses a requirement. Rules that are merely conservative are warnings, and a rule that lacks a fact reports the contract *unverified* (C2). | Errors must never refuse a feasible system, nor pass a design that does not reach its goal. |
+| C3 | **Sound refusals.** A rule refuses a contract with an error of one of two kinds, and says which (section 3.1). *Infeasible*: no trace on which the facts hold and the designs are realised meets the requirements. *Design misfit*: one such trace, with the designs at whichever stated limits it reaches together, misses a requirement. Rules that are merely conservative are warnings, and a rule that lacks a fact reports the contract *unverified* (C2). | Errors must never refuse a feasible system, nor pass a design that does not reach its goal. |
 | C4 | **Fact monotonicity.** Stating more facts never turns Bounded into Unbounded, and tighter facts never loosen a bound. | Lets users refine a contract without surprises. |
 
 ### 3.1 The two kinds of error
@@ -88,14 +88,23 @@ allow. C3 gives each its own error and its own certificate.
 | | Infeasible | Design misfit |
 | --- | --- | --- |
 | Claim | every run allowed by the facts and the designs misses the requirement | the designs do not guarantee the requirement |
-| Certificate | what a proved checker accepts, such as the numbers of a violated inequality; no single trace can show it, as the claim is about all runs | one run allowed by the facts and the designs, each design used to its stated limit, that misses the requirement |
+| Certificate | what a proved checker accepts, such as the numbers of a violated inequality; no single trace can show it, as the claim is about all runs | one run allowed by the facts and the designs, with the designs at whichever stated limits that run reaches together, that misses the requirement; two designs that cannot reach their limits at once, such as a shared link and its loss budget, are not both taken at their limits |
 | Not vacuous because | the part of the contract the rule reads has a run that satisfies its facts and designs | the run itself satisfies the facts and designs |
 | The user's move | change the goal, or the system so that the facts move | change a design choice; the finding gives the choice and the amount |
 
 A design misfit is not a claim that the system is infeasible. A link designed for up to 20 ms on
 a topic that needs 10 ms is a misfit even though a run where the link takes 5 ms meets the
-requirement, because the design allows the run where it takes 20 ms. Where both can hold, as a
-latency range wider than the allowed jitter with room inside it, the rule gives a warning.
+requirement, because the design allows the run where it takes 20 ms.
+
+Two requirements that can hold together are neither kind. A `max_latency` further above the least
+latency than `max_jitter` is a bound, not a design a run must reach: every run whose latencies
+stay within `max_jitter` of each other, and under `max_latency`, meets both. Such a rule gives a
+warning.
+
+A missing fact is neither kind either. Where a rule needs a fact nobody stated, such as a loss
+bound for a link carrying a `lossless` topic, or a rate for an external publisher under a
+`max_outage`, the contract is *unverified* (C2), not refused. Rules that refuse today for a missing
+fact therefore stop refusing.
 
 Outside the proof, and what covers each instead:
 
