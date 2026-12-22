@@ -506,9 +506,9 @@ theorem order_of_passes_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job n �
     Order c r i L (fun m => if B m = true then W m else passCount c i L m) T := by
   refine ⟨P.own i rfl, fun j a b hj hb hbL hbT m => ?_⟩
   by_cases hBm : B m = true
-  · rw [if_pos hBm]
+  · simp only [hBm, ↓reduceIte]
     exact hW j a b hj hb hbL hbT m hBm
-  rw [if_neg hBm]
+  simp only [hBm]
   have hEm : ∀ z w, E z w → z.task ≠ m := fun z w hz hzm => hBm (hzm ▸ hE z w hz)
   subst hj
   by_cases hm : (c.task m).level = (c.task j.task).level ∧ (c.task j.task).rank < (c.task m).rank
