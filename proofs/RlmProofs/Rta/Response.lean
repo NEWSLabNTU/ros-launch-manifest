@@ -197,8 +197,8 @@ theorem before_of_competing {j x : Job n} (h : ¬ Behind c j x) (hne : x.task �
 /-- **What delays `j`** in the first `Δ` of its busy interval, while it is not
 done: at most one job behind it that had started, what starts behind it, `q` earlier jobs of its own task, and what
 the tasks `before` it can run, `W m` each. -/
-theorem delay_bound (h : Obeys c r) {j : Job n} {X : Fin n → Nat} (ho : Order c r j.task X)
-    {a b B Δ : Nat} (hb : Busy c r j a b)
+theorem delay_bound (h : Obeys c r) {j : Job n} {L : Nat} {X : Fin n → Nat} (ho : Order c r j.task L X)
+    {a b B Δ : Nat} (hb : Busy c r j a b) (hbL : b ≤ a + L)
     (hΔ : a + Δ ≤ b)
     (hnd : ¬ r.schedule.completed_by j (a + Δ))
     (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B) {W : Fin n → Nat}
@@ -229,7 +229,7 @@ theorem delay_bound (h : Obeys c r) {j : Job n} {X : Fin n → Nat} (ho : Order 
           simp [this]
   have hor₁ := cnt_or (runsSome r (Behind c j)) (fun t => own t || others t) a Δ
   have hor₂ := cnt_or own others a Δ
-  have hbehind := behind_count h ho hb hΔ hB (p := runsSome r (Behind c j))
+  have hbehind := behind_count h ho hb hbL hΔ hB (p := runsSome r (Behind c j))
     fun e _ he => runsSome_iff.mp he
   have hown := (task_count h j.task (earlierOwn r j a) j.index (p := own) (a := a) (Δ := Δ)
     fun e he hpe => by
@@ -307,8 +307,8 @@ theorem own_count (h : Obeys c r) {j : Job n} {a : Nat} (hj : a ≤ r.release j.
 
 /-- **Every job's end**: it is the job `q` of a busy period that starts at
 `a`, and is done by `a + f q`. Assumes `Obeys` and `Order`. -/
-theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} (ho : Order c r j.task X)
-    {B L : Nat} {s f : Nat → Nat}
+theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L : Nat} (ho : Order c r j.task L X)
+    {s f : Nat → Nat}
     (hs : SolvesShared c j.task B X L s f) (hpos : 0 < r.cost j) :
     ∃ a, ∃ q < eta (c.task j.task).period (c.task j.task).jitter L,
       a ≤ r.release j.task j.index ∧
@@ -336,12 +336,12 @@ theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} (ho : Order c r j
   · -- before its start: all that is ahead of it
     show countIn (delayed r j) a (a + Δ) ≤ _
     rw [countIn_eq_cnt, ← hqq]
-    exact delay_bound h ho hbusy (Nat.le_of_lt hΔ) hnd hs.blocking fun m _ =>
+    exact delay_bound h ho hbusy hbL (Nat.le_of_lt hΔ) hnd hs.blocking fun m _ =>
       runs_le_demand h hbusy m fun e he _ _ _ => he
   · -- after: only what preempts it is still released
     show countIn (delayed r j) a (a + Δ) ≤ _
     rw [countIn_eq_cnt]
-    have hbound := delay_bound h ho hbusy (Nat.le_of_lt hΔ) hnd hs.blocking
+    have hbound := delay_bound h ho hbusy hbL (Nat.le_of_lt hΔ) hnd hs.blocking
       (W := fun m => demand c m (s q + 1) +
         if preempts c j.task m then demand c m Δ - demand c m (s q + 1) else 0) fun m hm => by
       cases hp : preempts c j.task m with
@@ -387,8 +387,8 @@ theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} (ho : Order c r j
 /-- **From the actual release**: `R` bounds every response when it is at least
 `f q - (q * T - J)` for each job of the busy period, the inner difference cut
 at 0. Assumes `Obeys` and `Order`. -/
-theorem response_from_release_shared (h : Obeys c r) {i : Fin n} {X : Fin n → Nat} (ho : Order c r i X)
-    {B L R : Nat} {s f : Nat → Nat}
+theorem response_from_release_shared (h : Obeys c r) {i : Fin n} {X : Fin n → Nat} {B L R : Nat}
+    (ho : Order c r i L X) {s f : Nat → Nat}
     (hs : SolvesShared c i B X L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) (k : Nat) :
@@ -405,8 +405,8 @@ theorem response_from_release_shared (h : Obeys c r) {i : Fin n} {X : Fin n → 
 
 /-- **From the nominal release**: nano-ros's own bound, at least
 `f q + J - q * T` for each job of the busy period. Assumes `Obeys` and `Order`. -/
-theorem response_from_nominal_shared (h : Obeys c r) {i : Fin n} {X : Fin n → Nat} (ho : Order c r i X)
-    {B L R : Nat} {s f : Nat → Nat}
+theorem response_from_nominal_shared (h : Obeys c r) {i : Fin n} {X : Fin n → Nat} {B L R : Nat}
+    (ho : Order c r i L X) {s f : Nat → Nat}
     (hs : SolvesShared c i B X L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q + (c.task i).jitter ≤ R + q * (c.task i).period) (k : Nat) :
