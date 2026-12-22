@@ -46,9 +46,10 @@ id = "P1"
 title = "Per-core schedulability: every job of a path completes within its deadline"
 [property.lean]
 status = "partial"
-note = "Proved for one core under fixed priority with preemption thresholds, release jitter and blocking: numbers that pass the check bound every response. The check gives no answer for a core with a budget, a mid-run wait, a lock inside the RMW library or work after a pass, nor for a level where a callback can wait one more pass, as beside a timer, or can take several messages in one dispatch. That the executor follows the scheduling rules everywhere else is assumed. No tool runs the check yet."
+note = "Proved for one core under fixed priority with preemption thresholds, release jitter and blocking: numbers that pass the check bound every response. On a level where a callback can wait one more pass, as beside a timer, the check counts passes instead of assuming rank order: each callback behind may start once more than the competing jobs released in the busy period. That count is larger than nano-ros's own, so a bound nano-ros reports for such a level can fail the check without being wrong. The check gives no answer for a core with a budget, a mid-run wait, a lock inside the RMW library or work after a pass, nor for a level where a callback can take several messages in one dispatch. That the executor follows the scheduling rules, and on such a level the rules of passes, is assumed. No tool runs the check yet."
 evidence = [
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.answer_sound" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Rta.order_of_passes" },
 ]
 [property.static]
 status = "partial"
