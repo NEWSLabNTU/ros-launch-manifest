@@ -53,10 +53,10 @@ variable {j : Job n} {a b : Nat} {l : Nat}
 
 /-- **Each start behind `j` in a later pass is tied to a job of `j`'s level**,
 in that pass: one released by the start, or one that finishes before it. -/
-theorem level_event {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c r j a b)
+theorem level_event {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b)
     (hbT : b ≤ T) (hjl : (c.task j.task).level = l) {x : Job n} {u : Nat} (hx : StartsAt r x u)
     (hxb : Behind c j x) (hxl : (c.task x.task).level = l) (hau : a ≤ u) (hub : u < b)
-    (hpass : P.pass a < P.pass u) :
+    (hpass : P.pass a < P.pass u) (hE : ∀ z w, E z w → z.task ≠ x.task) :
     ∃ e, P.pass e = P.pass u ∧ e ≤ u ∧
       ((e < u ∧ finSame c r j a b e = true) ∨ relSame c r j a b e = true) := by
   obtain ⟨f, hfu, hfp, hfirst⟩ := front_exists P.pass u
@@ -98,8 +98,8 @@ theorem level_event {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c 
       exact fin_of hzc hzl hfv (Nat.le_of_lt hvu) hzp
         (done_by hzc (started_after hzv.1 hvu) (Nat.le_trans hzp.1 (Nat.le_of_lt hvu)))
     · have hstarted : r.started y u := Classical.byContradiction fun hns =>
-        P.front hx (by omega) hxl hfu hfp hfirst hpend hns
-          (fun z v hzv hzt hfv hvu => hz ⟨z, v, hzv, hzt, hfv, hvu⟩) (Behind.of_competing hy hxb)
+        hE _ _ (P.front hx (by omega) hxl hfu hfp hfirst hpend hns
+          (fun z v hzv hzt hfv hvu => hz ⟨z, v, hzv, hzt, hfv, hvu⟩) (Behind.of_competing hy hxb)) rfl
       exact fin_of hy hyl (Nat.le_refl f) hfu hpend (done_by hy hstarted (Nat.le_trans hpend.1 hfu))
   · -- The job waiting at `u` is of `j`'s level, and was not waiting at `f`.
     obtain ⟨y, hy, hrel, hpend⟩ := hb.waiting h hau hub
@@ -128,8 +128,8 @@ theorem countTo_interleave (R1 R0 : Nat → Bool) : ∀ N,
     omega
 
 /-- So starts in later passes are no more than those releases and finishes. -/
-theorem later_passes_le_level {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c r j a b)
-    (hbT : b ≤ T) (hjl : (c.task j.task).level = l) {m : Fin n} :
+theorem later_passes_le_level {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b)
+    (hbT : b ≤ T) (hjl : (c.task j.task).level = l) {m : Fin n} (hE : ∀ z w, E z w → z.task ≠ m) :
     countTo (fun t => startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) b ≤
       countTo (finSame c r j a b) b + countTo (relSame c r j a b) b := by
   have hev : ∀ {t}, (startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) = true →
@@ -138,9 +138,10 @@ theorem later_passes_le_level {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb
     intro t ht
     simp only [Bool.and_eq_true, decide_eq_true_eq] at ht
     obtain ⟨hst, hpa⟩ := ht
-    obtain ⟨hat, htb, x, hx, hxb, _⟩ := cdec.mp hst
+    obtain ⟨hat, htb, x, hx, hxb, hxm⟩ := cdec.mp hst
     have hxl := (hb.behind_level h hx hat htb hxb).trans hjl
     exact level_event h P hb hbT hjl hx hxb hxl hat htb (Nat.lt_of_le_of_ne (P.mono hat) (Ne.symm hpa))
+      (fun z v hz hzx => hE z v hz (hzx.trans hxm))
   rw [← countTo_interleave]
   let g : Nat → Nat := fun t =>
     if ht : (startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) = true then
@@ -174,7 +175,7 @@ theorem later_passes_le_level {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb
     have hst := (Bool.and_eq_true _ _).mp ht
     have hst' := (Bool.and_eq_true _ _).mp ht'
     exact Classical.byContradiction fun hne =>
-      passes_differ h P hb hbT hjl hst.1 hst'.1 hne (hp.symm.trans hp')
+      passes_differ h P hb hbT hjl hst.1 hst'.1 hne hE (hp.symm.trans hp')
 
 /-- A job is released once, so release instants of `p` are no more than its
 releases. -/
@@ -245,10 +246,20 @@ def passCountLevel (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
       (c.task m).cost
   else 0
 
-/-- **What passes give `Order`, by `i`'s level.** -/
-theorem order_of_passes_level {T : Nat} (h : Obeys c r) {i : Fin n}
-    (P : Passes c r (c.task i).level T) (L : Nat) : Order c r i L (passCountLevel c i L) T := by
+/-- **What passes give `Order`, by `i`'s level**, a task `B` marks counted by
+`W` (`order_of_passes_with`). -/
+theorem order_of_passes_level_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job n → Nat → Prop}
+    (P : Passes c r (c.task i).level T E) (L : Nat) (B : Fin n → Bool)
+    (hE : ∀ y v, E y v → B y.task = true) (W : Fin n → Nat)
+    (hW : ∀ (j : Job n) a b, j.task = i → Busy c r j a b → b ≤ a + L → b ≤ T →
+      ∀ m, B m = true → cnt (lateBehind c r j a m) a (b - a) ≤ W m) :
+    Order c r i L (fun m => if B m = true then W m else passCountLevel c i L m) T := by
   refine ⟨P.own i rfl, fun j a b hj hb hbL hbT m => ?_⟩
+  by_cases hBm : B m = true
+  · rw [if_pos hBm]
+    exact hW j a b hj hb hbL hbT m hBm
+  rw [if_neg hBm]
+  have hEm : ∀ z w, E z w → z.task ≠ m := fun z w hz hzm => hBm (hzm ▸ hE z w hz)
   subst hj
   by_cases hm : (c.task m).level = (c.task j.task).level ∧ (c.task j.task).rank < (c.task m).rank
   rotate_left
@@ -271,8 +282,8 @@ theorem order_of_passes_level {T : Nat} (h : Obeys c r) {i : Fin n}
       refine Nat.le_trans (cnt_mono _ fun e _ he => ?_) (cnt_or _ _ 0 b)
       rw [Nat.zero_add] at he ⊢
       by_cases hp : P.pass e = P.pass a <;> simp [he, hp]
-    have h₁ := first_pass_one h P hb hbT rfl (m := m)
-    have h₂ := later_passes_le_level h P hb hbT rfl (m := m)
+    have h₁ := first_pass_one h P hb hbT rfl (m := m) hEm
+    have h₂ := later_passes_le_level h P hb hbT rfl (m := m) hEm
     have h₃ := finSame_le h (Nat.le_of_lt hab) hbL (j := j)
     have h₃' := relSame_le h (Nat.le_of_lt hab) hbL (j := j)
     have h₄ := indices_le_starts (c := c) (r := r) (j := j) (m := m) (a := a) (b := b)
@@ -280,6 +291,14 @@ theorem order_of_passes_level {T : Nat} (h : Obeys c r) {i : Fin n}
   · have : b - a = 0 := by omega
     rw [this]
     exact Nat.zero_le _
+
+/-- **What passes give `Order`, by `i`'s level**, where no start is an
+exception. -/
+theorem order_of_passes_level {T : Nat} (h : Obeys c r) {i : Fin n}
+    (P : Passes c r (c.task i).level T) (L : Nat) : Order c r i L (passCountLevel c i L) T := by
+  have o := order_of_passes_level_with h P L (fun _ => false) (fun _ _ hf => hf.elim) (fun _ => 0)
+    (fun _ _ _ _ _ _ _ _ hm => Bool.noConfusion hm)
+  exact ⟨o.own, fun j a b hj hb hbL hbT m => by simpa using o.behind j a b hj hb hbL hbT m⟩
 
 /-- The smaller of the two counts. -/
 def passCountMin (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
@@ -291,6 +310,27 @@ theorem order_of_passes_min {T : Nat} (h : Obeys c r) {i : Fin n}
   ⟨P.own i rfl, fun j a b hj hb hbL hbT m => Nat.le_min.mpr
     ⟨(order_of_passes h P L).behind j a b hj hb hbL hbT m,
       (order_of_passes_level h P L).behind j a b hj hb hbL hbT m⟩⟩
+
+/-- **What passes give `Order`, with the smaller count**, a task `B` marks
+counted by `W` (nano-ros #7464, #7528). The count needs `once` and `front` only
+for the task it counts, so a level whose subscriptions run several messages in
+one pass (option C) keeps it for every other task. -/
+theorem order_of_passes_min_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job n → Nat → Prop}
+    (P : Passes c r (c.task i).level T E) (L : Nat) (B : Fin n → Bool)
+    (hE : ∀ y v, E y v → B y.task = true) (W : Fin n → Nat)
+    (hW : ∀ (j : Job n) a b, j.task = i → Busy c r j a b → b ≤ a + L → b ≤ T →
+      ∀ m, B m = true → cnt (lateBehind c r j a m) a (b - a) ≤ W m) :
+    Order c r i L (fun m => if B m = true then W m else passCountMin c i L m) T := by
+  have o₁ := order_of_passes_with h P L B hE W hW
+  have o₂ := order_of_passes_level_with h P L B hE W hW
+  refine ⟨o₁.own, fun j a b hj hb hbL hbT m => ?_⟩
+  have h₁ := o₁.behind j a b hj hb hbL hbT m
+  have h₂ := o₂.behind j a b hj hb hbL hbT m
+  by_cases hBm : B m = true
+  · simp only [hBm, if_true] at h₁ ⊢
+    exact h₁
+  · simp only [hBm, Bool.false_eq_true, if_false] at h₁ h₂ ⊢
+    exact Nat.le_min.mpr ⟨h₁, h₂⟩
 
 /-- **From the nominal release, on a level that works in passes**, with the
 smaller count. -/
