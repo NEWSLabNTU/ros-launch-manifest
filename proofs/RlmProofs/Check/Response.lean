@@ -33,7 +33,7 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 
 **A level where a callback waits one more pass** (nano-ros #7428) breaks rank
 order, so its callbacks are checked by the bound that counts passes
-(`Rta/Passes.lean`): the inequalities carry `passCount` beside the blocking.
+(`Rta/Passes.lean`): the inequalities carry `passCountMin` beside the blocking.
 That count is from the busy interval's start and larger than nano-ros's own,
 so a bound nano-ros computes for such a level can be `not_shown` without being
 wrong.
@@ -152,9 +152,9 @@ def CoreFacts.core? (f : CoreFacts n) : Option (Core n) :=
   else none
 
 /-- What starts behind task `i` in its busy interval: nothing on an `orderly`
-level, `passCount` on one that works in passes. -/
+level, `passCountMin` on one that works in passes. -/
 def behindCount (f : CoreFacts n) (c : Core n) (i : Fin n) (L : Nat) : Fin n → Nat :=
-  if orderly f (c.task i).level then fun _ => 0 else passCount c i L
+  if orderly f (c.task i).level then fun _ => 0 else passCountMin c i L
 
 /-- The inequalities of `SolvesShared` with the count `X`, and the bound `R`. -/
 def solves (c : Core n) (i : Fin n) (X : Fin n → Nat) (w : Found) (o : Origin) (R : Nat) : Bool :=
@@ -245,7 +245,7 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
           | nominal => exact response_from_nominal_shared hrun (ho _) hsol hR
           | actual => exact response_from_release_shared hrun (ho _) hsol hR
         | false =>
-          have hX : behindCount f c i w.length = passCount c i w.length := by
+          have hX : behindCount f c i w.length = passCountMin c i w.length := by
             unfold behindCount
             rw [hor]
             rfl
@@ -253,10 +253,10 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
           cases o with
           | nominal =>
             obtain ⟨P⟩ := hr.in_passes _ hnb hor (r.nominal i k + R)
-            exact response_from_nominal_passes hrun P hsol hR
+            exact response_from_nominal_passes_min hrun P hsol hR
           | actual =>
             obtain ⟨P⟩ := hr.in_passes _ hnb hor (r.release i k + R)
-            exact response_from_release_passes hrun P hsol hR
+            exact response_from_release_passes_min hrun P hsol hR
       · exact absurd ha (by simp)
 
 /-! ## The check over a whole core
@@ -283,7 +283,7 @@ def excludedAll (f : CoreFacts n) (_i : Fin n) : Option Why :=
 where no callback of the level waits one more pass, and the pass count where
 one does. -/
 def burstCount (f : CoreFacts n) (c : Core n) (m : Fin n) (L : Nat) : Fin n → Nat :=
-  if noneOn f.task f.waits (c.task m).level then fun _ => 0 else passCount c m L
+  if noneOn f.task f.waits (c.task m).level then fun _ => 0 else passCountMin c m L
 
 /-- On a level `l` with a burst: every task of it passes from the nominal
 release, and every one that may burst responds within less than its period. -/
@@ -395,7 +395,7 @@ theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R 
                 (fun m hm q hq => (solves_iff (hlev m hm).1).2 q hq)
                 hbelow i k rfl
             · have hcount : ∀ m, (c.task m).level = (c.task i).level →
-                  burstCount f c m (w m).length = passCount c m (w m).length := fun m hm => by
+                  burstCount f c m (w m).length = passCountMin c m (w m).length := fun m hm => by
                 unfold burstCount
                 rw [hm]
                 simp [hwaits]
