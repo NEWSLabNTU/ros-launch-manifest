@@ -53,7 +53,7 @@ evidence = [
 ]
 [property.static]
 status = "partial"
-note = "nano-ros runs fixed-priority response-time analysis per core, with blocking, jitter and kernel overheads. A miss is a warning unless the image is a safety image or raises the lint, and inter-processor interrupts are not yet charged. A timer that comes due while its level is already running callbacks can wait for all of them, and the analysis does not count that wait, so a deadline can be reported as met that the image misses. The same holds for a callback released again before its level has finished a round. When several messages of one subscription wait together, the analysis counts one: a plain subscription runs its callback for all of them before a more urgent one can start, and some other kinds run one and leave the rest until something else wakes the level."
+note = "nano-ros runs fixed-priority response-time analysis per core, with blocking, jitter and kernel overheads. A miss is a warning unless the image is a safety image or raises the lint, and inter-processor interrupts are not yet charged. A timer that comes due while its level is already running callbacks, and a callback released again before its level has finished a round, wait for the rest of the round; the analysis counts that wait by rounds. Its count is smaller than the one the proof uses, and no simulated run has exceeded it, but nothing proves it. When several messages of one subscription wait together, a plain subscription runs its callback for all of them before a more urgent one can start, and the analysis counts one, so a deadline can be reported as met that the image misses. A trigger that can hold ready callbacks back still gets a number, with a gap named, that is not a bound."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "rta::analyse" },
   { repo = "nano-ros", kind = "rule", ref = "rt-deadline-infeasible" },
@@ -79,7 +79,7 @@ title = "An executor level as limited-preemptive fixed-priority scheduling on th
 status = "planned"
 [property.static]
 status = "partial"
-note = "The analysis models levels as fixed priority with preemption thresholds and run-to-completion inside a level, with kernel and cooperative servers and the RMW backend's tasks as interference. There is no general restricted-supply model beyond these server shapes. A timer that comes due while its level is already running callbacks can wait for all of them, and the analysis does not count that wait. Nor does it count several messages of one subscription waiting together."
+note = "The analysis models levels as fixed priority with preemption thresholds and run-to-completion inside a level, with kernel and cooperative servers and the RMW backend's tasks as interference. There is no general restricted-supply model beyond these server shapes. A timer that comes due while its level is already running callbacks waits for the rest of the round, which the analysis counts. It does not count several messages of one subscription waiting together."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "ExecutorPass" },
   { repo = "nano-ros", kind = "symbol", ref = "backend_verdicts" },
@@ -124,7 +124,7 @@ title = "Weakly-hard deadline misses: at most m in any K"
 status = "planned"
 [property.static]
 status = "partial"
-note = "The analysis accepts a response over the deadline when the stated miss tolerance allows it; the (m, K) bound is not derived by a typical-worst-case analysis. It rests on the same response times, which miss a timer's wait for its level and several messages of one subscription waiting together."
+note = "The analysis accepts a response over the deadline when the stated miss tolerance allows it; the (m, K) bound is not derived by a typical-worst-case analysis. It rests on the same response times, which miss several messages of one subscription waiting together."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "MissTolerance" },
 ]
@@ -253,7 +253,7 @@ evidence = [
 ]
 [property.static]
 status = "partial"
-note = "rlm and nano-ros bound the route. On Linux, play_launch charges an unknown read wait as 0 ms, reports it only as info and still judges the chain, so a chain can appear to fit on a total that is too low. On nano-ros the total uses response times that miss a timer's wait for its level, and several messages of one subscription waiting together, so it can be too low as well."
+note = "rlm and nano-ros bound the route. On Linux, play_launch charges an unknown read wait as 0 ms, reports it only as info and still judges the chain, so a chain can appear to fit on a total that is too low. On nano-ros the total uses response times that miss several messages of one subscription waiting together, so it can be too low as well."
 evidence = [
   { repo = "rlm", kind = "rule", ref = "chain-latency" },
   { repo = "nano-ros", kind = "rule", ref = "rt-chain-misses" },
