@@ -22,6 +22,9 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 **What makes a callback unanalysable**
 * anywhere on its core: a budget (a server), a callback that waits mid-run, a
   lock inside the RMW library, work after a pass;
+* on its own level only: tasks that may share a queue, where which do is not
+  stated (`CoreFacts.slot`, nano-ros #7564), or tasks stated to share one that
+  differ in level or rank;
 * on its own level only: a callback that shares the level and can run for
   several messages in one dispatch (nano-ros #7449). A burst holds up a more
   urgent callback for as long as it lasts, and a pass then starts several jobs
@@ -31,8 +34,9 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
   (`Rta/Bursts.lean`); where a callback of it can also wait one more pass, by
   the pass count, with the same condition (`response_from_nominal_passes_bursts`).
 
-**A level where a callback waits one more pass** (nano-ros #7428) breaks rank
-order, so its callbacks are checked by the bound that counts passes
+**A level where a callback waits one more pass** (nano-ros #7428), or where
+two tasks share a queue and one dispatch takes one message (nano-ros #7564),
+breaks rank order, so its callbacks are checked by the bound that counts passes
 (`Rta/Passes.lean`): the inequalities carry `passCountMin` beside the blocking.
 That count is from the busy interval's start and larger than nano-ros's own,
 so a bound nano-ros computes for such a level can be `not_shown` without being
@@ -69,6 +73,10 @@ structure CoreFacts (n : Nat) where
   locks : Option Bool
   /-- Whether a pass does work of its own after its callbacks. -/
   tail : Option Bool
+  /-- **The queue each task is served from** (nano-ros #7564): tasks with one
+  slot are the arrival streams of one callback and share its queue. Unstated,
+  any two tasks of a level may share one, and the level is refused. -/
+  slot : Option (Fin n → Nat)
 
 /-- Why a callback has no answer. -/
 inductive Why where
@@ -78,7 +86,10 @@ inductive Why where
   | tail
   /-- On its level: one dispatch of a callback can take several messages. -/
   | burst
-  /-- A period of 0, or a threshold less urgent than its level. -/
+  /-- On its level: tasks may share a queue, and which do is not stated. -/
+  | queue
+  /-- A period of 0, a threshold less urgent than its level, or tasks of one
+  queue that differ in level or rank. -/
   | invalid
   deriving DecidableEq, Repr
 
@@ -131,10 +142,28 @@ def shares (task : Fin n → Task) (i : Fin n) : Bool :=
 def noneOn (task : Fin n → Task) (p : Fin n → Option Bool) (l : Nat) : Bool :=
   decide (∀ m, (task m).level = l → p m = some false ∨ shares task m = false)
 
+/-- The queue of each task, each its own where none is stated. -/
+def CoreFacts.slotFn (f : CoreFacts n) : Fin n → Nat := f.slot.getD fun m => m.val
+
+/-- Two tasks of level `l` share a queue. A job of one can then wait one more
+pass while the queue serves the other's (nano-ros #7564). -/
+def sharedSlotOn (f : CoreFacts n) (l : Nat) : Bool :=
+  decide (∃ p q : Fin n, p ≠ q ∧ (f.task p).level = l ∧ (f.task q).level = l ∧ f.slotFn p = f.slotFn q)
+
+/-- No callback of level `l` waits one more pass: none is stated to, and no two
+share a queue. -/
+def calm (f : CoreFacts n) (l : Nat) : Bool :=
+  noneOn f.task f.waits l && !sharedSlotOn f l
+
+/-- The tasks of one queue share a level and a rank, as `Passes` asks. -/
+def slotsValid (f : CoreFacts n) : Bool :=
+  decide (∀ p q : Fin n, f.slotFn p = f.slotFn q →
+    (f.task p).level = (f.task q).level ∧ (f.task p).rank = (f.task q).rank)
+
 /-- No callback that shares level `l` breaks its rank order: none takes several
 messages in one dispatch, and none waits one more pass. -/
 def orderly (f : CoreFacts n) (l : Nat) : Bool :=
-  noneOn f.task f.bursts l && noneOn f.task f.waits l
+  noneOn f.task f.bursts l && calm f l
 
 /-- Why task `i` cannot be judged. -/
 def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
@@ -142,6 +171,8 @@ def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
   else if ¬ ∀ m, f.suspends m = some false then some .suspension
   else if f.locks ≠ some false then some .lock
   else if f.tail ≠ some false then some .tail
+  else if f.slot = none ∧ shares f.task i = true then some .queue
+  else if slotsValid f = false then some .invalid
   else if noneOn f.task f.bursts (f.task i).level = false then some .burst
   else none
 
@@ -201,7 +232,7 @@ structure Runs (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop where
     f.locks = some false → f.tail = some false → Obeys c r
   in_order : ∀ l, orderly f l = true → InRankOrder c r l
   in_passes : ∀ l, noneOn f.task f.bursts l = true → orderly f l = false →
-    ∀ T, Nonempty (Passes c r l T)
+    ∀ T, Nonempty (Passes c r l T (fun _ _ => False) f.slotFn)
 
 /-- **What `bounded` means**: every job of the callback is done within `R` of
 the release the claim counts from, in every run of that core. Assumes `Runs`. -/
@@ -226,7 +257,7 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
         obtain ⟨hsol, hR⟩ := solves_iff hs
         unfold excluded at hex
         (repeat' split at hex) <;> first | (cases hex; done) | skip
-        next h₁ h₂ h₃ h₄ h₅ =>
+        next h₁ h₂ h₃ h₄ _ _ h₅ =>
         refine ⟨c, htask, fun r hr k => ?_⟩
         have hrun := hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
           (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
@@ -272,18 +303,20 @@ def maybeBursts (f : CoreFacts n) (m : Fin n) : Bool := f.bursts m != some false
 
 /-- Why task `i` cannot be judged by `answerAll`: as `excluded`, but a level
 with a burst is judged. -/
-def excludedAll (f : CoreFacts n) (_i : Fin n) : Option Why :=
+def excludedAll (f : CoreFacts n) (i : Fin n) : Option Why :=
   if ¬ ∀ m, f.budgeted m = some false then some .budget
   else if ¬ ∀ m, f.suspends m = some false then some .suspension
   else if f.locks ≠ some false then some .lock
   else if f.tail ≠ some false then some .tail
+  else if f.slot = none ∧ shares f.task i = true then some .queue
+  else if slotsValid f = false then some .invalid
   else none
 
 /-- What may start behind a job of task `m` on a level with a burst: nothing
 where no callback of the level waits one more pass, and the pass count where
 one does. -/
 def burstCount (f : CoreFacts n) (c : Core n) (m : Fin n) (L : Nat) : Fin n → Nat :=
-  if noneOn f.task f.waits (c.task m).level then fun _ => 0 else passCountMin c m L
+  if calm f (c.task m).level then fun _ => 0 else passCountMin c m L
 
 /-- On a level `l` with a burst: every task of it passes from the nominal
 release, and every one that may burst responds within less than its period. -/
@@ -311,10 +344,10 @@ def answerAll (f : CoreFacts n) (w : Fin n → Found) (o : Origin) (R : Fin n �
 burst, rank order except as a burst allows where no callback of it waits one
 more pass, and the pass rules except as a burst allows where one does. -/
 structure RunsAll (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop extends Runs f c r where
-  in_bursts : ∀ l, noneOn f.task f.bursts l = false → noneOn f.task f.waits l = true →
+  in_bursts : ∀ l, noneOn f.task f.bursts l = false → calm f l = true →
     RankOrderUnlessBurst c r (maybeBursts f) l
-  in_burst_passes : ∀ l, noneOn f.task f.bursts l = false → noneOn f.task f.waits l = false →
-    ∀ T, Nonempty (Passes c r l T (BurstAt r (maybeBursts f)))
+  in_burst_passes : ∀ l, noneOn f.task f.bursts l = false → calm f l = false →
+    ∀ T, Nonempty (Passes c r l T (BurstAt r (maybeBursts f)) f.slotFn)
 
 theorem excluded_of_all {f : CoreFacts n} {i : Fin n} (h : excludedAll f i = none)
     (hb : noneOn f.task f.bursts (f.task i).level = true) : excluded f i = none := by
@@ -359,7 +392,7 @@ theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R 
           have hrun : Obeys c r := by
             unfold excludedAll at hex
             (repeat' split at hex) <;> first | (cases hex; done) | skip
-            next h₁ h₂ h₃ h₄ =>
+            next h₁ h₂ h₃ h₄ _ _ =>
             exact hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
               (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
           have hlev : ∀ m, (c.task m).level = (c.task i).level →
@@ -381,7 +414,7 @@ theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R 
             rw [htask]
             simpa using hnb
           have hall : r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R i) := by
-            by_cases hwaits : noneOn f.task f.waits (c.task i).level = true
+            by_cases hwaits : calm f (c.task i).level = true
             · have hcount : ∀ m, (c.task m).level = (c.task i).level →
                   burstCount f c m (w m).length = fun _ => 0 := fun m hm => by
                 unfold burstCount
@@ -425,6 +458,7 @@ def facts : CoreFacts 3 where
   bursts _ := some false
   locks := some false
   tail := some false
+  slot := some fun m => m.val
 
 def found : Found := ⟨3, 10, [5, 7], [7, 10]⟩
 
@@ -462,6 +496,13 @@ example : answer { facts with bursts := fun i => some (i = 2) } 1 found .nominal
     .unanalysable .burst := by decide
 /-- A premise nobody states counts as broken. -/
 example : answer { facts with locks := none } 1 found .nominal 10 = .unanalysable .lock := by decide
+/-- Unstated queues: task 1 shares its level, so it may share a queue. -/
+example : answer { facts with slot := none } 1 found .nominal 10 = .unanalysable .queue := by decide
+/-- But task 0 is alone on its level, and shares nothing. -/
+example : answer { facts with slot := none } 0 ⟨0, 1, [0], [1]⟩ .nominal 1 = .bounded := by decide
+/-- Tasks 1 and 2 of one queue would differ in rank, which no queue does. -/
+example : answer { facts with slot := some fun m => if m = 2 then 1 else m.val } 1 found .nominal 10 =
+    .unanalysable .invalid := by decide
 
 /-- Over the whole core, task 2 may take a burst of messages: task 1 is
 judged, since task 2's own bound of 7 is below its period of 20. -/
@@ -485,15 +526,19 @@ example : answerAll { facts with bursts := fun i => some (i = 2), waits := fun i
 
 /-- The premises can hold: the run of `Rta/Response.lean`. -/
 example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
-    fun _ => some false, fun _ => some false, some false, some false⟩ Rta.Example.single r :=
+    fun _ => some false, fun _ => some false, some false, some false, some fun m => m.val⟩
+    Rta.Example.single r :=
   ⟨Rta.Example.run, fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
-    fun l _ ho => by simp [orderly, noneOn] at ho⟩
+    fun l _ ho => by
+      simp [orderly, calm, noneOn, sharedSlotOn, Fin.ext_iff] at ho⟩
 
 /-- And those of the check over the whole core. -/
 example : ∃ r, RunsAll (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
-    fun _ => some false, fun _ => some false, some false, some false⟩ Rta.Example.single r :=
+    fun _ => some false, fun _ => some false, some false, some false, some fun m => m.val⟩
+    Rta.Example.single r :=
   ⟨Rta.Example.run, ⟨fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
-    fun l _ ho => by simp [orderly, noneOn] at ho⟩, fun l hb _ => by simp [noneOn] at hb,
+    fun l _ ho => by
+      simp [orderly, calm, noneOn, sharedSlotOn, Fin.ext_iff] at ho⟩, fun l hb _ => by simp [noneOn] at hb,
     fun l hb _ => by simp [noneOn] at hb⟩
 
 
@@ -550,7 +595,7 @@ theorem inRankOrderElsewhere {l : Nat} (hl : l ≠ 0) : InRankOrder Rta.BurstExa
 
 def burstFacts (waits : Fin 2 → Option Bool) : CoreFacts 2 :=
   ⟨Rta.BurstExample.core.task, fun _ => some false, fun _ => some false, waits,
-    fun i => some (i = 1), some false, some false⟩
+    fun i => some (i = 1), some false, some false, some fun m => m.val⟩
 
 theorem maybeBursts_burstFacts (w : Fin 2 → Option Bool) :
     maybeBursts (burstFacts w) = Rta.BurstExample.bursts := by

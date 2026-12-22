@@ -559,7 +559,7 @@ theorem order_of_passes_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job n �
     exact Nat.zero_le _
 
 /-- **What passes give `Order`**, where no start is an exception. -/
-theorem order_of_passes {T : Nat} (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level T)
+theorem order_of_passes {T : Nat} (h : Obeys c r) {i : Fin n} {slot : Fin n → Nat} (P : Passes c r (c.task i).level T (fun _ _ => False) slot)
     (L : Nat) : Order c r i L (passCount c i L) T := by
   have o := order_of_passes_with h P L (fun _ => false) (fun _ _ hf => hf.elim) (fun _ => 0)
     (fun _ _ _ _ _ _ _ _ hm => Bool.noConfusion hm)
@@ -569,7 +569,7 @@ theorem order_of_passes {T : Nat} (h : Obeys c r) {i : Fin n} (P : Passes c r (c
 that the executor schedules by rules 1 to 4 and 6 (`Obeys`) and by `Passes`
 inside the task's level. -/
 theorem response_from_nominal_passes (h : Obeys c r) {i : Fin n} {k R : Nat}
-    (P : Passes c r (c.task i).level (r.nominal i k + R))
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level (r.nominal i k + R) (fun _ _ => False) slot)
     {B L : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCount c i L) L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q + (c.task i).jitter ≤ R + q * (c.task i).period) :
@@ -579,7 +579,7 @@ theorem response_from_nominal_passes (h : Obeys c r) {i : Fin n} {k R : Nat}
 /-- **From the actual release, on a level that works in passes.** Assumes the
 same. -/
 theorem response_from_release_passes (h : Obeys c r) {i : Fin n} {k R : Nat}
-    (P : Passes c r (c.task i).level (r.release i k + R))
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level (r.release i k + R) (fun _ _ => False) slot)
     {B L : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCount c i L) L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) :

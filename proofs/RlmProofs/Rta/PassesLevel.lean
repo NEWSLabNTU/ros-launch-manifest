@@ -297,7 +297,7 @@ theorem order_of_passes_level_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Jo
 /-- **What passes give `Order`, by `i`'s level**, where no start is an
 exception. -/
 theorem order_of_passes_level {T : Nat} (h : Obeys c r) {i : Fin n}
-    (P : Passes c r (c.task i).level T) (L : Nat) : Order c r i L (passCountLevel c i L) T := by
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level T (fun _ _ => False) slot) (L : Nat) : Order c r i L (passCountLevel c i L) T := by
   have o := order_of_passes_level_with h P L (fun _ => false) (fun _ _ hf => hf.elim) (fun _ => 0)
     (fun _ _ _ _ _ _ _ _ hm => Bool.noConfusion hm)
   exact ⟨o.own, fun j a b hj hb hbL hbT m => by simpa using o.behind j a b hj hb hbL hbT m⟩
@@ -308,7 +308,7 @@ def passCountMin (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
 
 /-- **What passes give `Order`**, with the smaller count. -/
 theorem order_of_passes_min {T : Nat} (h : Obeys c r) {i : Fin n}
-    (P : Passes c r (c.task i).level T) (L : Nat) : Order c r i L (passCountMin c i L) T :=
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level T (fun _ _ => False) slot) (L : Nat) : Order c r i L (passCountMin c i L) T :=
   ⟨P.own i rfl, fun j a b hj hb hbL hbT m => Nat.le_min.mpr
     ⟨(order_of_passes h P L).behind j a b hj hb hbL hbT m,
       (order_of_passes_level h P L).behind j a b hj hb hbL hbT m⟩⟩
@@ -337,7 +337,7 @@ theorem order_of_passes_min_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job 
 /-- **From the nominal release, on a level that works in passes**, with the
 smaller count. -/
 theorem response_from_nominal_passes_min (h : Obeys c r) {i : Fin n} {k R : Nat}
-    (P : Passes c r (c.task i).level (r.nominal i k + R))
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level (r.nominal i k + R) (fun _ _ => False) slot)
     {B L : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCountMin c i L) L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q + (c.task i).jitter ≤ R + q * (c.task i).period) :
@@ -347,7 +347,7 @@ theorem response_from_nominal_passes_min (h : Obeys c r) {i : Fin n} {k R : Nat}
 /-- **From the actual release, on a level that works in passes**, with the
 smaller count. -/
 theorem response_from_release_passes_min (h : Obeys c r) {i : Fin n} {k R : Nat}
-    (P : Passes c r (c.task i).level (r.release i k + R))
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level (r.release i k + R) (fun _ _ => False) slot)
     {B L : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCountMin c i L) L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
       f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) :
