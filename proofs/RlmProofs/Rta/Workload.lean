@@ -96,6 +96,41 @@ theorem wsum_le_wcap {C T : Nat} (hT : 0 < T) : ∀ z K, wsum C T z K ≤ wcap C
         simp only [wsum, wcap, hd, hm, Nat.add_mul, Nat.one_mul] at this ⊢
         omega
 
+/-- With `C ≤ T` and enough terms the sum reaches the cap. -/
+theorem wcap_le_wsum {C T : Nat} (hT : 0 < T) (hCT : C ≤ T) :
+    ∀ z K, z / T ≤ K → wcap C T z ≤ wsum C T z K := by
+  intro z
+  induction z using Nat.strongRecOn with
+  | _ z ih =>
+    intro K hK
+    by_cases hz : z < T
+    · have hd : z / T = 0 := Nat.div_eq_of_lt hz
+      have hm : z % T = z := Nat.mod_eq_of_lt hz
+      have := wsum_eq_head_tail C T z K
+      simp only [wcap, hd, hm]
+      omega
+    · have hz' : z = (z - T) + T := by omega
+      have hd : z / T = (z - T) / T + 1 := by
+        rw [hz', Nat.add_div_right _ hT, Nat.add_sub_cancel]
+      have hm : z % T = (z - T) % T := by
+        rw [hz', Nat.add_mod_right, Nat.add_sub_cancel]
+      cases K with
+      | zero => rw [hd] at hK; exact absurd hK (Nat.not_succ_le_zero _)
+      | succ K =>
+        have := ih (z - T) (by omega) K (by omega)
+        simp only [wsum, wcap, hd, hm, Nat.add_mul, Nat.one_mul] at this ⊢
+        omega
+
+theorem wcap_mono {C T : Nat} (hT : 0 < T) (hCT : C ≤ T) {z z' : Nat} (h : z ≤ z') :
+    wcap C T z ≤ wcap C T z' :=
+  Nat.le_trans (wcap_le_wsum hT hCT z (z' / T) (Nat.div_le_div_right h))
+    (Nat.le_trans (wsum_mono C T _ h) (wsum_le_wcap hT z' _))
+
+/-- A longer window allows no less. -/
+theorem within_mono {C T R : Nat} (hT : 0 < T) (hCT : C ≤ T) {L L' : Nat} (h : L ≤ L') :
+    within C T R L ≤ within C T R L' :=
+  wcap_mono hT hCT (by omega)
+
 /-- With `C ≤ T` at most one term is below `C` and above zero, so the sum
 grows by at most one when `z` does. -/
 theorem wsum_succ_le {C T : Nat} (hT : 0 < T) (hCT : C ≤ T) :
@@ -301,5 +336,60 @@ theorem lateBehind_within (h : Obeys c r) (j : Job n) (m : Fin n) {R T₀ a b : 
   burst_work h m hCR hCT hab hbT hdone fun e _ he => by
     obtain ⟨x, hx, -, -, hxm⟩ := runsSome_iff.mp he
     exact ⟨x.index, by rw [hx, ← hxm]⟩
+
+/-! ## A level that works in passes under option C
+
+nano-ros's option C (#7464): a dispatch of a subscription runs the messages
+that waited when it began, one job at a time, giving way to what comes first
+by rank. So a subscription that `bursts` can start several jobs in one pass;
+`Passes` allows those starts as its exception `E`, which names only such a
+task. Every other task keeps the count of passes (`order_of_passes_min_with`),
+and one that bursts is charged by `within` from its own bound (`burst_work`),
+which the induction on due instants supplies for every job due earlier
+(`bounded_by_due`). A subscription with several publishers is several tasks
+of one rank: each is competing with the others, so counted by its releases
+(nano-ros #7528). -/
+
+/-- What option C charges a job of `i` for task `m`: `within` over `L` from
+`m`'s own bound where `m` bursts, the count of passes otherwise. -/
+def optionCCount (c : Core n) (bursts : Fin n → Bool) (R : Fin n → Nat) (i : Fin n) (L : Nat)
+    (m : Fin n) : Nat :=
+  if bursts m = true then within (c.task m).cost (c.task m).period (R m) L
+  else passCountMin c i L m
+
+/-- **From the nominal release, on a level that works in passes under option
+C.** Every task of level `l` solves the pass check with option C's count, and
+every task that bursts costs no more than its period and no more than its own
+bound. Assumes that the executor schedules by rules 1 to 4 and 6 (`Obeys`)
+and, inside level `l`, by `Passes` except as `E` allows, before every instant,
+where `E` names only a task that bursts. -/
+theorem response_from_nominal_passes_option_c (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
+    {E : Job n → Nat → Prop} (P : ∀ T, Passes c r l T E)
+    (hE : ∀ y v, E y v → bursts y.task = true)
+    {B L R : Fin n → Nat} {s f : Fin n → Nat → Nat}
+    (hs : ∀ i, (c.task i).level = l →
+      SolvesShared c i (B i) (optionCCount c bursts R i (L i)) (L i) (s i) (f i))
+    (hR : ∀ i, (c.task i).level = l → ∀ q < eta (c.task i).period (c.task i).jitter (L i),
+      f i q + (c.task i).jitter ≤ R i + q * (c.task i).period)
+    (hbl : ∀ m, bursts m = true → (c.task m).level = l)
+    (hCR : ∀ m, bursts m = true → (c.task m).cost ≤ R m)
+    (hCT : ∀ m, bursts m = true → (c.task m).cost ≤ (c.task m).period) :
+    ∀ i k, (c.task i).level = l → r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R i) := by
+  intro i k hi
+  refine bounded_by_due (R := R)
+    (fun T => ∀ x : Job n, (c.task x.task).level = l → due r R x < T →
+      r.schedule.completed_by x (due r R x))
+    (fun _ hd => hd) (fun x hx hd => ?_) ⟨i, k⟩ hi
+  subst hx
+  have O := order_of_passes_min_with h (P (due r R x)) (L x.task) bursts hE
+    (fun m => within (c.task m).cost (c.task m).period (R m) (L x.task))
+    (fun j a b _ _ hbL hbT m hm => by
+      by_cases hab : a ≤ b
+      · refine Nat.le_trans (lateBehind_within h j m (hCR m hm) (hCT m hm) hab hbT
+          fun k hk => hd ⟨m, k⟩ (hbl m hm) hk) ?_
+        exact within_mono (c.period_pos m) (hCT m hm) (by omega)
+      · rw [show b - a = 0 by omega]
+        exact Nat.zero_le _)
+  exact response_from_nominal_shared h O (hs x.task rfl) (hR x.task rfl)
 
 end RlmProofs.Rta
