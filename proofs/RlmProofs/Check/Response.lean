@@ -1,5 +1,5 @@
 import RlmProofs.Rta.Passes
-import RlmProofs.Rta.Bursts
+import RlmProofs.Rta.BurstExample
 
 /-!
 # Checking a response-time bound
@@ -495,6 +495,125 @@ example : ∃ r, RunsAll (n := 1) ⟨Rta.Example.single.task, fun _ => some fals
   ⟨Rta.Example.run, ⟨fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
     fun l _ ho => by simp [orderly, noneOn] at ho⟩, fun l hb _ => by simp [noneOn] at hb,
     fun l hb _ => by simp [noneOn] at hb⟩
+
+
+/-! ### A level with a burst, with slack
+
+Tasks 1 and 2 share a level, 1 every 20 each, and task 2 may burst. -/
+
+def slackTask : Fin 3 → Rta.Task
+  | 0 => ⟨0, 0, 0, 1, 10, 0⟩
+  | 1 => ⟨1, 0, 1, 1, 20, 0⟩
+  | 2 => ⟨1, 1, 1, 1, 20, 0⟩
+
+def slack : CoreFacts 3 := { facts with task := slackTask, bursts := fun i => some (i = 2) }
+
+/-- What the check is given where task 1 also waits one more pass: its count is
+then the pass count, one job of task 2, so it starts by 5 and is done by 6. -/
+def foundSlack : Fin 3 → Found
+  | 0 => ⟨0, 1, [0], [1]⟩
+  | 1 => ⟨1, 6, [5], [6]⟩
+  | _ => ⟨0, 3, [2], [3]⟩
+
+def boundsSlack (R₂ : Nat) (i : Fin 3) : Nat := if i = 0 then 1 else if i = 1 then 6 else R₂
+
+/-- Where no callback of the level waits, task 1 is bounded. -/
+example : answerAll slack foundSlack .nominal (boundsSlack 3) 1 = .bounded := by decide
+/-- And where task 1 also waits one more pass, by the pass count. -/
+example : answerAll { slack with waits := fun i => some (i = 1) } foundSlack .nominal (boundsSlack 3) 1 =
+    .bounded := by decide
+example : answerAll { slack with waits := fun i => some (i = 1) } foundSlack .nominal (boundsSlack 3) 2 =
+    .bounded := by decide
+/-- Not with task 2's bound at its period. -/
+example : answerAll { slack with waits := fun i => some (i = 1) } foundSlack .nominal (boundsSlack 20) 1 =
+    .not_shown := by decide
+
+/-! ### The premises can hold on a level with a burst
+
+`Rta.BurstExample.run`: two callbacks on one level, and the less urgent takes
+two of its messages in one dispatch, ahead of the more urgent one. -/
+
+theorem noneOn_elsewhere {p : Fin 2 → Option Bool} {l : Nat} (hl : l ≠ 0) :
+    noneOn Rta.BurstExample.core.task p l = true :=
+  decide_eq_true fun m hm => absurd (hm ▸ (Rta.BurstExample.level m).symm) (Ne.symm hl)
+
+/-- No callback on a level: the pass rules hold of it at once. -/
+def passesElsewhere {l T : Nat} (hl : l ≠ 0) : Rta.Passes Rta.BurstExample.core Rta.BurstExample.run l T where
+  pass t := t
+  mono := id
+  once := fun {x _ _ _} _ _ _ _ hx _ _ => absurd ((Rta.BurstExample.level x.task).symm.trans hx) (Ne.symm hl)
+  own := fun i hi _ _ _ _ _ _ _ _ _ _ => absurd ((Rta.BurstExample.level i).symm.trans hi) (Ne.symm hl)
+  front := fun {x _ _ _} _ _ hx _ _ _ _ _ _ _ => absurd ((Rta.BurstExample.level x.task).symm.trans hx) (Ne.symm hl)
+
+theorem inRankOrderElsewhere {l : Nat} (hl : l ≠ 0) : InRankOrder Rta.BurstExample.core Rta.BurstExample.run l :=
+  fun j _ _ _ _ _ hj _ => absurd ((Rta.BurstExample.level j.task).symm.trans hj) (Ne.symm hl)
+
+def burstFacts (waits : Fin 2 → Option Bool) : CoreFacts 2 :=
+  ⟨Rta.BurstExample.core.task, fun _ => some false, fun _ => some false, waits,
+    fun i => some (i = 1), some false, some false⟩
+
+theorem maybeBursts_burstFacts (w : Fin 2 → Option Bool) :
+    maybeBursts (burstFacts w) = Rta.BurstExample.bursts := by
+  funext i
+  rcases Rta.BurstExample.fin2 i with rfl | rfl <;> rfl
+
+/-- The premises of the check over the whole core, on a level with a burst. -/
+example : RunsAll (burstFacts fun _ => some false) Rta.BurstExample.core Rta.BurstExample.run where
+  rules _ _ _ _ := Rta.BurstExample.obeys
+  in_order l ho := by
+    by_cases hl : l = 0
+    · subst hl
+      exact absurd ho (by decide)
+    · exact inRankOrderElsewhere hl
+  in_passes l hb _ T := by
+    by_cases hl : l = 0
+    · subst hl
+      exact absurd hb (by decide)
+    · exact ⟨passesElsewhere hl⟩
+  in_bursts l hb _ := by
+    by_cases hl : l = 0
+    · subst hl
+      rw [maybeBursts_burstFacts]
+      exact Rta.BurstExample.unless_burst
+    · change noneOn Rta.BurstExample.core.task _ l = false at hb
+      rw [noneOn_elsewhere hl] at hb
+      exact absurd hb (by decide)
+  in_burst_passes l hb hw T := by
+    by_cases hl : l = 0
+    · subst hl
+      exact absurd hw (by decide)
+    · change noneOn Rta.BurstExample.core.task _ l = false at hb
+      rw [noneOn_elsewhere hl] at hb
+      exact absurd hb (by decide)
+
+/-- And where task 0 also waits one more pass. -/
+example : RunsAll (burstFacts fun i => some (i = 0)) Rta.BurstExample.core Rta.BurstExample.run where
+  rules _ _ _ _ := Rta.BurstExample.obeys
+  in_order l ho := by
+    by_cases hl : l = 0
+    · subst hl
+      exact absurd ho (by decide)
+    · exact inRankOrderElsewhere hl
+  in_passes l hb _ T := by
+    by_cases hl : l = 0
+    · subst hl
+      exact absurd hb (by decide)
+    · exact ⟨passesElsewhere hl⟩
+  in_bursts l hb hw := by
+    by_cases hl : l = 0
+    · subst hl
+      exact absurd hw (by decide)
+    · change noneOn Rta.BurstExample.core.task _ l = false at hb
+      rw [noneOn_elsewhere hl] at hb
+      exact absurd hb (by decide)
+  in_burst_passes l hb _ T := by
+    by_cases hl : l = 0
+    · subst hl
+      rw [maybeBursts_burstFacts]
+      exact ⟨Rta.BurstExample.passes T⟩
+    · change noneOn Rta.BurstExample.core.task _ l = false at hb
+      rw [noneOn_elsewhere hl] at hb
+      exact absurd hb (by decide)
 
 end ResponseExample
 
