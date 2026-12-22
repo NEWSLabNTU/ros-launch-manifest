@@ -29,7 +29,7 @@ start in a busy interval at all (rule 5). For a task `m` of the level:
   first. It was released in the interval and has finished.
 
 So `m` starts at most once more than the competing jobs released in the
-interval: `passCount`. This counts from the busy interval's start, as every
+interval, and no other task starts behind: `passCount`. This counts from the busy interval's start, as every
 bound here does, and is looser than nano-ros's (q + 1) passes for job `q`.
 That count does not hold from this start (a simulation by nros 241 found it
 exceeded by 2); justifying it needs a window from the release instead.
@@ -457,15 +457,33 @@ theorem finishes_le (h : Obeys c r) (hab : a ≤ b) {L : Nat} (hbL : b ≤ a + L
 
 end Count
 
+/-- **The count for a level that works in passes**: a task behind `i` on its
+level runs at most its cost once more than there are competing jobs over `L`;
+no other task starts behind `i` inside its busy interval. -/
+def passCount (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
+  if (c.task m).level = (c.task i).level ∧ (c.task i).rank < (c.task m).rank then
+    (1 + sumOver n (competes c i) fun p => eta (c.task p).period (c.task p).jitter L) * (c.task m).cost
+  else 0
+
 /-- **What passes give `Order`**: in a busy interval of a job of `i`, a task
-behind it starts at most once more than the competing jobs released in the
-interval, and those are at most `eta` of each competing task over `L`. -/
+behind it on its level starts at most once more than the competing jobs
+released in the interval, and those are at most `eta` of each competing task
+over `L`. -/
 theorem order_of_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level) (L : Nat) :
-    Order c r i L fun m =>
-      (1 + sumOver n (competes c i) fun p => eta (c.task p).period (c.task p).jitter L) *
-        (c.task m).cost := by
+    Order c r i L (passCount c i L) := by
   refine ⟨P.own i rfl, fun j a b hj hb hbL m => ?_⟩
   subst hj
+  by_cases hm : (c.task m).level = (c.task j.task).level ∧ (c.task j.task).rank < (c.task m).rank
+  rotate_left
+  · rw [passCount, ite_eq_right hm]
+    refine Nat.le_of_eq (cnt_none _ fun e he => Bool.eq_false_iff.mpr fun hl => ?_)
+    obtain ⟨k, _, hs, _⟩ := late_covered h m e he hl
+    obtain ⟨u, hau, hub, hS, hB⟩ := startsIn_iff.mp hs
+    have hl := hb.behind_level h hS hau hub hB
+    unfold Behind at hB
+    dsimp only at hB hl
+    exact hm ⟨hl, by omega⟩
+  rw [passCount, ite_eq_left hm]
   rcases Nat.lt_or_ge a b with hab | hba
   · have hcount := (task_count h m (startsIn c r j m a b) b (late_covered h m)).1
     refine Nat.le_trans hcount (Nat.mul_le_mul_right _ ?_)
@@ -485,11 +503,6 @@ theorem order_of_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).l
     rw [this]
     exact Nat.zero_le _
 
-/-- **The count for a level that works in passes**: each task behind runs at
-most its cost once more than there are competing jobs over `L`. -/
-def passCount (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
-  (1 + sumOver n (competes c i) fun p => eta (c.task p).period (c.task p).jitter L) * (c.task m).cost
-
 /-- **From the nominal release, on a level that works in passes.** Assumes
 that the executor schedules by rules 1 to 4 and 6 (`Obeys`) and by `Passes`
 inside the task's level. -/
@@ -499,5 +512,14 @@ theorem response_from_nominal_passes (h : Obeys c r) {i : Fin n} (P : Passes c r
       f q + (c.task i).jitter ≤ R + q * (c.task i).period) (k : Nat) :
     r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R) :=
   response_from_nominal_shared h (order_of_passes h P L) hs hR k
+
+/-- **From the actual release, on a level that works in passes.** Assumes the
+same. -/
+theorem response_from_release_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level)
+    {B L R : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCount c i L) L s f)
+    (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
+      f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) (k : Nat) :
+    r.schedule.completed_by ⟨i, k⟩ (r.release i k + R) :=
+  response_from_release_shared h (order_of_passes h P L) hs hR k
 
 end RlmProofs.Rta

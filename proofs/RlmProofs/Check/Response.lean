@@ -1,4 +1,4 @@
-import RlmProofs.Rta.Response
+import RlmProofs.Rta.Passes
 
 /-!
 # Checking a response-time bound
@@ -23,11 +23,15 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
   lock inside the RMW library, work after a pass;
 * on its own level only: a callback that shares the level and can run for
   several messages in one dispatch (nano-ros #7449). A burst holds up a more
-  urgent callback for as long as it lasts, so jobs of the level do not start
-  in rank order;
-* on its own level only: a callback that shares the level and can wait one
-  more pass of it (nano-ros #7428). Its bound needs a second theorem, one that
-  counts passes.
+  urgent callback for as long as it lasts, and a pass then starts several jobs
+  of one callback, which `Rta/Passes.lean` does not allow.
+
+**A level where a callback waits one more pass** (nano-ros #7428) breaks rank
+order, so its callbacks are checked by the bound that counts passes
+(`Rta/Passes.lean`): the inequalities carry `passCount` beside the blocking.
+That count is from the busy interval's start and larger than nano-ros's own,
+so a bound nano-ros computes for such a level can be `not_shown` without being
+wrong.
 
 A premise nobody states counts as broken.
 
@@ -69,8 +73,6 @@ inductive Why where
   | tail
   /-- On its level: one dispatch of a callback can take several messages. -/
   | burst
-  /-- On its level: a callback can wait one more pass. -/
-  | extra_pass
   /-- A period of 0, or a threshold less urgent than its level. -/
   | invalid
   deriving DecidableEq, Repr
@@ -136,7 +138,6 @@ def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
   else if f.locks ≠ some false then some .lock
   else if f.tail ≠ some false then some .tail
   else if noneOn f.task f.bursts (f.task i).level = false then some .burst
-  else if noneOn f.task f.waits (f.task i).level = false then some .extra_pass
   else none
 
 /-- The core, when its numbers make one. -/
@@ -145,8 +146,13 @@ def CoreFacts.core? (f : CoreFacts n) : Option (Core n) :=
     some ⟨f.task, h.1, h.2⟩
   else none
 
-/-- The inequalities of `Solves`, and the bound `R`. -/
-def solves (c : Core n) (i : Fin n) (w : Found) (o : Origin) (R : Nat) : Bool :=
+/-- What starts behind task `i` in its busy interval: nothing on an `orderly`
+level, `passCount` on one that works in passes. -/
+def behindCount (f : CoreFacts n) (c : Core n) (i : Fin n) (L : Nat) : Fin n → Nat :=
+  if orderly f (c.task i).level then fun _ => 0 else passCount c i L
+
+/-- The inequalities of `SolvesShared` with the count `X`, and the bound `R`. -/
+def solves (c : Core n) (i : Fin n) (X : Fin n → Nat) (w : Found) (o : Origin) (R : Nat) : Bool :=
   let s q := w.starts.getD q 0
   let f q := w.ends.getD q 0
   let t := c.task i
@@ -154,16 +160,16 @@ def solves (c : Core n) (i : Fin n) (w : Found) (o : Origin) (R : Nat) : Bool :=
   (List.finRange n).all (fun m => !(decide ((c.task m).threshold ≤ t.level ∧
     (t.level < (c.task m).level ∨ t.level = (c.task m).level ∧ t.rank < (c.task m).rank))) ||
     decide ((c.task m).cost ≤ w.blocking)) &&
-  decide (w.blocking + sumOver n (competes c i) (fun m => demand c m w.length) ≤ w.length) &&
+  decide (w.blocking + total X + sumOver n (competes c i) (fun m => demand c m w.length) ≤ w.length) &&
   (List.range (eta t.period t.jitter w.length)).all fun q =>
-    decide (w.blocking + q * t.cost + sumOver n (before c i) (fun m => demand c m (s q + 1)) ≤ s q) &&
+    decide (w.blocking + total X + q * t.cost + sumOver n (before c i) (fun m => demand c m (s q + 1)) ≤ s q) &&
     decide (s q + t.cost +
       sumOver n (preempts c i) (fun m => demand c m (f q) - demand c m (s q + 1)) ≤ f q) &&
     decide (covers o t R q (f q))
 
-theorem solves_iff {c : Core n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
-    (h : solves c i w o R = true) :
-    Solves c i w.blocking w.length (fun q => w.starts.getD q 0) (fun q => w.ends.getD q 0) ∧
+theorem solves_iff {c : Core n} {i : Fin n} {X : Fin n → Nat} {w : Found} {o : Origin} {R : Nat}
+    (h : solves c i X w o R = true) :
+    SolvesShared c i w.blocking X w.length (fun q => w.starts.getD q 0) (fun q => w.ends.getD q 0) ∧
     ∀ q < eta (c.task i).period (c.task i).jitter w.length,
       covers o (c.task i) R q (w.ends.getD q 0) := by
   simp only [solves, Bool.and_eq_true, List.all_eq_true, List.mem_range, List.mem_finRange,
@@ -179,14 +185,17 @@ def answer (f : CoreFacts n) (i : Fin n) (w : Found) (o : Origin) (R : Nat) : An
   | some why => .unanalysable why
   | none => match f.core? with
     | none => .unanalysable .invalid
-    | some c => if solves c i w o R then .bounded else .not_shown
+    | some c => if solves c i (behindCount f c i w.length) w o R then .bounded else .not_shown
 
 /-- The premises about the executor. `rules` is asked of a core that has none
-of the things `excluded` refuses, `in_order` of an `orderly` level. Nothing here proves them; see `Rta/Levels.lean`. -/
+of the things `excluded` refuses, `in_order` of an `orderly` level, and
+`in_passes` of a level with no burst that is not orderly. Nothing here proves
+them; see `Rta/Levels.lean` and `Rta/Passes.lean`. -/
 structure Runs (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop where
   rules : (∀ m, f.budgeted m = some false) → (∀ m, f.suspends m = some false) →
     f.locks = some false → f.tail = some false → Obeys c r
   in_order : ∀ l, orderly f l = true → InRankOrder c r l
+  in_passes : ∀ l, noneOn f.task f.bursts l = true → orderly f l = false → Nonempty (Passes c r l)
 
 /-- **What `bounded` means**: every job of the callback is done within `R` of
 the release the claim counts from, in every run of that core. Assumes `Runs`. -/
@@ -211,16 +220,34 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
         obtain ⟨hsol, hR⟩ := solves_iff hs
         unfold excluded at hex
         (repeat' split at hex) <;> first | (cases hex; done) | skip
-        next h₁ h₂ h₃ h₄ h₅ h₆ =>
+        next h₁ h₂ h₃ h₄ h₅ =>
         refine ⟨c, htask, fun r hr k => ?_⟩
         have hrun := hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
           (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
-        have hord := hr.in_order (c.task i).level (by
-          rw [htask, orderly, Bool.and_eq_true]
-          exact ⟨by simpa using h₅, by simpa using h₆⟩)
-        cases o with
-        | nominal => exact response_from_nominal hrun hord hsol hR k
-        | actual => exact response_from_release hrun hord hsol hR k
+        have hnb : noneOn f.task f.bursts (c.task i).level = true := by
+          rw [htask]
+          simpa using h₅
+        cases hor : orderly f (c.task i).level with
+        | true =>
+          have hX : behindCount f c i w.length = fun _ => 0 := by
+            unfold behindCount
+            rw [hor]
+            rfl
+          rw [hX] at hsol
+          have ho := order_of_rank (L := w.length) hrun (hr.in_order _ hor)
+          cases o with
+          | nominal => exact response_from_nominal_shared hrun ho hsol hR k
+          | actual => exact response_from_release_shared hrun ho hsol hR k
+        | false =>
+          have hX : behindCount f c i w.length = passCount c i w.length := by
+            unfold behindCount
+            rw [hor]
+            rfl
+          rw [hX] at hsol
+          obtain ⟨P⟩ := hr.in_passes _ hnb hor
+          cases o with
+          | nominal => exact response_from_nominal_passes hrun P hsol hR k
+          | actual => exact response_from_release_passes hrun P hsol hR k
       · exact absurd ha (by simp)
 
 /-! ## The example of `Rta/Response.lean`, checked -/
@@ -252,10 +279,16 @@ example : answer facts 1 ⟨3, 10, [5], [7]⟩ .nominal 10 = .not_shown := by de
 /-- Larger numbers than needed pass, with a larger bound. -/
 example : answer facts 1 ⟨4, 12, [7, 9], [10, 12]⟩ .nominal 13 = .bounded := by decide
 
-/-- A callback of the same level that may wait one more pass, here one less
-urgent, leaves the level without an answer. -/
-example : answer { facts with waits := fun i => some (i = 2) } 1 found .nominal 10 =
-    .unanalysable .extra_pass := by decide
+/-- A callback of the same level that may wait one more pass, here task 2, one
+less urgent: task 1 is checked by the count of passes. Task 2 may start once
+more than the 6 competing jobs a busy period of 10 can hold, 3 each, so no
+numbers pass: the count is larger than nano-ros's own. -/
+example : answer { facts with waits := fun i => some (i = 2) } 1 found .nominal 10 = .not_shown := by
+  decide
+/-- Task 2 itself has nothing behind it, so it is checked as before: its one job
+starts by 4, after the jobs ahead of it, and is done by 7. -/
+example : answer { facts with waits := fun i => some (i = 2) } 2 ⟨0, 10, [4], [7]⟩ .nominal 7 =
+    .bounded := by decide
 /-- Not the other levels: task 0 is alone on its own. -/
 example : answer { facts with waits := fun i => some (i = 2) } 0 ⟨0, 1, [0], [1]⟩ .nominal 1 = .bounded := by
   decide
@@ -271,7 +304,8 @@ example : answer { facts with locks := none } 1 found .nominal 10 = .unanalysabl
 /-- The premises can hold: the run of `Rta/Response.lean`. -/
 example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
     fun _ => some false, fun _ => some false, some false, some false⟩ Rta.Example.single r :=
-  ⟨Rta.Example.run, fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l⟩
+  ⟨Rta.Example.run, fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
+    fun l _ ho => by simp [orderly, noneOn] at ho⟩
 
 end ResponseExample
 
