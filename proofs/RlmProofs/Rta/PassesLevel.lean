@@ -256,9 +256,9 @@ theorem order_of_passes_level_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Jo
     Order c r i L (fun m => if B m = true then W m else passCountLevel c i L m) T := by
   refine ⟨P.own i rfl, fun j a b hj hb hbL hbT m => ?_⟩
   by_cases hBm : B m = true
-  · rw [if_pos hBm]
+  · simp only [hBm, ↓reduceIte]
     exact hW j a b hj hb hbL hbT m hBm
-  rw [if_neg hBm]
+  simp only [hBm]
   have hEm : ∀ z w, E z w → z.task ≠ m := fun z w hz hzm => hBm (hzm ▸ hE z w hz)
   subst hj
   by_cases hm : (c.task m).level = (c.task j.task).level ∧ (c.task j.task).rank < (c.task m).rank
@@ -327,9 +327,9 @@ theorem order_of_passes_min_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job 
   have h₁ := o₁.behind j a b hj hb hbL hbT m
   have h₂ := o₂.behind j a b hj hb hbL hbT m
   by_cases hBm : B m = true
-  · simp only [hBm, if_true] at h₁ ⊢
+  · simp only [hBm, ↓reduceIte] at h₁ ⊢
     exact h₁
-  · simp only [hBm, Bool.false_eq_true, if_false] at h₁ h₂ ⊢
+  · simp only [hBm] at h₁ h₂ ⊢
     exact Nat.le_min.mpr ⟨h₁, h₂⟩
 
 /-- **From the nominal release, on a level that works in passes**, with the
