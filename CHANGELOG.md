@@ -6,7 +6,10 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.65 - (unreleased)
+## v0.3.65 - 2026-12-22
+
+GRAMMAR_VERSION moves to 0.3.65 and the workspace version to 0.38.0, for the
+API break below.
 
 - **New rule `outage-zero`** (error). A `max_outage` of zero is refused on a
   subscription created before its node's first spin, when the contract has no
@@ -45,6 +48,24 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
     `reaction_hop_reading_ms` take a `ReactionFacts`. Compute it with
     `NodeDecl::reaction_facts` after the platform file is applied, or with
     `timer_polls` and `silence_is_noticed_by_the_node`.
+
+- **Fix: the reference judge of `lossless` without `max_latency`.** A
+  subscriber that states no `max_latency` has no instant at which a sample is
+  settled, so section 4.3 does not judge it. `judge_trace` gave `violated`
+  for a sample never taken; it now gives `unverified`, as written. A consumer
+  that runs the trace cases sees one new case, and its monitor must report
+  such a subscriber as unverified too.
+- **Conformance:** four new cases, three for `outage-zero` (refused; created
+  after the first spin; with `modes:`) and the one above. The `earliest`
+  fix has no case, because the suite does not derive routes; `derive`'s
+  tests hold it.
+- **Proofs** (no API change): the response-time bound, proved for one core
+  under fixed priority with preemption thresholds, jitter and blocking, and
+  the check `answerAll` that confirms a level's numbers. It covers a level a
+  timer shares, by counting passes, and a level where one dispatch can take
+  several messages, when each such callback responds within strictly less
+  than its period. The guarantees ledger says what each property still
+  lacks.
 
 ## v0.3.64 - 2026-12-21
 
