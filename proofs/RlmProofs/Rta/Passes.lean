@@ -20,6 +20,11 @@ the parameter:
 * a job waiting at the front of a pass is not overtaken in it by one behind
   it, unless its callback has already started a job in that pass (`front`).
 
+`once` and `front` hold before an instant `T` only, and each allows the starts
+an exception `E` names, none by default. `Bursts.lean` names the later
+messages of a burst there, and shows they never start before `T` where every
+callback that may burst responds within less than its period.
+
 From them `order_of_passes` gives the count. Jobs of a less urgent level do not
 start in a busy interval at all (rule 5). For a task `m` of the level:
 * at most one of its jobs starts in the pass the interval begins in;
@@ -155,20 +160,23 @@ def StartsAt (r : CoreRun n) (x : Job n) (u : Nat) : Prop := r.runs u = some x �
 
 /-- **The rules of a level that works in passes**, over a run, with the pass
 of each instant as the parameter. -/
-structure Passes (c : Core n) (r : CoreRun n) (l : Nat) where
+structure Passes (c : Core n) (r : CoreRun n) (l T : Nat)
+    (E : Job n → Nat → Prop := fun _ _ => False) where
   pass : Nat → Nat
   mono : ∀ {t t' : Nat}, t ≤ t' → pass t ≤ pass t'
-  /-- A task of the level starts at most once a pass. -/
-  once : ∀ {x y : Job n} {u v : Nat}, StartsAt r x u → StartsAt r y v →
-    (c.task x.task).level = l → x.task = y.task → x ≠ y → pass u ≠ pass v
-  /-- A callback's jobs start in the order of their index. -/
-  own : ∀ i, (c.task i).level = l → OwnInOrder r i
+  /-- A task of the level starts at most once a pass, before `T`: a second
+  start in a pass is one `E` allows. -/
+  once : ∀ {x y : Job n} {u v : Nat}, StartsAt r x u → StartsAt r y v → u < v → v < T →
+    (c.task x.task).level = l → x.task = y.task → pass u = pass v → E y v
+  /-- A callback's jobs start in the order of their index, before `T`. -/
+  own : ∀ i, (c.task i).level = l → OwnInOrderBefore r i T
   /-- A job waiting at the front of a pass is not overtaken in it by one behind
-  it, unless its callback has already started a job in that pass. -/
-  front : ∀ {x y : Job n} {f u : Nat}, StartsAt r x u → (c.task x.task).level = l → f ≤ u →
+  it, unless its callback has already started a job in that pass, or `E`
+  allows the start. -/
+  front : ∀ {x y : Job n} {f u : Nat}, StartsAt r x u → u < T → (c.task x.task).level = l → f ≤ u →
     pass f = pass u → (∀ t < f, pass t ≠ pass u) → r.pending y f → ¬ r.started y u →
     (∀ z v, StartsAt r z v → z.task = y.task → f ≤ v → v < u → False) →
-    ¬ Behind c y x
+    Behind c y x → E x u
 
 theorem started_after {x : Job n} {v w : Nat} (hv : r.runs v = some x) (hvw : v < w) :
     r.started x w := by
@@ -189,6 +197,15 @@ theorem starts_unique {x : Job n} {u v : Nat} (hu : StartsAt r x u) (hv : Starts
   · exact h
   · exact absurd (after hv.1 h) hu.2
 
+/-- Two jobs of a task of the level start in different passes before `T`. -/
+theorem Passes.once_ne {l T : Nat} (P : Passes c r l T) {x y : Job n} {u v : Nat}
+    (hx : StartsAt r x u) (hy : StartsAt r y v) (hu : u < T) (hv : v < T)
+    (hl : (c.task x.task).level = l) (ht : x.task = y.task) (hne : x ≠ y) : P.pass u ≠ P.pass v := by
+  rcases Nat.lt_trichotomy u v with huv | rfl | hvu
+  · exact fun h => P.once hx hy huv hv hl ht h
+  · exact fun _ => hne (Option.some.inj (hx.1.symm.trans hy.1))
+  · exact fun h => P.once hy hx hvu hu (ht ▸ hl) ht.symm h.symm
+
 /-- A started, unfinished job of the level or a more urgent one keeps any job
 of the level off the CPU. -/
 theorem held_off (h : Obeys c r) {x y : Job n} {u l : Nat} (hx : r.runs u = some x)
@@ -206,7 +223,8 @@ variable {j : Job n} {a b : Nat}
 before a job behind `j` starts in it: one that was waiting at its front, or
 one of the same callback that the pass started first. It was released in the
 interval and is done by then. -/
-theorem front_job {l : Nat} (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j a b)
+theorem front_job {l T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c r j a b)
+    (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {x : Job n} {u : Nat} (hx : StartsAt r x u) (hxb : Behind c j x)
     (hxl : (c.task x.task).level = l) (hub : u < b) (hpass : P.pass a < P.pass u) :
     ∃ s w, a < s ∧ s ≤ u ∧ P.pass s = P.pass u ∧ ¬ Behind c j w ∧ a ≤ r.release w.task w.index ∧
@@ -236,7 +254,7 @@ theorem front_job {l : Nat} (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j 
       done_by hzc (started_after hzv.1 hvu) ?_⟩
     exact Nat.le_trans (h.only_pending z v hzv.1).1 (Nat.le_of_lt hvu)
   · have hstarted : r.started y u := Classical.byContradiction fun hns =>
-      P.front hx hxl hfu hfp hfirst hpend hns
+      P.front hx (by omega) hxl hfu hfp hfirst hpend hns
         (fun z v hzv hzt hfv hvu => hz ⟨z, v, hzv, hzt, hfv, hvu⟩) (Behind.of_competing hy hxb)
     exact ⟨f, y, haf, hfu, hfp, hy, hrel, hpend, done_by hy hstarted (Nat.le_trans hpend.1 hfu)⟩
 
@@ -347,18 +365,19 @@ theorem indices_le_starts {m : Fin n} :
     exact congrArg Job.index this
 
 /-- Two jobs of a task start in different passes. -/
-theorem passes_differ (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j a b)
+theorem passes_differ {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c r j a b) (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} {t t' : Nat}
     (ht : startAt c r j m a b t = true) (ht' : startAt c r j m a b t' = true) (hne : t ≠ t') :
     P.pass t ≠ P.pass t' := by
   obtain ⟨hat, htb, x, hx, hxb, hxm⟩ := cdec.mp ht
   obtain ⟨hat', htb', x', hx', hxb', hxm'⟩ := cdec.mp ht'
-  refine P.once hx hx' ((hb.behind_level h hx hat htb hxb).trans hjl) (hxm.trans hxm'.symm) ?_
+  refine P.once_ne hx hx' (by omega) (by omega) ((hb.behind_level h hx hat htb hxb).trans hjl)
+    (hxm.trans hxm'.symm) ?_
   rintro rfl
   exact hne (starts_unique hx hx')
 
 /-- At most one of them starts in the pass the interval begins in. -/
-theorem first_pass_one (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j a b)
+theorem first_pass_one {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c r j a b) (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} :
     countTo (fun t => startAt c r j m a b t && decide (P.pass t = P.pass a)) b ≤ 1 := by
   have := count_le_of_inj (P := fun t => startAt c r j m a b t && decide (P.pass t = P.pass a))
@@ -366,11 +385,12 @@ theorem first_pass_one (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j a b)
     (fun _ _ _ => ⟨decide_eq_true rfl, Nat.one_pos⟩) (fun t t' _ _ ht ht' _ => by
       simp only [Bool.and_eq_true, decide_eq_true_eq] at ht ht'
       exact Classical.byContradiction fun hne =>
-        passes_differ h P hb hjl ht.1 ht'.1 hne (ht.2.trans ht'.2.symm))
+        passes_differ h P hb hbT hjl ht.1 ht'.1 hne (ht.2.trans ht'.2.symm))
   simpa [countTo_single 0] using this
 
 /-- Each start in a later pass uses up a competing job, which finishes before it. -/
-theorem later_pass_finish (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j a b)
+theorem later_pass_finish {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c r j a b)
+    (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} {t : Nat}
     (ht : (startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) = true) :
     ∃ e, (∃ s, P.pass s = P.pass t ∧ s ≤ e) ∧ e < t ∧ finishAt c r j a b e = true := by
@@ -380,31 +400,32 @@ theorem later_pass_finish (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j a 
   have hxl := (hb.behind_level h hx hat htb hxb).trans hjl
   have hlt : P.pass a < P.pass t := Nat.lt_of_le_of_ne (P.mono hat) (Ne.symm hpa)
   obtain ⟨s, w, has, hsu, hps, hw, hrel, hpend, hdone⟩ :=
-    Busy.front_job h P hb hjl hx hxb hxl htb hlt
+    Busy.front_job h P hb hbT hjl hx hxb hxl htb hlt
   obtain ⟨e, hse, het, hne, hce⟩ := crossing (Q := r.schedule.completed_by w) hpend.2 hdone hsu
   refine ⟨e, ⟨s, hps, hse⟩, het, cdec.mpr ⟨by omega, by omega, w, hw, hrel, by have := hpend.1; omega,
     runs_of_completes hne hce, hce⟩⟩
 
 /-- So starts in later passes are no more than the finishes. -/
-theorem later_passes_le (h : Obeys c r) (P : Passes c r l) (hb : Busy c r j a b)
+theorem later_passes_le {T : Nat} (h : Obeys c r) (P : Passes c r l T) (hb : Busy c r j a b)
+    (hbT : b ≤ T)
     (hjl : (c.task j.task).level = l) {m : Fin n} :
     countTo (fun t => startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) b ≤
       countTo (finishAt c r j a b) b := by
   refine count_le_of_inj (g := fun t => if ht : (startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) = true then
-      Classical.choose (later_pass_finish h P hb hjl ht) else 0) b
+      Classical.choose (later_pass_finish h P hb hbT hjl ht) else 0) b
     (fun t htb ht => ?_) (fun t t' _ _ ht ht' he => ?_)
   · simp only [ht, ↓reduceDIte]
-    obtain ⟨_, het, hf⟩ := Classical.choose_spec (later_pass_finish h P hb hjl ht)
+    obtain ⟨_, het, hf⟩ := Classical.choose_spec (later_pass_finish h P hb hbT hjl ht)
     exact ⟨hf, by omega⟩
   · simp only [ht, ht', ↓reduceDIte] at he
-    obtain ⟨⟨s, hps, hse⟩, het, _⟩ := Classical.choose_spec (later_pass_finish h P hb hjl ht)
-    obtain ⟨⟨s', hps', hse'⟩, het', _⟩ := Classical.choose_spec (later_pass_finish h P hb hjl ht')
+    obtain ⟨⟨s, hps, hse⟩, het, _⟩ := Classical.choose_spec (later_pass_finish h P hb hbT hjl ht)
+    obtain ⟨⟨s', hps', hse'⟩, het', _⟩ := Classical.choose_spec (later_pass_finish h P hb hbT hjl ht')
     rw [he] at hse het
     have hst := (Bool.and_eq_true _ _).mp ht
     have hst' := (Bool.and_eq_true _ _).mp ht'
     apply Classical.byContradiction
     intro hne
-    have hdiff := passes_differ h P hb hjl hst.1 hst'.1 hne
+    have hdiff := passes_differ h P hb hbT hjl hst.1 hst'.1 hne
     rcases Nat.lt_or_gt_of_ne hne with hlt | hlt
     · have h₁ := P.mono (Nat.le_of_lt hlt)
       have h₂ := P.mono (Nat.le_of_lt (Nat.lt_of_le_of_lt hse' het))
@@ -469,9 +490,9 @@ def passCount (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
 behind it on its level starts at most once more than the competing jobs
 released in the interval, and those are at most `eta` of each competing task
 over `L`. -/
-theorem order_of_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level) (L T : Nat) :
-    Order c r i L (passCount c i L) T := by
-  refine ⟨(P.own i rfl).before T, fun j a b hj hb hbL _ m => ?_⟩
+theorem order_of_passes {T : Nat} (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level T)
+    (L : Nat) : Order c r i L (passCount c i L) T := by
+  refine ⟨P.own i rfl, fun j a b hj hb hbL hbT m => ?_⟩
   subst hj
   by_cases hm : (c.task m).level = (c.task j.task).level ∧ (c.task j.task).rank < (c.task m).rank
   rotate_left
@@ -494,8 +515,8 @@ theorem order_of_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).l
       refine Nat.le_trans (cnt_mono _ fun e _ he => ?_) (cnt_or _ _ 0 b)
       rw [Nat.zero_add] at he ⊢
       by_cases hp : P.pass e = P.pass a <;> simp [he, hp]
-    have h₁ := first_pass_one h P hb rfl (m := m)
-    have h₂ := later_passes_le h P hb rfl (m := m)
+    have h₁ := first_pass_one h P hb hbT rfl (m := m)
+    have h₂ := later_passes_le h P hb hbT rfl (m := m)
     have h₃ := finishes_le h (Nat.le_of_lt hab) hbL (j := j)
     have h₄ := indices_le_starts (c := c) (r := r) (j := j) (m := m) (a := a) (b := b)
     omega
@@ -506,20 +527,22 @@ theorem order_of_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).l
 /-- **From the nominal release, on a level that works in passes.** Assumes
 that the executor schedules by rules 1 to 4 and 6 (`Obeys`) and by `Passes`
 inside the task's level. -/
-theorem response_from_nominal_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level)
-    {B L R : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCount c i L) L s f)
+theorem response_from_nominal_passes (h : Obeys c r) {i : Fin n} {k R : Nat}
+    (P : Passes c r (c.task i).level (r.nominal i k + R))
+    {B L : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCount c i L) L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
-      f q + (c.task i).jitter ≤ R + q * (c.task i).period) (k : Nat) :
+      f q + (c.task i).jitter ≤ R + q * (c.task i).period) :
     r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R) :=
-  response_from_nominal_shared h (order_of_passes h P L _) hs hR
+  response_from_nominal_shared h (order_of_passes h P L) hs hR
 
 /-- **From the actual release, on a level that works in passes.** Assumes the
 same. -/
-theorem response_from_release_passes (h : Obeys c r) {i : Fin n} (P : Passes c r (c.task i).level)
-    {B L R : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCount c i L) L s f)
+theorem response_from_release_passes (h : Obeys c r) {i : Fin n} {k R : Nat}
+    (P : Passes c r (c.task i).level (r.release i k + R))
+    {B L : Nat} {s f : Nat → Nat} (hs : SolvesShared c i B (passCount c i L) L s f)
     (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
-      f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) (k : Nat) :
+      f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) :
     r.schedule.completed_by ⟨i, k⟩ (r.release i k + R) :=
-  response_from_release_shared h (order_of_passes h P L _) hs hR
+  response_from_release_shared h (order_of_passes h P L) hs hR
 
 end RlmProofs.Rta
