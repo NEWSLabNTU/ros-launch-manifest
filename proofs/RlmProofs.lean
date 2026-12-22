@@ -39,5 +39,6 @@ import RlmProofs.Rta.Passes
 import RlmProofs.Rta.PassesLevel
 import RlmProofs.Rta.Bursts
 import RlmProofs.Rta.Workload
+import RlmProofs.Rta.OptionCExample
 import RlmProofs.Rta.BurstExample
 import RlmProofs.Check.Response

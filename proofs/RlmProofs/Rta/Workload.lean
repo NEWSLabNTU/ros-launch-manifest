@@ -19,11 +19,11 @@ job of `m` whose due instant `nominal + R` is below the horizon `T₀` is done b
 it (`burst_work`). The window ends by `T₀`, and a job due at or after it can
 run in the window no longer than the window is, which the bound already allows.
 
-The count covers every job of `m` that runs in the window, the one already
-running at its start included, so it is also a bound on `lateBehind`, which
-leaves that one out: a burster's started job is the one running at the start
-of the busy interval, which `one_early_behind` charges, and the two counts do
-not overlap there (`lateBehind_within`).
+The bound allows for every job of `m` that runs in the window, the one
+already running at its start included, so it is also a bound on `lateBehind`,
+which leaves that one out (`lateBehind_within`). A burster's started job is
+the one running at the start of the busy interval, which `one_early_behind`
+charges as well: that job is counted twice, which is conservative.
 -/
 
 namespace RlmProofs.Rta
