@@ -707,7 +707,7 @@ title = "E2E receive: a receiver detects a corrupted, lost, repeated or misroute
 status = "n/a"
 [property.static]
 status = "partial"
-note = "play_launch refuses a hazard that needs protection on an unprotected topic, a repeated data id and an unstated carrier; intra-process delivery, which carries no frame, is not covered. nano-ros takes the companion table of a Rust image from the contract, and refuses a topic with no carrier, the carrier `native`, and a subscriber that requires protection on an unprotected topic. An image built in C or C++, or by the Zephyr system generator, is refused when any node of its model receives or publishes a companion topic, including a node the model deploys on another host."
+note = "play_launch refuses a hazard that needs protection on an unprotected topic, a repeated data id and an unstated carrier; intra-process delivery, which carries no frame, is not covered. nano-ros takes the companion table of a Rust image from the contract, and refuses a topic with no carrier, the carrier `native`, and a subscriber that requires protection on an unprotected topic. An image built in C or C++, or by the Zephyr system generator, is refused when a node placed on that image receives or publishes a companion topic."
 evidence = [
   { repo = "play_launch", kind = "rule", ref = "e2e-required-undeclared" },
   { repo = "play_launch", kind = "rule", ref = "e2e-data-id-duplicate" },
