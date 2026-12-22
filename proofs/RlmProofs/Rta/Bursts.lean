@@ -1,4 +1,4 @@
-import RlmProofs.Rta.Passes
+import RlmProofs.Rta.PassesLevel
 
 /-!
 # A level whose subscriptions take every waiting message in one dispatch
@@ -184,7 +184,7 @@ executor schedules by rules 1 to 4 and 6 (`Obeys`) and, inside level `l`, by
 theorem response_from_nominal_passes_bursts (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
     (P : ∀ T, Passes c r l T (BurstAt r bursts))
     {B L R : Fin n → Nat} {s f : Fin n → Nat → Nat}
-    (hs : ∀ i, (c.task i).level = l → SolvesShared c i (B i) (passCount c i (L i)) (L i) (s i) (f i))
+    (hs : ∀ i, (c.task i).level = l → SolvesShared c i (B i) (passCountMin c i (L i)) (L i) (s i) (f i))
     (hR : ∀ i, (c.task i).level = l → ∀ q < eta (c.task i).period (c.task i).jitter (L i),
       f i q + (c.task i).jitter ≤ R i + q * (c.task i).period)
     (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period) :
@@ -193,6 +193,6 @@ theorem response_from_nominal_passes_bursts (h : Obeys c r) {bursts : Fin n → 
   refine bounded_by_due (fun T => Nonempty (Passes c r l T))
     (fun T hd => ⟨passes_drop h (P T) hbelow hd⟩) (fun x hx ⟨Q⟩ => ?_) ⟨i, k⟩ hi
   subst hx
-  exact response_from_nominal_passes h Q (hs x.task rfl) (hR x.task rfl)
+  exact response_from_nominal_passes_min h Q (hs x.task rfl) (hR x.task rfl)
 
 end RlmProofs.Rta
