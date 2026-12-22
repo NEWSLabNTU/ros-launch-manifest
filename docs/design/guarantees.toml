@@ -719,7 +719,7 @@ evidence = [
 ]
 [property.runtime]
 status = "partial"
-note = "nano-ros checks every companion frame of a protected subscription (length, CRC-32 over header and payload, data id, counter gap or repeat, age), refuses a malformed, failing or misrouted frame so it is never delivered as valid, and hands the callback an integrity status with each sample. In nano-ros's own frames the CRC covers the header as well as the payload; a frame that fails it is delivered with that status, and the callback must not trust it. Only the zenoh backend checks companion frames; Cyclone DDS, XRCE and uORB refuse such a subscription. This is tested on Linux, not yet live on an RTOS target, nor with an image whose table came from a contract. On Linux, play_launch delivers the sample whatever the verdict and the node decides."
+note = "nano-ros checks every companion frame of a protected subscription (length, CRC-32 over header and payload, data id, counter gap or repeat, age), refuses a malformed, failing or misrouted frame so it is never delivered as valid, and hands the callback an integrity status with each sample. It gives the stated verdict on every case of play_launch's companion test vectors, freshness included. In nano-ros's own frames the CRC covers the header as well as the payload; a frame that fails it is delivered with that status, and the callback must not trust it. Only the zenoh backend checks companion frames; Cyclone DDS, XRCE and uORB refuse such a subscription. This is tested on Linux, not yet live on an RTOS target, nor with an image whose table came from a contract. On Linux, play_launch delivers the sample whatever the verdict and the node decides."
 evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "companion::CompanionVerifier" },
   { repo = "nano-ros", kind = "symbol", ref = "companion::parse" },
@@ -728,6 +728,7 @@ evidence = [
   { repo = "nano-ros", kind = "symbol", ref = "safety::SafetyValidator" },
   { repo = "nano-ros", kind = "symbol", ref = "safety::frame_crc" },
   { repo = "nano-ros", kind = "test", ref = "each_version_verifies_its_own_frames" },
+  { repo = "nano-ros", kind = "test", ref = "every_vector_case_gives_its_stated_verdict" },
   { repo = "nano-ros", kind = "test", ref = "a_companion_subscription_delivers_valid_frames_and_reports_the_rest_in_order" },
   { repo = "nano-ros", kind = "test", ref = "a_companion_subscription_through_the_c_vtable_unwraps_its_frames" },
   { repo = "nano-ros", kind = "test", ref = "an_injected_e2e_fault_is_reported_by_the_subscriber" },
