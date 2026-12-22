@@ -53,7 +53,7 @@ variable {j : Job n} {a b : Nat} {l : Nat}
 
 /-- **Each start behind `j` in a later pass is tied to a job of `j`'s level**,
 in that pass: one released by the start, or one that finishes before it. -/
-theorem level_event {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b)
+theorem level_event {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) (hb : Busy c r j a b)
     (hbT : b ≤ T) (hjl : (c.task j.task).level = l) {x : Job n} {u : Nat} (hx : StartsAt r x u)
     (hxb : Behind c j x) (hxl : (c.task x.task).level = l) (hau : a ≤ u) (hub : u < b)
     (hpass : P.pass a < P.pass u) (hE : ∀ z w, E z w → z.task ≠ x.task) :
@@ -87,13 +87,15 @@ theorem level_event {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : 
       ⟨by omega, by omega, w, hw, hwl.trans hjl.symm, hrel, by omega, hre, hce⟩⟩⟩
   by_cases hsame : ∃ y : Job n, ¬ Behind c j y ∧ (c.task y.task).level = l ∧ r.pending y f
   · obtain ⟨y, hy, hyl, hpend⟩ := hsame
-    by_cases hz : ∃ z v, StartsAt r z v ∧ z.task = y.task ∧ f ≤ v ∧ v < u
+    by_cases hz : ∃ z v, StartsAt r z v ∧ slot z.task = slot y.task ∧ f ≤ v ∧ v < u
     · obtain ⟨z, v, hzv, hzt, hfv, hvu⟩ := hz
+      obtain ⟨hzl', hzr⟩ := P.slot_same hzt
       have hzc : ¬ Behind c j z := by
         unfold Behind at hy ⊢
-        rw [hzt]
+        dsimp only at hy ⊢
+        rw [hzl', hzr]
         exact hy
-      have hzl : (c.task z.task).level = l := hzt ▸ hyl
+      have hzl : (c.task z.task).level = l := hzl'.trans hyl
       have hzp := h.only_pending z v hzv.1
       exact fin_of hzc hzl hfv (Nat.le_of_lt hvu) hzp
         (done_by hzc (started_after hzv.1 hvu) (Nat.le_trans hzp.1 (Nat.le_of_lt hvu)))
@@ -128,7 +130,7 @@ theorem countTo_interleave (R1 R0 : Nat → Bool) : ∀ N,
     omega
 
 /-- So starts in later passes are no more than those releases and finishes. -/
-theorem later_passes_le_level {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} (P : Passes c r l T E) (hb : Busy c r j a b)
+theorem later_passes_le_level {T : Nat} (h : Obeys c r) {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : Passes c r l T E slot) (hb : Busy c r j a b)
     (hbT : b ≤ T) (hjl : (c.task j.task).level = l) {m : Fin n} (hE : ∀ z w, E z w → z.task ≠ m) :
     countTo (fun t => startAt c r j m a b t && decide (P.pass t ≠ P.pass a)) b ≤
       countTo (finSame c r j a b) b + countTo (relSame c r j a b) b := by
@@ -249,7 +251,7 @@ def passCountLevel (c : Core n) (i : Fin n) (L : Nat) (m : Fin n) : Nat :=
 /-- **What passes give `Order`, by `i`'s level**, a task `B` marks counted by
 `W` (`order_of_passes_with`). -/
 theorem order_of_passes_level_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job n → Nat → Prop}
-    (P : Passes c r (c.task i).level T E) (L : Nat) (B : Fin n → Bool)
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level T E slot) (L : Nat) (B : Fin n → Bool)
     (hE : ∀ y v, E y v → B y.task = true) (W : Fin n → Nat)
     (hW : ∀ (j : Job n) a b, j.task = i → Busy c r j a b → b ≤ a + L → b ≤ T →
       ∀ m, B m = true → cnt (lateBehind c r j a m) a (b - a) ≤ W m) :
@@ -316,7 +318,7 @@ counted by `W` (nano-ros #7464, #7528). The count needs `once` and `front` only
 for the task it counts, so a level whose subscriptions run several messages in
 one pass (option C) keeps it for every other task. -/
 theorem order_of_passes_min_with {T : Nat} (h : Obeys c r) {i : Fin n} {E : Job n → Nat → Prop}
-    (P : Passes c r (c.task i).level T E) (L : Nat) (B : Fin n → Bool)
+    {slot : Fin n → Nat} (P : Passes c r (c.task i).level T E slot) (L : Nat) (B : Fin n → Bool)
     (hE : ∀ y v, E y v → B y.task = true) (W : Fin n → Nat)
     (hW : ∀ (j : Job n) a b, j.task = i → Busy c r j a b → b ≤ a + L → b ≤ T →
       ∀ m, B m = true → cnt (lateBehind c r j a m) a (b - a) ≤ W m) :
