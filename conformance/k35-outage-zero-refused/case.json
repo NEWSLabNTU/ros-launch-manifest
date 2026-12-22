@@ -1,0 +1,2 @@
+{ "register": "K35", "rules": ["outage-zero"],
+  "expect": [{"rule": "outage-zero", "path": "nodes.s.sub.in.max_outage"}] }

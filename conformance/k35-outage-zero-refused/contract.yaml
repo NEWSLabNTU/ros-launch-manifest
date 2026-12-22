@@ -1,0 +1,12 @@
+# Register K35 (since v0.3.65): a `max_outage` of zero cannot be met by any
+# run on a topic the contract promises is sent. Two on-time takes are always
+# some time apart, whatever the target's discovery allowance (`outage-zero`).
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 0ms } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

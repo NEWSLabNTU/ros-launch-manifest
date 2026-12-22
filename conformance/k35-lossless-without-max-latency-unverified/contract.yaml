@@ -1,0 +1,13 @@
+# Register K35, run time: a subscriber of a `lossless` topic that states no
+# `max_latency` has no instant at which a sample is settled, so it is not
+# judged (`lossless-unverified`), even with sample 3 never taken.
+links:
+  ser: { max_transport: 5ms, loss: { max: 1, in: 20 } }
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s: { sub: { in: { link: ser } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], lossless: true }

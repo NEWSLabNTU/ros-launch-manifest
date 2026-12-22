@@ -731,6 +731,9 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
                 Verdict::Holds
             }
         }
+        // A subscriber with no `max_latency` has no instant at which a sample
+        // is settled, so it is not judged (`lossless-unverified`, 4.3).
+        TraceCheck::Lossless(t) if t.max_latency_ms.is_none() => Verdict::Unverified,
         TraceCheck::Lossless(t) => {
             // A sample published inside the discovery allowance (from the
             // subscription's creation at 0) may precede the match, so it is

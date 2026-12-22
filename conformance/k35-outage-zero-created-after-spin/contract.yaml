@@ -1,0 +1,12 @@
+# Register K35 (since v0.3.65): `outage-zero` judges only a subscription
+# created before its node's first spin. One created later may never be
+# created, so its zero bound is not judged.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s:
+    sub: { in: { max_latency: 10ms, max_outage: 0ms, created: deferred } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }
