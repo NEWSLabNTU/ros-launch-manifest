@@ -25,10 +25,11 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 * on its own level only: a callback that shares the level and can run for
   several messages in one dispatch (nano-ros #7449). A burst holds up a more
   urgent callback for as long as it lasts, and a pass then starts several jobs
-  of one callback, which `Rta/Passes.lean` does not allow. `answerAll`, which
+  of one callback, which `Passes` allows only as its exception. `answerAll`, which
   reads every task's numbers at once, judges such a level after all when each
   callback that may burst responds within strictly less than its period
-  (`Rta/Bursts.lean`), unless a callback of it can also wait one more pass.
+  (`Rta/Bursts.lean`); where a callback of it can also wait one more pass, by
+  the pass count, with the same condition (`response_from_nominal_passes_bursts`).
 
 **A level where a callback waits one more pass** (nano-ros #7428) breaks rank
 order, so its callbacks are checked by the bound that counts passes
@@ -199,7 +200,8 @@ structure Runs (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop where
   rules : (∀ m, f.budgeted m = some false) → (∀ m, f.suspends m = some false) →
     f.locks = some false → f.tail = some false → Obeys c r
   in_order : ∀ l, orderly f l = true → InRankOrder c r l
-  in_passes : ∀ l, noneOn f.task f.bursts l = true → orderly f l = false → Nonempty (Passes c r l)
+  in_passes : ∀ l, noneOn f.task f.bursts l = true → orderly f l = false →
+    ∀ T, Nonempty (Passes c r l T)
 
 /-- **What `bounded` means**: every job of the callback is done within `R` of
 the release the claim counts from, in every run of that core. Assumes `Runs`. -/
@@ -248,10 +250,13 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
             rw [hor]
             rfl
           rw [hX] at hsol
-          obtain ⟨P⟩ := hr.in_passes _ hnb hor
           cases o with
-          | nominal => exact response_from_nominal_passes hrun P hsol hR k
-          | actual => exact response_from_release_passes hrun P hsol hR k
+          | nominal =>
+            obtain ⟨P⟩ := hr.in_passes _ hnb hor (r.nominal i k + R)
+            exact response_from_nominal_passes hrun P hsol hR
+          | actual =>
+            obtain ⟨P⟩ := hr.in_passes _ hnb hor (r.release i k + R)
+            exact response_from_release_passes hrun P hsol hR
       · exact absurd ha (by simp)
 
 /-! ## The check over a whole core
@@ -266,22 +271,26 @@ not to. -/
 def maybeBursts (f : CoreFacts n) (m : Fin n) : Bool := f.bursts m != some false
 
 /-- Why task `i` cannot be judged by `answerAll`: as `excluded`, but a level
-with a burst is judged, unless a callback of it can also wait one more pass. -/
-def excludedAll (f : CoreFacts n) (i : Fin n) : Option Why :=
+with a burst is judged. -/
+def excludedAll (f : CoreFacts n) (_i : Fin n) : Option Why :=
   if ¬ ∀ m, f.budgeted m = some false then some .budget
   else if ¬ ∀ m, f.suspends m = some false then some .suspension
   else if f.locks ≠ some false then some .lock
   else if f.tail ≠ some false then some .tail
-  else if noneOn f.task f.bursts (f.task i).level = false ∧
-      noneOn f.task f.waits (f.task i).level = false then some .burst
   else none
+
+/-- What may start behind a job of task `m` on a level with a burst: nothing
+where no callback of the level waits one more pass, and the pass count where
+one does. -/
+def burstCount (f : CoreFacts n) (c : Core n) (m : Fin n) (L : Nat) : Fin n → Nat :=
+  if noneOn f.task f.waits (c.task m).level then fun _ => 0 else passCount c m L
 
 /-- On a level `l` with a burst: every task of it passes from the nominal
 release, and every one that may burst responds within less than its period. -/
 def burstLevelPasses (c : Core n) (f : CoreFacts n) (w : Fin n → Found) (R : Fin n → Nat)
     (l : Nat) : Bool :=
   (List.finRange n).all fun m => !(decide ((c.task m).level = l)) ||
-    (solves c m (fun _ => 0) (w m) .nominal (R m) &&
+    (solves c m (burstCount f c m (w m).length) (w m) .nominal (R m) &&
       (!(maybeBursts f m) || decide (R m < (c.task m).period)))
 
 /-- **The check of every task's claim**, `R m` from the release `o` names. On
@@ -298,11 +307,14 @@ def answerAll (f : CoreFacts n) (w : Fin n → Found) (o : Origin) (R : Fin n �
         if solves c i (behindCount f c i (w i).length) (w i) o (R i) then .bounded else .not_shown
       else if burstLevelPasses c f w R (f.task i).level then .bounded else .not_shown
 
-/-- The premises of `answerAll`: those of `answer`, and on a level with a burst
-and no callback that waits, rank order except as a burst allows. -/
+/-- The premises of `answerAll`: those of `answer`, and on a level with a
+burst, rank order except as a burst allows where no callback of it waits one
+more pass, and the pass rules except as a burst allows where one does. -/
 structure RunsAll (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop extends Runs f c r where
   in_bursts : ∀ l, noneOn f.task f.bursts l = false → noneOn f.task f.waits l = true →
     RankOrderUnlessBurst c r (maybeBursts f) l
+  in_burst_passes : ∀ l, noneOn f.task f.bursts l = false → noneOn f.task f.waits l = false →
+    ∀ T, Nonempty (Passes c r l T (BurstAt r (maybeBursts f)))
 
 theorem excluded_of_all {f : CoreFacts n} {i : Fin n} (h : excludedAll f i = none)
     (hb : noneOn f.task f.bursts (f.task i).level = true) : excluded f i = none := by
@@ -343,40 +355,57 @@ theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R 
         split at ha
         · next hpass =>
           refine ⟨c, htask, fun r hr k => ?_⟩
-          have hwaits : noneOn f.task f.waits (f.task i).level = true := by
-            unfold excludedAll at hex
-            (repeat' split at hex) <;> first | (cases hex; done) | skip
-            next h₁ h₂ h₃ h₄ h₅ =>
-            simp only [Bool.not_eq_true] at hnb
-            simpa [hnb] using h₅
           -- the executor's rules, from what `excludedAll` let through
           have hrun : Obeys c r := by
             unfold excludedAll at hex
             (repeat' split at hex) <;> first | (cases hex; done) | skip
-            next h₁ h₂ h₃ h₄ _ =>
+            next h₁ h₂ h₃ h₄ =>
             exact hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
               (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
           have hlev : ∀ m, (c.task m).level = (c.task i).level →
-              solves c m (fun _ => 0) (w m) .nominal (R m) = true ∧
+              solves c m (burstCount f c m (w m).length) (w m) .nominal (R m) = true ∧
                 (maybeBursts f m = true → R m < (c.task m).period) := fun m hm => by
             unfold burstLevelPasses at hpass
             have := List.all_eq_true.mp hpass m (List.mem_finRange m)
             rw [htask] at hm
             simp only [htask, hm, decide_true, Bool.not_true, Bool.false_or, Bool.and_eq_true,
               Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at this
-            refine ⟨this.1, fun hb => ?_⟩
+            refine ⟨by simpa [htask] using this.1, fun hb => ?_⟩
             rcases this.2 with h | h
             · rw [hb] at h
               exact absurd h (by decide)
             · simpa [htask] using h
-          have hrub := hr.in_bursts (c.task i).level (by rw [htask]; simpa using hnb)
-            (by rw [htask]; exact hwaits)
-          have hall := Rta.response_from_nominal_bursts hrun hrub
-            (B := fun m => (w m).blocking) (L := fun m => (w m).length)
-            (s := fun m q => (w m).starts.getD q 0) (f := fun m q => (w m).ends.getD q 0)
-            (fun m hm => (solves_iff (hlev m hm).1).1)
-            (fun m hm q hq => (solves_iff (hlev m hm).1).2 q hq)
-            (fun m hm hb => (hlev m hm).2 hb) i k rfl
+          have hbelow : ∀ m, (c.task m).level = (c.task i).level → maybeBursts f m = true →
+              R m < (c.task m).period := fun m hm hb => (hlev m hm).2 hb
+          have hbl : noneOn f.task f.bursts (c.task i).level = false := by
+            rw [htask]
+            simpa using hnb
+          have hall : r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R i) := by
+            by_cases hwaits : noneOn f.task f.waits (c.task i).level = true
+            · have hcount : ∀ m, (c.task m).level = (c.task i).level →
+                  burstCount f c m (w m).length = fun _ => 0 := fun m hm => by
+                unfold burstCount
+                rw [hm]
+                simp [hwaits]
+              have hrub := hr.in_bursts (c.task i).level hbl hwaits
+              exact Rta.response_from_nominal_bursts hrun hrub
+                (B := fun m => (w m).blocking) (L := fun m => (w m).length)
+                (s := fun m q => (w m).starts.getD q 0) (f := fun m q => (w m).ends.getD q 0)
+                (fun m hm => hcount m hm ▸ (solves_iff (hlev m hm).1).1)
+                (fun m hm q hq => (solves_iff (hlev m hm).1).2 q hq)
+                hbelow i k rfl
+            · have hcount : ∀ m, (c.task m).level = (c.task i).level →
+                  burstCount f c m (w m).length = passCount c m (w m).length := fun m hm => by
+                unfold burstCount
+                rw [hm]
+                simp [hwaits]
+              have hP := hr.in_burst_passes (c.task i).level hbl (by simpa using hwaits)
+              exact Rta.response_from_nominal_passes_bursts hrun (fun T => Classical.choice (hP T))
+                (B := fun m => (w m).blocking) (L := fun m => (w m).length)
+                (s := fun m q => (w m).starts.getD q 0) (f := fun m q => (w m).ends.getD q 0)
+                (fun m hm => hcount m hm ▸ (solves_iff (hlev m hm).1).1)
+                (fun m hm q hq => (solves_iff (hlev m hm).1).2 q hq)
+                hbelow i k rfl
           cases o with
           | nominal => exact hall
           | actual =>
@@ -447,10 +476,12 @@ example : answerAll { facts with bursts := fun i => some (i = 2) } foundAll .nom
 next arrives lets the same dispatch take that one too. -/
 example : answerAll { facts with bursts := fun i => some (i = 2) } foundAll .nominal
     (fun i => if i = 1 then 10 else if i = 2 then 20 else 1) 1 = .not_shown := by decide
-/-- With a callback of the level that also waits one more pass, still no answer. -/
+/-- With a callback of the level that also waits one more pass, it is judged by
+the pass count, which on this core is too large for these numbers of task 1,
+as it is for `answer`. -/
 example : answerAll { facts with bursts := fun i => some (i = 2), waits := fun i => some (i = 1) }
     foundAll .nominal (fun i => if i = 1 then 10 else if i = 2 then 7 else 1) 1 =
-    .unanalysable .burst := by decide
+    .not_shown := by decide
 
 /-- The premises can hold: the run of `Rta/Response.lean`. -/
 example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
@@ -462,7 +493,8 @@ example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, 
 example : ∃ r, RunsAll (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
     fun _ => some false, fun _ => some false, some false, some false⟩ Rta.Example.single r :=
   ⟨Rta.Example.run, ⟨fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
-    fun l _ ho => by simp [orderly, noneOn] at ho⟩, fun l hb _ => by simp [noneOn] at hb⟩
+    fun l _ ho => by simp [orderly, noneOn] at ho⟩, fun l hb _ => by simp [noneOn] at hb,
+    fun l hb _ => by simp [noneOn] at hb⟩
 
 end ResponseExample
 
