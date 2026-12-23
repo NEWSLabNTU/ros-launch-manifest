@@ -86,8 +86,9 @@ unit-free. A negative or fractional number is a decode error.
 `answerAll` reads every task's `Found` and `R` (`Fin n → Found`); a case that
 omits one is a decode error, never a default. The claims are the producer's final
 fixed point: `answerAll` checks the set it is given and searches no further,
-so a set from an earlier round of a producer's iteration is a producer bug the
-checker reports as `not_shown`, not something it repairs.
+so a set from an earlier round of a producer's iteration is a producer bug.
+The checker repairs nothing: such a set is answered by the inequalities as
+written, which it will usually fail (`not_shown`).
 
 ## Output
 
