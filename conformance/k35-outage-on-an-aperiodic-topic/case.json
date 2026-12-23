@@ -1,3 +1,3 @@
 { "register": "K35",
   "rules": ["outage-aperiodic"],
-  "expect": [{"rule": "outage-aperiodic", "path": "nodes.s.sub.in.max_outage"}] }
+  "expect": [{"rule": "outage-aperiodic", "path": "nodes.s.sub.in.max_outage", "severity": "error", "kind": "design misfit"}] }

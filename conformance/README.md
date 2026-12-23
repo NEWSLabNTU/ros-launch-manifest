@@ -2,7 +2,12 @@
 
 contract-semantics.md section 5.2: one directory per case, each holding a
 `contract.yaml` and a `case.json` that names the register entry, the rules it
-judges and the findings they must produce. `check::conformance::run_all()`
+judges and the findings they must produce, each by rule and path. A finding
+may also state its `severity` (`error`, `warning`, `info`) and, for a
+run-based rule, its `kind` (`infeasible`, `design misfit` or `unverified`,
+proof-plan.md C2 and C3); each is compared only where the case states it.
+A realizer that maps these rules onto its own diagnostics must give the same
+severity and kind. `check::conformance::run_all()`
 runs them; rlm's tests do, and so do play_launch's and nano-ros's at the tag
 they pin. A change that alters a verdict changes a case here in the same
 commit.

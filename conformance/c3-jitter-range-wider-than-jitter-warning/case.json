@@ -1,0 +1,3 @@
+{ "register": "C3",
+  "rules": ["jitter-range"],
+  "expect": [{"rule": "jitter-range", "path": "nodes.n.paths.p.max_jitter", "severity": "warning"}] }

@@ -1,0 +1,8 @@
+# Proof plan C3: the path's latency range 4..20ms is wider than its 5ms
+# max_jitter, but a run whose latencies all fall in 15..20ms meets
+# min_latency, max_latency and max_jitter together. A warning, not a refusal.
+nodes:
+  n:
+    pub: { o: {} }
+    paths:
+      p: { output: [o], max_latency: 20ms, min_latency: 4ms, max_jitter: 5ms }

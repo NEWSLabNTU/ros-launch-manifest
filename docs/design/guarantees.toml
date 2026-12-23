@@ -383,7 +383,7 @@ title = "Lossless delivery"
 status = "planned"
 [property.static]
 status = "partial"
-note = "Lossless over a link with no loss bound is refused; the retransmission bound is not derived."
+note = "Lossless over a link with no loss bound is reported unverified, not refused; the retransmission bound is not derived."
 evidence = [
   { repo = "rlm", kind = "rule", ref = "lossless-unbounded-link" },
 ]
@@ -475,7 +475,7 @@ title = "Clock drift, timer jitter and tick granularity"
 status = "planned"
 [property.static]
 status = "partial"
-note = "nano-ros charges one tick of release jitter and reports unstated timer jitter as a gap; jitter ranges are checked; play_launch warns when a chain's max_jitter is below the sampling jitter its route carries, a necessary condition only. Clock drift has no rate model."
+note = "nano-ros charges one tick of release jitter and reports unstated timer jitter as a gap; jitter ranges are checked: a floor above the ceiling is refused, and a range wider than max_jitter is a warning, since a run can still meet all three; play_launch warns when a chain's max_jitter is below the sampling jitter its route carries, a necessary condition only. Clock drift has no rate model."
 evidence = [
   { repo = "rlm", kind = "rule", ref = "jitter-range" },
   { repo = "play_launch", kind = "rule", ref = "jitter-feasibility" },

@@ -1,0 +1,3 @@
+{ "register": "C3",
+  "rules": ["outage-aperiodic"],
+  "expect": [{"rule": "outage-aperiodic", "path": "nodes.s.sub.in.max_outage", "severity": "warning", "kind": "unverified"}] }
