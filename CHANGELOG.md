@@ -6,8 +6,23 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## Unreleased
+## v0.3.67 (unreleased)
 
+- **New rule `outage-below-take-period`** (error, K50, autoware-contract
+  #161). A `max_outage` on a `sampled: true` subscription is refused when it
+  is shorter than the longest gap its readers' takes must leave: a polled
+  cache is taken only when a path that reads it runs (`reads:`, else the
+  node's timer paths, the same `paths_reading` every consumer uses), and
+  timer readers of periods P_i leave some gap of at least 1 / Σ(1/P_i), their
+  mean. Judged only where every take is a reader's and every reader has a
+  period, in a contract with no `modes:`, on a topic the contract says is
+  sent; otherwise silent. Release jitter is left out of the error; with one
+  reader, a `max_outage` under its period plus its stated jitter is a
+  warning, `outage-within-take-jitter`. Autoware's planners stated a data-age
+  requirement as `max_outage` 90ms on caches read at 10 Hz; the requirement
+  belongs in `max_publish_age`.
+- **Conformance:** two cases, one reader refused, and two offset readers not
+  refused at the same bound (the readers' rates add up).
 - **The model carries a link's clock offset** (play_launch #99).
   `LinkContract::clock_offset_ms` is the resolve target's ε for the link
   (`measured.<target>.clock_offset.<link>`), so a realizer judging

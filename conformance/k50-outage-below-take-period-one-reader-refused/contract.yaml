@@ -1,0 +1,16 @@
+# Register K50 (proposed): a polled cache is taken only when a path that
+# reads it runs. One 10 Hz reader takes it every 100ms, so a `max_outage`
+# of 90ms cannot be met by any run (`outage-below-take-period`). Where the
+# requirement is the data's age at use, it is `max_publish_age`.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 50Hz } }, output: [out] }
+  s:
+    sub: { in: { sampled: true, max_outage: 90ms } }
+    pub: { cmd: {} }
+    paths:
+      plan: { trigger: { timer: { rate: 10Hz } }, output: [cmd] }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

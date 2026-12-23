@@ -3213,6 +3213,7 @@ second table.
 | 31 | `sampled-unread` (v0.3.50) | A `sampled: true` subscription that no path `reads:`, on a node with paths but no timer path: a route through it reaches no path | Warning |
 | 32 | `outages-unproven` (v0.3.55) | An `outages`: monitored at run time, not proven without a link outage-frequency model | Info |
 | 33 | `outage-zero` (v0.3.65) | A `max_outage` of zero on a topic this contract's publishers promise to send, in a contract with no `modes:`: two samples are always some time apart, so no run can meet it | Error |
+| 34 | `outage-below-take-period` (v0.3.67) | A `max_outage` on a sampled subscription below the shortest longest-gap its timer readers allow, 1 / Σ(1/P_i), where every take is a reader's: no run can meet it. One reader whose stated jitter could stretch a gap past it is a warning, `outage-within-take-jitter`. The data's age at use is `max_publish_age` | Error |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer
@@ -3259,6 +3260,7 @@ that event chain is retracted from the tally.
 
 **Loss checking** (since v0.3.48) is split between static and runtime:
 - **Static**: `link-exceeds-latency`, `outage-aperiodic`, `outage-zero`,
+  `outage-below-take-period`,
   `lossless-unbounded-link` and the composition of outages along an
   event chain (`outage-tightness`). `availability` is reported as
   monitored, not proven.
