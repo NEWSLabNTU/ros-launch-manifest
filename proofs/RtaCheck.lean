@@ -120,6 +120,8 @@ def check (line : String) : Decode (Json × Array Json) := do
     let p := s!"claims[{k}]."
     let t ← nat cs[k] p "task"
     if ht : t < n then
+      if claims.any (·.1.val == t) then
+        throw s!"claims[{k}].task: task {t} already has a claim"
       claims := claims.push (⟨t, ht⟩, ← nat cs[k] p "R", ← found cs[k] p)
     else throw s!"claims[{k}].task: {t} is not < {n}"
   let line (i : Fin n) (a : Answer) : Json :=

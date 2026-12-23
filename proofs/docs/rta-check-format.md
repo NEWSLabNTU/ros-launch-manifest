@@ -78,6 +78,9 @@ unit-free. A negative or fractional number is a decode error.
 | `claims[k].R` | `R` | |
 | `claims[k].found.blocking`, `length`, `starts`, `ends` | `Found` | `starts`/`ends` as lists, missing entries read as 0 as in Lean |
 
+A case holds **at most one claim per task**, in either mode; a second claim
+for a task is a decode error, since the answers are joined on `(id, task)`.
+
 `"check": "answerAll"` needs a claim for **every** task of the core, since
 `answerAll` reads every task's `Found` and `R` (`Fin n → Found`); a case that
 omits one is a decode error, never a default.
