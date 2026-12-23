@@ -272,3 +272,49 @@ fn bake_strings_keep_a_float_a_float() {
         "a,b"
     );
 }
+
+/// A global (`SetParameter`) is positional like any source: it reaches the
+/// node ahead of the node's own `<param>`, which overrides it, and a bake
+/// reads its value as it reads an inline one.
+#[test]
+fn a_global_folds_in_place_and_a_later_param_overrides_it() {
+    let n = NodeInstance {
+        param_sources: vec![
+            ParamSource::Global {
+                name: "wheel_radius".into(),
+                value: ParamValue::Float(0.39),
+            },
+            ParamSource::Global {
+                name: "vehicle_length".into(),
+                value: ParamValue::Float(4.8),
+            },
+            ParamSource::Inline {
+                name: "vehicle_length".into(),
+                value: ParamValue::Float(5.0),
+            },
+        ],
+        ..Default::default()
+    };
+    let p = n.resolved_params("/sensing/monitor");
+    assert_eq!(p.get("wheel_radius"), Some(&ParamValue::Float(0.39)));
+    assert_eq!(p.get("vehicle_length"), Some(&ParamValue::Float(5.0)));
+}
+
+/// `kind: global` round-trips, and keeps its place in the list.
+#[test]
+fn a_global_round_trips_as_its_own_kind() {
+    let srcs = vec![
+        ParamSource::Global {
+            name: "use_sim_time".into(),
+            value: ParamValue::Bool(true),
+        },
+        ParamSource::Inline {
+            name: "rate".into(),
+            value: ParamValue::Int(10),
+        },
+    ];
+    let text = serde_yaml_ng::to_string(&srcs).unwrap();
+    assert!(text.contains("kind: global"), "{text}");
+    let back: Vec<ParamSource> = serde_yaml_ng::from_str(&text).unwrap();
+    assert_eq!(back, srcs);
+}

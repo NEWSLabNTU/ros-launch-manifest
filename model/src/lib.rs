@@ -62,7 +62,14 @@ use serde::{Deserialize, Serialize};
 ///   (serde aliases). A response check's `drop_mps`, the copy of
 ///   `decrease` kept for readers before v0.3.25, is gone: a model carrying
 ///   it is read with its value as `decrease` when it states none.
-pub const SCHEMA_VERSION: u32 = 6;
+/// - **7** (v0.3.66): a global parameter (`SetParameter`,
+///   `<set_parameter>`) is [`ParamSource::Global`], no longer
+///   [`ParamSource::Inline`], so a reader can tell a broadcast to every node
+///   in scope from a node's own `<param>`. Same place in `param_sources`,
+///   same value to a bake. An older model's globals still load, as `Inline`
+///   heads, which is what they were; a reader older than this one refuses a
+///   version-7 model by the version rather than failing on `kind: global`.
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// Errors loading or saving a model.
 #[derive(Debug, thiserror::Error)]
@@ -139,7 +146,7 @@ impl SystemModel {
         for inst in self.structure.nodes.values_mut() {
             inst.params.values_mut().for_each(upgrade);
             for src in &mut inst.param_sources {
-                if let ParamSource::Inline { value, .. } = src {
+                if let ParamSource::Inline { value, .. } | ParamSource::Global { value, .. } = src {
                     upgrade(value);
                 }
             }
@@ -830,9 +837,17 @@ impl ParamValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ParamSource {
-    /// An inline `<param name= value=/>`, or a global param — globals occupy
-    /// the HEAD of the list, mirroring ROS applying them before the node's own.
+    /// A node's own inline `<param name= value=/>`, addressed to it by its
+    /// place in the launch file. In a model before schema 7 a global
+    /// parameter was written as `Inline` too.
     Inline { name: String, value: ParamValue },
+    /// A global parameter (`SetParameter` / `<set_parameter>`): a broadcast to
+    /// every node in its scope, each of which reads the subset it declares, as
+    /// a `/**` file key is. Positional like every source, with launch_ros's
+    /// semantics: a node gets the globals executed before it, so they sit
+    /// ahead of the node's own sources, and a later `<param>` overrides one.
+    /// A bake applies it exactly as [`Self::Inline`].
+    Global { name: String, value: ParamValue },
     /// A `<param from=/>` file: the resolved YAML CONTENT, same shape as the
     /// entries of [`NodeInstance::params_files`].
     File { content: String },
@@ -869,7 +884,7 @@ impl NodeInstance {
         if !self.param_sources.is_empty() {
             for src in &self.param_sources {
                 match src {
-                    ParamSource::Inline { name, value } => {
+                    ParamSource::Inline { name, value } | ParamSource::Global { name, value } => {
                         out.insert(name.clone(), value.clone());
                     }
                     ParamSource::File { content } => {
@@ -3347,6 +3362,31 @@ mod tests {
         let none: HazardContract = serde_yaml_ng::from_str("ftti_ms: 5.0\n").unwrap();
         assert!(none.on.is_empty());
         assert!(!serde_yaml_ng::to_string(&none).unwrap().contains("on:"));
+    }
+
+    /// A schema-6 model wrote a global as an `Inline` head. It still loads,
+    /// read as `Inline`, which is what it was.
+    #[test]
+    fn a_schema_6_model_keeps_its_globals_as_inline() {
+        let mut m = SystemModel::default();
+        m.meta.version = 6;
+        m.structure.nodes.insert(
+            "/n".into(),
+            NodeInstance {
+                param_sources: vec![ParamSource::Inline {
+                    name: "use_sim_time".into(),
+                    value: ParamValue::Bool(true),
+                }],
+                ..Default::default()
+            },
+        );
+        let text = m.to_yaml_string().unwrap();
+        let back = SystemModel::from_yaml_str(&text).unwrap();
+        assert_eq!(back.meta.version, SCHEMA_VERSION);
+        assert!(matches!(
+            back.structure.nodes["/n"].param_sources[..],
+            [ParamSource::Inline { .. }]
+        ));
     }
 
     #[test]
