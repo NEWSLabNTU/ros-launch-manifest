@@ -59,7 +59,11 @@ goes in `producer`.
 Each field mirrors the Lean structure of the same name. A field the Lean
 `Option` makes optional may be **absent or `null`**, which means *not
 stated*; the checker then answers `unanalysable`, as `CoreFacts` documents.
-`false` and absent are different answers. All numbers are natural numbers in
+`false` and absent are different answers. A producer that cannot state a fact
+leaves it out, or refuses the case, and never writes a guess: nano-ros maps a
+task with no priority level (`Priority::Default`) to `unanalysable` before it
+builds `CoreFacts`, and play_launch refuses a core whose callbacks it cannot
+state. All numbers are natural numbers in
 one time unit, which the producer chooses and states nowhere: the checker is
 unit-free. A negative or fractional number is a decode error.
 
@@ -80,7 +84,10 @@ unit-free. A negative or fractional number is a decode error.
 
 `"check": "answerAll"` needs a claim for **every** task of the core, since
 `answerAll` reads every task's `Found` and `R` (`Fin n → Found`); a case that
-omits one is a decode error, never a default.
+omits one is a decode error, never a default. The claims are the producer's final
+fixed point: `answerAll` checks the set it is given and searches no further,
+so a set from an earlier round of a producer's iteration is a producer bug the
+checker reports as `not_shown`, not something it repairs.
 
 ## Output
 
@@ -89,7 +96,7 @@ inputs: a differential test joins two outputs on `(id, task)`, and an echo
 would be a second copy of the input that could drift from it.
 
 ```json
-{"id":"rt-engine/bounded/0042","task":1,"answer":"bounded"}
+{"id":"bounded-0042","task":1,"answer":"bounded"}
 {"id":"...","task":0,"answer":"not_shown"}
 {"id":"...","task":2,"answer":{"unanalysable":"queue"}}
 {"id":"...","error":"claims[0].task: 3 is not < 2"}
