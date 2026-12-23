@@ -44,10 +44,12 @@ pub fn band_violations(plan: &SchedPlan, band: &PriorityBand) -> Vec<BandViolati
                 .as_ref()
                 .is_none_or(|p| p.sched.priority().is_some())
         })
-        .filter(|t| !band.contains(t.priority))
-        .map(|t| BandViolation {
+        // The scheduler's default policy has no level to be out of band.
+        .filter_map(|t| t.priority.level().map(|p| (t, p)))
+        .filter(|(_, p)| !band.contains(*p))
+        .map(|(t, p)| BandViolation {
             task: t.name.clone(),
-            priority: t.priority,
+            priority: p,
             band: *band,
         })
         .collect()
@@ -67,12 +69,16 @@ pub struct Contradiction {
 }
 
 /// Build a node-name → priority lookup by scanning every task's members
-/// (task-grouped or one-node-per-task plans both work).
+/// (task-grouped or one-node-per-task plans both work). A node under the
+/// scheduler's default policy has no level, so no order to contradict.
 fn priority_by_node(plan: &SchedPlan) -> BTreeMap<String, i64> {
     let mut out = BTreeMap::new();
     for task in &plan.tasks {
+        let Some(level) = task.priority.level() else {
+            continue;
+        };
         for member in &task.members {
-            out.insert(member.clone(), task.priority);
+            out.insert(member.clone(), level);
         }
     }
     out
@@ -176,13 +182,13 @@ mod tests {
             tasks: vec![
                 ResolvedTask {
                     name: "/a".to_string(),
-                    priority: 50, // outside [10, 40]
+                    priority: 50.into(), // outside [10, 40]
                     members: vec!["/a".to_string()],
                     ..Default::default()
                 },
                 ResolvedTask {
                     name: "/b".to_string(),
-                    priority: 20, // inside
+                    priority: 20.into(), // inside
                     members: vec!["/b".to_string()],
                     ..Default::default()
                 },
@@ -200,7 +206,7 @@ mod tests {
         let plan = ResolvedTaskTable {
             tasks: vec![ResolvedTask {
                 name: DEFAULT_TASK.to_string(),
-                priority: 0, // outside [10, 40] but must not be flagged
+                priority: 0.into(), // outside [10, 40] but must not be flagged
                 members: vec!["/bg".to_string()],
                 ..Default::default()
             }],
@@ -218,13 +224,13 @@ mod tests {
             tasks: vec![
                 ResolvedTask {
                     name: "/fast".to_string(),
-                    priority: 10,
+                    priority: 10.into(),
                     members: vec!["/fast".to_string()],
                     ..Default::default()
                 },
                 ResolvedTask {
                     name: "/slow".to_string(),
-                    priority: 40,
+                    priority: 40.into(),
                     members: vec!["/slow".to_string()],
                     ..Default::default()
                 },
@@ -272,13 +278,13 @@ mod tests {
             tasks: vec![
                 ResolvedTask {
                     name: "/tight".to_string(),
-                    priority: 10, // should be high (tight deadline), but isn't
+                    priority: 10.into(), // should be high (tight deadline), but isn't
                     members: vec!["/tight".to_string()],
                     ..Default::default()
                 },
                 ResolvedTask {
                     name: "/loose".to_string(),
-                    priority: 40,
+                    priority: 40.into(),
                     members: vec!["/loose".to_string()],
                     ..Default::default()
                 },
@@ -303,7 +309,7 @@ mod tests {
         let plan = ResolvedTaskTable {
             tasks: vec![ResolvedTask {
                 name: "/both".to_string(),
-                priority: 20,
+                priority: 20.into(),
                 members: vec!["/a".to_string(), "/b".to_string()],
                 ..Default::default()
             }],
