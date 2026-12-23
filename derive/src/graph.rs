@@ -933,7 +933,27 @@ pub(crate) fn critical_path(
     if sg.sources.is_empty() || sg.sinks.is_empty() {
         return Err(RouteFailure::NoEndpoints);
     }
-    let (vertices, edges) = build_path_graph(sg);
+    match route_search(sg, route, false) {
+        // ros-launch-manifest#20 (1), autoware-contract #144: a route may
+        // cross a sampled read past its first hop (a tracker's publish timer
+        // that reads the detections, an EKF's predict timer that reads the
+        // pose). The definition charges a full period per timer boundary
+        // anywhere on the route, so where the triggering hops alone reach
+        // no end, search again with the reads, keeping the routes that
+        // cross the fewest (play_launch's second search, `fewest_reads`).
+        Err(RouteFailure::NoRoute) => route_search(sg, route, true),
+        found => found,
+    }
+}
+
+/// One search of [`critical_path`]: over the triggering hops, or with
+/// `reads` also over the sampled reads, the fewest-read routes kept.
+fn route_search(
+    sg: &Subgraph,
+    route: ChainRoute,
+    reads: bool,
+) -> Result<CriticalPath, RouteFailure> {
+    let (vertices, all_edges, marks) = build_path_graph_with(sg, reads);
     if vertices.is_empty() {
         return Err(RouteFailure::NoRoute);
     }
@@ -959,6 +979,19 @@ pub(crate) fn critical_path(
     let ends: Vec<usize> = (0..vertices.len())
         .filter(|&v| sg.sink_paths.contains(&vertices[v]))
         .collect();
-    let caches = vec![None; edges.len()];
+    let (edges, caches): (Vec<WeightedEdge>, Vec<Option<String>>) = if reads {
+        let starts: Vec<usize> = (0..vertices.len())
+            .filter(|&v| start[v].is_some())
+            .collect();
+        let n = vertices.len();
+        let kept = fewest_reads(n, &all_edges, &marks, &starts, &ends);
+        let kept = between_ends(n, &all_edges, &kept, &starts, &ends);
+        kept.iter()
+            .map(|&e| (all_edges[e], marks[e].clone()))
+            .unzip()
+    } else {
+        let caches = vec![None; all_edges.len()];
+        (all_edges, caches)
+    };
     longest_or_first(sg, route, &vertices, &edges, &caches, &start, &fixed, &ends)
 }

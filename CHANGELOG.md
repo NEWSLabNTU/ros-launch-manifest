@@ -10,6 +10,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 The tag after the 2027-01-05 cut.
 
+- **derive routes an event chain across a sampled read mid-route** (rlm #20
+  part 1; autoware-contract #144). `critical_path` searched triggering hops
+  only, so a chain whose data a timer reads from a cache past its first hop
+  (a tracker's publish timer, an EKF's predict timer) was `NoRoute` and went
+  unranked, while play_launch's `chain-latency` routed it. Where the
+  triggering hops reach no end, derive now searches again with the reads,
+  keeping the routes that cross the fewest (play_launch's second search),
+  and each crossed timer is a boundary of the chain, charged its period as
+  the definition says. A chain that was `NoRoute` this way now resolves, and
+  may then be reported infeasible instead.
 - **A hazard may name a reaction chain of an enclosing scope; an event
   chain routes within its scope's subtree** (K48, K49; autoware-contract
   #144). A reaction route that leaves the hazard's scope (an emergency stop
