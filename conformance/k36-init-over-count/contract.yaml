@@ -1,0 +1,4 @@
+# Register K36: `created: init` (the default) with `count: 2`, three created
+# before the first spin: an over-count, whatever the spin says.
+nodes:
+  s: { sub: { in: { count: 2 } } }

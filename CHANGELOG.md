@@ -51,7 +51,7 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   `count` is violated either way; for `created: init`, fewer than `count`
   by the first spin, or one after it, is violated (an instance at the
   spin's own instant counts as before it), and a node that never spins is
-  unverified. Eight cases. API: `TraceCheck` gains `Creations`, so a
+  unverified. Nine cases (`k36-init-over-count` added in review). API: `TraceCheck` gains `Creations`, so a
   realizer's exhaustive match on it needs the arm.
 
 ## v0.3.65 - 2026-12-22
