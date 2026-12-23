@@ -183,6 +183,8 @@ An optional `jsonschema` custom keyword (`x-rlm-dim`) can be offered to Rust use
 - A removed key stays in the schema with its message for as long as the table keeps it today. The same policy applies, now written where the key was.
 - The exported JSON Schemas carry `$id` with the grammar version, so an editor can pin the version a contract's `rlm:` header names.
 
+- **Keys an author names never meet keys rlm adds.** Where a map's keys are chosen by the author, rlm adds no key beside them. The platform file's `measured:` and `requires:` are keyed by target (`host`, a board's name; host-facts.md). `measured:` keeps its four older keys (`links`, `timers`, `paths`, `ages`), which cannot name a target in either section, and rlm never adds another direct child of `measured:` or `requires:`. A new category goes inside a target section (`measured.<target>.callbacks`) or into an existing one, so a board's name can never collide with a future key.
+
 ### 4.7 Verification
 
 1. Import round trip (stage 1 only): a one-time importer writes the schema file from today's `FIELDS` and `SINCE`. A test regenerates `FIELDS` from the schema and asserts it equals the current table row for row before the source of truth moves.

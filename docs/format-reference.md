@@ -658,3 +658,136 @@ A node a hazard reaches (it feeds, detects for, reacts for, or commands for the 
 
 The scale and the map are a profile's (phase 91 E6), named in `use:` (`use: { iso26262: "^1" }`): the hazard's `integrity` is a level of the profile's `integrity_scale`, and the profile's `criticality` map states, level by level, the criticality each derives. The first entry of a scale is "no safety requirement" and derives nothing. No scale is part of the core grammar. Reference profiles ship with the checker: `iso26262`, `iec61508`, `iec61511`, `do178c`, `iec62304`, `iso13849`, `en50129`.
 
+# Platform file — host facts
+
+`requires.<target>` and `measured.<target>` in a target's platform file (`<stem>.system.<target>.yaml`; `docs/design/host-facts.md`). The target is a key the author chooses: `host` on play_launch's Linux target, the board's name on nano-ros. `links`, `timers`, `paths` and `ages` cannot name a target, in either section, and rlm never adds another direct child of `measured:` or `requires:`, so a board's name never collides with a future key.
+
+`requires.<target>` states **premises**: checked against the realizer's probe and cited, never charged; one the probe contradicts refuses. `measured.<target>` states the **terms** an analysis charges. Each row's id (`R.*`, `M.*`) is what a certificate cites, permanent once tagged (`host_facts::HOST_FACTS`, which also gives each term its role). A key that is not listed is a parse error, at every level.
+
+Every term carries its provenance: `{ max, min?, source, n?, run, conditions?, configured? }`. A **cost** states `max`, a **spacing** states `min`; the opposite alone is refused. Unstated never means 0: a verdict that needs an absent term has no bound and names its id.
+
+## `requires.<target>`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `cores` | requirement | core |  | R.cores: the cores the image may use, a count of at least 1, or `host` (all the probe finds). |
+| `rt_cores` | requirement | core |  | R.rt_cores: the cores the real-time work runs on, kept for it (Linux: isolated, or a cpuset partition). A list of core ids, so the probe checks the exact cores; `cores` is the count. |
+| `priority_levels` | requirement | core |  | R.priority_levels: distinct priorities the scheduler offers the plan, at least 1. |
+| `tick_us` | requirement | core |  | R.tick_us: the scheduler tick, which widens every timer's release jitter. A duration (`1ms`), or a bare integer read in microseconds, the unit the key names; `none` states a tickless target. Absent: unstated. |
+| `preemptive` | requirement | core |  | R.preemptive: a more urgent task preempts at once, up to the blocking terms of `measured.<target>`. |
+| `capabilities` | meta | core |  | What the platform does, which decides the analysis that applies: `{ budgets, sporadic_server, arrival_waits_pass }`. |
+| `linux` | meta | core |  | Premises only a Linux target has (`requires.host.linux`). |
+
+## `requires.<target>.capabilities`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `budgets` | requirement | core |  | R.cap.budgets: a task's CPU time can be capped (Linux: `SCHED_DEADLINE`; nano-ros: executor budgets). |
+| `sporadic_server` | requirement | core |  | R.cap.sporadic_server: budgets replenish as a sporadic server. |
+| `arrival_waits_pass` | requirement | core |  | R.cap.arrival_waits_pass: an arrival waits for the executor's next pass, rather than being taken at once. |
+
+## `requires.<target>.linux`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `kernel` | requirement | core |  | R.linux.kernel: one comparison and a version of up to three numbers, quoted: `">= 6.12"`, `"5.15.148"` (equal). |
+| `preempt_rt` | requirement | core |  | R.linux.preempt_rt: `/sys/kernel/realtime` reads 1. |
+| `governor` | requirement | core |  | R.linux.governor: the cpufreq governor on `rt_cores`: `performance`, `powersave`, `schedutil`, `ondemand`, `conservative` or `userspace`. |
+| `memlock` | requirement | core |  | R.linux.memlock: the hard RLIMIT_MEMLOCK real-time nodes start under, `unlimited` or a number of bytes. |
+| `swap` | requirement | core |  | R.linux.swap: `off` or `on`. |
+| `interrupts_off_rt_cores` | requirement | core |  | R.linux.interrupts_off_rt_cores: no device interrupt may run on `rt_cores`. |
+| `rt_throttle` | requirement | core |  | R.linux.rt_throttle: `off`, or `{ runtime, period }`: `sched_rt_runtime_us` / `sched_rt_period_us` before 6.12, the fair server's settings after. |
+
+## `requires.<target>.linux.rt_throttle`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `runtime` | requirement | core |  | A duration, at most `period`. |
+| `period` | requirement | core |  | A positive duration. |
+
+## `measured.<target>`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `kernel_release_latency` | fact | core |  | M.kernel_release_latency, a cost: charged as release jitter, delaying the job and widening the interference window of every task above it. `rtla timerlat` measures it. |
+| `kernel_blocking` | fact | core |  | M.kernel_blocking, a cost: blocking once per job, the longest non-preemptible section that keeps a released job from running. Not what timerlat measures. |
+| `interrupts_off_max` | fact | core |  | M.interrupts_off_max, a cost: blocking once per job, the longest time interrupts are masked. |
+| `middleware_locks` | fact | core |  | M.middleware_locks, a cost: blocking once per job only under a protocol that bounds it (a backend fact); without one the term is unverified. |
+| `interrupts` | fact | core |  | M.interrupts: rows `{ name, handler, min_interarrival }`, each a sporadic task above every level, cited by its `name` (unique within the target). |
+| `middleware_threads` | fact | core |  | M.middleware_threads: interfering work, sporadic `{ cost, min_interarrival, jitter, above }` or rate-limited `{ cost, window, above }`. |
+| `parameter_services` | fact | core |  | M.parameter_services: interfering work, as `middleware_threads`. |
+| `overheads` | fact | core |  | Overheads charged per mechanism (`M.ovh.*`), each a cost or `{ included_in, run }`. |
+| `reservation_partition` | fact | core |  | M.reservation_partition: `{ cores }`, the cores of the root domain `SCHED_DEADLINE` threads share (Linux). |
+| `supply` | fact | core |  | M.supply: `<level>` -> `{ budget, period }`, a server the level runs under. Recorded; a level with one gets no answer until the analysis has general supply. |
+
+## `measured.<target>.<term>`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `max` | fact | core |  | The largest value. Required on a cost (the safe bound); informational on a spacing. A cost with only `min` is refused. |
+| `min` | fact | core |  | The smallest value. Required on a spacing (`min_interarrival`, `window`, `period`: the safe bound is the smallest gap); optional on a cost, for a rule that reads a floor. A spacing with only `max` is refused. |
+| `source` | meta | core |  | Required: `measured` (observed; states `n` and `run`) or `stated` (a datasheet, a vendor, an analysed bound; its reference in `run`). |
+| `n` | meta | core |  | Samples behind a measured term. Required with `source: measured`, absent with `configured`. |
+| `run` | meta | core |  | The run a measured term came from, or a stated term's reference. Required unless `configured`. |
+| `conditions` | meta | core |  | Where it was measured: `{ runner, commit, build, load, kernel, cpu, clock_hz }`. Premises: a probe that contradicts one leaves the term unverified for that run. |
+| `configured` | meta | core |  | What guarantees the bound when it is configured rather than observed (rlm K32); such a term has no `n`. |
+| `included_in` | meta | core |  | Overheads only: `{ included_in: <term>, run }`, the term (`kernel_release_latency`, an overhead, or its id) whose measuring method provably includes this one, with `run` saying why. It must name a stated term of the same target, with no cycle; inclusion is never assumed. |
+
+## `measured.<target>.<term>.conditions`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `runner` | meta | core |  | The machine or CI runner. |
+| `commit` | meta | core |  | The commit measured. |
+| `build` | meta | core |  | The build profile. |
+| `load` | meta | core |  | The load it ran under (`stress-ng --cpu 8`). |
+| `kernel` | meta | core |  | The kernel release (`6.12.8-rt`). |
+| `cpu` | meta | core |  | The CPU model. |
+| `clock_hz` | meta | core |  | The CPU clock, an integer in Hz. |
+
+## `measured.<target>.interrupts[]`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `name` | meta | core |  | Opaque per target (an IRQ name on Linux, a vector or a free name on a board), unique within the target and stable: a certificate cites the row by it. |
+| `handler` | fact | core |  | M.interrupts.handler, a cost: the handler's execution time. |
+| `min_interarrival` | fact | core |  | M.interrupts.min_interarrival, a spacing. |
+
+## `measured.<target>.middleware_threads / parameter_services`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `cost` | fact | core |  | M.work.cost, a cost: CPU time per arrival, or in any window. |
+| `min_interarrival` | fact | core |  | M.work.min_interarrival, a spacing: the sporadic form. |
+| `jitter` | fact | core |  | M.work.jitter, a cost: the sporadic form's release jitter. Absent is missing, not 0. |
+| `window` | fact | core |  | M.work.window, a spacing: the rate-limited form, at most `cost` in any window of this length. It fits the task `(cost, window, jitter = window - cost)`, a consequence of the definition. Not with `min_interarrival` or `jitter`. |
+| `above` | fact | core |  | The level the work runs at: `all`, a level, or `own` (play_launch: the level of the thread it delays). |
+
+## `measured.<target>.overheads`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `release` | fact | core |  | M.ovh.release: per release. |
+| `scheduling` | fact | core |  | M.ovh.scheduling: per scheduling decision. |
+| `context_switch` | fact | core |  | M.ovh.context_switch: per switch. |
+| `tick_handler` | fact | core |  | M.ovh.tick_handler: per tick. |
+| `interrupt` | fact | core |  | M.ovh.interrupt: per interrupt, its entry and exit. |
+| `ipi` | fact | core |  | M.ovh.ipi: per cross-core wake-up. |
+| `crpd` | fact | core |  | M.ovh.crpd: per preemption (cache-related). |
+| `monitor_check` | fact | core |  | M.ovh.monitor_check: per run-time check. |
+| `pass_chores` | fact | core |  | M.ovh.pass_chores: per executor pass. |
+| `idle_poll` | fact | core |  | M.ovh.idle_poll: per idle poll. |
+
+## `measured.<target>.reservation_partition`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `cores` | fact | core |  | The partition's core count, at least 1. A plain resource fact, no provenance. |
+
+## `measured.<target>.supply.<level>`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `budget` | fact | core |  | M.supply.budget, a cost. |
+| `period` | fact | core |  | M.supply.period, a spacing; at least `budget`. |
+

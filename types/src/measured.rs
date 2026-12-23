@@ -46,6 +46,15 @@ pub struct Observed {
     pub n: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    /// `measured` or `stated` (host-facts.md section 4). Optional here, for
+    /// the files written before it; a host term ([`crate::host_facts::Term`])
+    /// requires it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::host_facts::Source>,
+    /// Where it was measured (host-facts.md section 4): premises a probe can
+    /// contradict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conditions: Option<crate::host_facts::Conditions>,
 }
 
 /// A timer's release jitter observed over `n` ticks.
@@ -60,21 +69,87 @@ pub struct ObservedJitter {
 }
 
 /// A platform file's `measured:` section.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+///
+/// Its four reserved keys (`links`, `timers`, `paths`, `ages`) hold what runs
+/// observed of the contract's entities; any other key is a target section
+/// (`measured.<target>`, host-facts.md section 3), the host terms an analysis
+/// charges on that target. rlm never adds another direct child of
+/// `measured:`, so a target's name can never collide with a future key
+/// ([`crate::host_facts::RESERVED`]).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measured {
     /// Link name -> publish-to-take time across it.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub links: BTreeMap<String, Observed>,
     /// `<node>/<path>` -> the timer path's release jitter.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub timers: BTreeMap<String, ObservedJitter>,
     /// `<node>/<path>` -> take-to-publish response time.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub paths: BTreeMap<String, Observed>,
     /// `<node>/<subscriber>` -> data age at the take.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ages: BTreeMap<String, Observed>,
+    /// `<target>` -> the host terms measured or stated on it.
+    pub targets: BTreeMap<String, crate::host_facts::HostTerms>,
+}
+
+impl Serialize for Measured {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(None)?;
+        if !self.links.is_empty() {
+            m.serialize_entry("links", &self.links)?;
+        }
+        if !self.timers.is_empty() {
+            m.serialize_entry("timers", &self.timers)?;
+        }
+        if !self.paths.is_empty() {
+            m.serialize_entry("paths", &self.paths)?;
+        }
+        if !self.ages.is_empty() {
+            m.serialize_entry("ages", &self.ages)?;
+        }
+        crate::host_facts::serialize_targets(&mut m, &self.targets)?;
+        m.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Measured {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Measured;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(
+                    "`measured:` with `links`, `timers`, `paths`, `ages` and target sections",
+                )
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut m: A,
+            ) -> Result<Measured, A::Error> {
+                use serde::de::Error;
+                let mut out = Measured::default();
+                let mut seen = std::collections::BTreeSet::new();
+                while let Some(key) = m.next_key::<String>()? {
+                    if !seen.insert(key.clone()) {
+                        return Err(A::Error::custom(format!(
+                            "`measured.{key}` is stated twice"
+                        )));
+                    }
+                    match key.as_str() {
+                        "links" => out.links = m.next_value()?,
+                        "timers" => out.timers = m.next_value()?,
+                        "paths" => out.paths = m.next_value()?,
+                        "ages" => out.ages = m.next_value()?,
+                        target => {
+                            let terms = crate::host_facts::next_target(&mut m, target)?;
+                            out.targets.insert(key, terms);
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_map(V)
+    }
 }
 
 impl Measured {
@@ -83,6 +158,7 @@ impl Measured {
             && self.timers.is_empty()
             && self.paths.is_empty()
             && self.ages.is_empty()
+            && self.targets.is_empty()
     }
 
     /// Find a `<node>/<leaf>` entry by node FQN, accepting a key written with

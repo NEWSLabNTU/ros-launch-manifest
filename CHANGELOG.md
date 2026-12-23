@@ -6,6 +6,26 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.66 (unreleased)
+
+- **Host facts in the platform file** (`docs/design/host-facts.md`;
+  `types::host_facts`). Two optional sections keyed by target:
+  `requires.<target>`, the premises a platform must meet (cores, `rt_cores`,
+  priority levels, the tick, preemption, executor capabilities, and Linux's
+  kernel, PREEMPT_RT, governor, memlock, swap, interrupts and RT throttle),
+  and `measured.<target>`, the terms an analysis charges (blocking and
+  release latency, interrupt rows, middleware threads and parameter
+  services, overheads with `included_in`, the reservation partition and a
+  level's supply). Every key has a stable id (`HOST_FACTS`, which also gives
+  each term its role) and an unknown key is refused at every level. A term
+  states its `source` and run; a cost states `max` and a spacing `min`, and
+  the opposite alone is refused. `links`, `timers`, `paths` and `ages`
+  cannot name a target, and rlm adds no other direct child of `measured:` or
+  `requires:`. The format reference gains a platform part, generated from
+  the same field table. API: `Observed` gains the optional `source` and
+  `conditions`, `Measured` gains `targets`, `PlatformFile` gains `requires`,
+  so struct literals of these types need the new fields.
+
 ## v0.3.65 - 2026-12-22
 
 GRAMMAR_VERSION moves to 0.3.65 and the workspace version to 0.38.0, for the

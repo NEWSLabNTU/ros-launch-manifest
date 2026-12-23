@@ -275,6 +275,11 @@ pub struct PlatformFile {
     /// release jitter, path response and data age. Target facts, which a
     /// contract does not carry because it is read for every target.
     pub measured: ros_launch_manifest_types::measured::Measured,
+    /// `requires:` (host-facts.md section 2): `<target>` -> the premises the
+    /// platform must meet, checked and cited, never charged. The host terms
+    /// an analysis charges are `measured.<target>`
+    /// ([`ros_launch_manifest_types::measured::Measured::targets`]).
+    pub requires: ros_launch_manifest_types::host_facts::RequiresSection,
     /// `discovery: { allowance }` (since v0.3.48, nano-ros #6880): how long
     /// discovery may take on this target, added to the FIRST interval of
     /// every subscriber's `max_outage` (creation to the first on-time
@@ -327,6 +332,8 @@ struct RawPlatformFile {
     realization: Option<serde_yaml_ng::Value>,
     #[serde(default)]
     measured: ros_launch_manifest_types::measured::Measured,
+    #[serde(default)]
+    requires: ros_launch_manifest_types::host_facts::RequiresSection,
     #[serde(default)]
     discovery: Option<Discovery>,
 }
@@ -560,6 +567,7 @@ pub fn parse_platform_file_yaml(input: &str) -> Result<PlatformFile, PlatformErr
         supervision,
         realization,
         measured: raw.measured,
+        requires: raw.requires,
         discovery: raw.discovery,
     })
 }
@@ -613,6 +621,53 @@ overrides:
         };
         assert_eq!(ov.priority, Some(20));
         assert_eq!(ov.core, Some(0));
+    }
+
+    /// host-facts.md section 7's example reads as written, and the reserved
+    /// names cannot name a target in either section.
+    #[test]
+    fn host_facts_read_from_the_platform_file() {
+        let doc = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/design/host-facts.md"),
+        )
+        .unwrap();
+        let start = doc.find("## 7. Example").unwrap();
+        let body = &doc[start..];
+        let yaml = &body[body.find("```yaml\n").unwrap() + 8..];
+        let yaml = &yaml[..yaml.find("```").unwrap()];
+        let yaml = format!("{yaml}priority_assignment: manual\n");
+        let file = parse_platform_file_yaml(&yaml).expect("the note's example parses");
+        let req = file.requires.get("host").unwrap();
+        assert_eq!(req.rt_cores.as_deref(), Some(&[2, 3][..]));
+        let host = &file.measured.targets["host"];
+        assert_eq!(host.interrupts[0].name, "nvme0q1");
+        assert!(host.kernel_blocking.is_none(), "unstated stays unstated");
+        assert_eq!(host.reservation_partition.unwrap().cores, 2);
+
+        for (bad, why) in [
+            (
+                "measured: { links: { a: { max: 1ms } }, host: { kernel_blockng: {} } }",
+                "unknown field",
+            ),
+            (
+                "measured: { paths: {}, ages: {}, link: { a: { max: 1ms } } }",
+                "did you mean `measured.links`",
+            ),
+            ("requires: { timers: { cores: 2 } }", "reserved"),
+            (
+                "measured: { host: { kernel_blocking: { min: 1us, source: stated, run: r } } }",
+                "is a cost",
+            ),
+        ] {
+            let src = format!("target: posix\npriority_assignment: manual\n{bad}\n");
+            let e = parse_platform_file_yaml(&src).unwrap_err().to_string();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+        let old = "target: posix\npriority_assignment: manual\n\
+                   measured: { links: { s: { max: 46.42ms, n: 12, run: r1 } } }\n";
+        let file = parse_platform_file_yaml(old).unwrap();
+        assert!(file.measured.targets.is_empty() && file.requires.is_empty());
+        assert_eq!(file.measured.link_max_ms("s"), Some(46.42));
     }
 
     /// v0.3.34 (phase 107 C): `realization:` is read by the contract's own

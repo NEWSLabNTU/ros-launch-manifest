@@ -162,6 +162,31 @@ pub enum Context {
     Requirement,
     /// One entry of `independence:` at a manifest's top (v0.3.13).
     Independence,
+    // ── the platform file's host facts (host-facts.md) ──
+    /// `requires.<target>`.
+    HostRequires,
+    /// `requires.<target>.capabilities`.
+    HostCapabilities,
+    /// `requires.<target>.linux`.
+    HostLinux,
+    /// `requires.<target>.linux.rt_throttle` (map form).
+    RtThrottle,
+    /// `measured.<target>`.
+    HostMeasured,
+    /// One term of `measured.<target>`, with its provenance.
+    HostTerm,
+    /// A term's `conditions`.
+    HostConditions,
+    /// One row of `measured.<target>.interrupts`.
+    HostInterrupt,
+    /// `measured.<target>.middleware_threads` / `parameter_services`.
+    HostWork,
+    /// `measured.<target>.overheads`.
+    HostOverheads,
+    /// `measured.<target>.reservation_partition`.
+    HostPartition,
+    /// `measured.<target>.supply.<level>`.
+    HostSupply,
 }
 
 impl Context {
@@ -223,7 +248,40 @@ impl Context {
             Context::OnSilence => "topics.<name>.external.on_silence",
             Context::Requirement => "hazards.<name>.requirement",
             Context::Independence => "independence[]",
+            Context::HostRequires => "requires.<target>",
+            Context::HostCapabilities => "requires.<target>.capabilities",
+            Context::HostLinux => "requires.<target>.linux",
+            Context::RtThrottle => "requires.<target>.linux.rt_throttle",
+            Context::HostMeasured => "measured.<target>",
+            Context::HostTerm => "measured.<target>.<term>",
+            Context::HostConditions => "measured.<target>.<term>.conditions",
+            Context::HostInterrupt => "measured.<target>.interrupts[]",
+            Context::HostWork => "measured.<target>.middleware_threads / parameter_services",
+            Context::HostOverheads => "measured.<target>.overheads",
+            Context::HostPartition => "measured.<target>.reservation_partition",
+            Context::HostSupply => "measured.<target>.supply.<level>",
         }
+    }
+
+    /// A context of the platform file, not of a contract: read by serde in
+    /// [`crate::host_facts`], never by [`crate::parse`], and rendered in its
+    /// own part of the Format Reference.
+    pub const fn is_platform(self) -> bool {
+        matches!(
+            self,
+            Context::HostRequires
+                | Context::HostCapabilities
+                | Context::HostLinux
+                | Context::RtThrottle
+                | Context::HostMeasured
+                | Context::HostTerm
+                | Context::HostConditions
+                | Context::HostInterrupt
+                | Context::HostWork
+                | Context::HostOverheads
+                | Context::HostPartition
+                | Context::HostSupply
+        )
     }
 }
 
@@ -2250,6 +2308,393 @@ pub const FIELDS: &[Field] = &[
         Kind::Meta,
         "Where the rate comes from, as a bound's `source:`. `allocated`: chosen inside the range the consumer derives, which refuses a period outside it.",
     ),
+    // ── platform file: requires.<target> (host-facts.md section 2) ──
+    live(
+        "cores",
+        Context::HostRequires,
+        Kind::Requirement,
+        "R.cores: the cores the image may use, a count of at least 1, or `host` (all the probe finds).",
+    ),
+    live(
+        "rt_cores",
+        Context::HostRequires,
+        Kind::Requirement,
+        "R.rt_cores: the cores the real-time work runs on, kept for it (Linux: isolated, or a cpuset partition). A list of core ids, so the probe checks the exact cores; `cores` is the count.",
+    ),
+    live(
+        "priority_levels",
+        Context::HostRequires,
+        Kind::Requirement,
+        "R.priority_levels: distinct priorities the scheduler offers the plan, at least 1.",
+    ),
+    live(
+        "tick_us",
+        Context::HostRequires,
+        Kind::Requirement,
+        "R.tick_us: the scheduler tick, which widens every timer's release jitter. A duration (`1ms`), or a bare integer read in microseconds, the unit the key names; `none` states a tickless target. Absent: unstated.",
+    ),
+    live(
+        "preemptive",
+        Context::HostRequires,
+        Kind::Requirement,
+        "R.preemptive: a more urgent task preempts at once, up to the blocking terms of `measured.<target>`.",
+    ),
+    live(
+        "capabilities",
+        Context::HostRequires,
+        Kind::Meta,
+        "What the platform does, which decides the analysis that applies: `{ budgets, sporadic_server, arrival_waits_pass }`.",
+    ),
+    live(
+        "linux",
+        Context::HostRequires,
+        Kind::Meta,
+        "Premises only a Linux target has (`requires.host.linux`).",
+    ),
+    live(
+        "budgets",
+        Context::HostCapabilities,
+        Kind::Requirement,
+        "R.cap.budgets: a task's CPU time can be capped (Linux: `SCHED_DEADLINE`; nano-ros: executor budgets).",
+    ),
+    live(
+        "sporadic_server",
+        Context::HostCapabilities,
+        Kind::Requirement,
+        "R.cap.sporadic_server: budgets replenish as a sporadic server.",
+    ),
+    live(
+        "arrival_waits_pass",
+        Context::HostCapabilities,
+        Kind::Requirement,
+        "R.cap.arrival_waits_pass: an arrival waits for the executor's next pass, rather than being taken at once.",
+    ),
+    live(
+        "kernel",
+        Context::HostLinux,
+        Kind::Requirement,
+        "R.linux.kernel: one comparison and a version of up to three numbers, quoted: `\">= 6.12\"`, `\"5.15.148\"` (equal).",
+    ),
+    live(
+        "preempt_rt",
+        Context::HostLinux,
+        Kind::Requirement,
+        "R.linux.preempt_rt: `/sys/kernel/realtime` reads 1.",
+    ),
+    live(
+        "governor",
+        Context::HostLinux,
+        Kind::Requirement,
+        "R.linux.governor: the cpufreq governor on `rt_cores`: `performance`, `powersave`, `schedutil`, `ondemand`, `conservative` or `userspace`.",
+    ),
+    live(
+        "memlock",
+        Context::HostLinux,
+        Kind::Requirement,
+        "R.linux.memlock: the hard RLIMIT_MEMLOCK real-time nodes start under, `unlimited` or a number of bytes.",
+    ),
+    live(
+        "swap",
+        Context::HostLinux,
+        Kind::Requirement,
+        "R.linux.swap: `off` or `on`.",
+    ),
+    live(
+        "interrupts_off_rt_cores",
+        Context::HostLinux,
+        Kind::Requirement,
+        "R.linux.interrupts_off_rt_cores: no device interrupt may run on `rt_cores`.",
+    ),
+    live(
+        "rt_throttle",
+        Context::HostLinux,
+        Kind::Requirement,
+        "R.linux.rt_throttle: `off`, or `{ runtime, period }`: `sched_rt_runtime_us` / `sched_rt_period_us` before 6.12, the fair server's settings after.",
+    ),
+    live(
+        "runtime",
+        Context::RtThrottle,
+        Kind::Requirement,
+        "A duration, at most `period`.",
+    ),
+    live(
+        "period",
+        Context::RtThrottle,
+        Kind::Requirement,
+        "A positive duration.",
+    ),
+    // ── platform file: measured.<target> (host-facts.md section 3) ──
+    live(
+        "kernel_release_latency",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.kernel_release_latency, a cost: charged as release jitter, delaying the job and widening the interference window of every task above it. `rtla timerlat` measures it.",
+    ),
+    live(
+        "kernel_blocking",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.kernel_blocking, a cost: blocking once per job, the longest non-preemptible section that keeps a released job from running. Not what timerlat measures.",
+    ),
+    live(
+        "interrupts_off_max",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.interrupts_off_max, a cost: blocking once per job, the longest time interrupts are masked.",
+    ),
+    live(
+        "middleware_locks",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.middleware_locks, a cost: blocking once per job only under a protocol that bounds it (a backend fact); without one the term is unverified.",
+    ),
+    live(
+        "interrupts",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.interrupts: rows `{ name, handler, min_interarrival }`, each a sporadic task above every level, cited by its `name` (unique within the target).",
+    ),
+    live(
+        "middleware_threads",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.middleware_threads: interfering work, sporadic `{ cost, min_interarrival, jitter, above }` or rate-limited `{ cost, window, above }`.",
+    ),
+    live(
+        "parameter_services",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.parameter_services: interfering work, as `middleware_threads`.",
+    ),
+    live(
+        "overheads",
+        Context::HostMeasured,
+        Kind::Fact,
+        "Overheads charged per mechanism (`M.ovh.*`), each a cost or `{ included_in, run }`.",
+    ),
+    live(
+        "reservation_partition",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.reservation_partition: `{ cores }`, the cores of the root domain `SCHED_DEADLINE` threads share (Linux).",
+    ),
+    live(
+        "supply",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.supply: `<level>` -> `{ budget, period }`, a server the level runs under. Recorded; a level with one gets no answer until the analysis has general supply.",
+    ),
+    live(
+        "max",
+        Context::HostTerm,
+        Kind::Fact,
+        "The largest value. Required on a cost (the safe bound); informational on a spacing. A cost with only `min` is refused.",
+    ),
+    live(
+        "min",
+        Context::HostTerm,
+        Kind::Fact,
+        "The smallest value. Required on a spacing (`min_interarrival`, `window`, `period`: the safe bound is the smallest gap); optional on a cost, for a rule that reads a floor. A spacing with only `max` is refused.",
+    ),
+    live(
+        "source",
+        Context::HostTerm,
+        Kind::Meta,
+        "Required: `measured` (observed; states `n` and `run`) or `stated` (a datasheet, a vendor, an analysed bound; its reference in `run`).",
+    ),
+    live(
+        "n",
+        Context::HostTerm,
+        Kind::Meta,
+        "Samples behind a measured term. Required with `source: measured`, absent with `configured`.",
+    ),
+    live(
+        "run",
+        Context::HostTerm,
+        Kind::Meta,
+        "The run a measured term came from, or a stated term's reference. Required unless `configured`.",
+    ),
+    live(
+        "conditions",
+        Context::HostTerm,
+        Kind::Meta,
+        "Where it was measured: `{ runner, commit, build, load, kernel, cpu, clock_hz }`. Premises: a probe that contradicts one leaves the term unverified for that run.",
+    ),
+    live(
+        "configured",
+        Context::HostTerm,
+        Kind::Meta,
+        "What guarantees the bound when it is configured rather than observed (rlm K32); such a term has no `n`.",
+    ),
+    live(
+        "included_in",
+        Context::HostTerm,
+        Kind::Meta,
+        "Overheads only: `{ included_in: <term>, run }`, the term (`kernel_release_latency`, an overhead, or its id) whose measuring method provably includes this one, with `run` saying why. It must name a stated term of the same target, with no cycle; inclusion is never assumed.",
+    ),
+    live(
+        "runner",
+        Context::HostConditions,
+        Kind::Meta,
+        "The machine or CI runner.",
+    ),
+    live(
+        "commit",
+        Context::HostConditions,
+        Kind::Meta,
+        "The commit measured.",
+    ),
+    live(
+        "build",
+        Context::HostConditions,
+        Kind::Meta,
+        "The build profile.",
+    ),
+    live(
+        "load",
+        Context::HostConditions,
+        Kind::Meta,
+        "The load it ran under (`stress-ng --cpu 8`).",
+    ),
+    live(
+        "kernel",
+        Context::HostConditions,
+        Kind::Meta,
+        "The kernel release (`6.12.8-rt`).",
+    ),
+    live("cpu", Context::HostConditions, Kind::Meta, "The CPU model."),
+    live(
+        "clock_hz",
+        Context::HostConditions,
+        Kind::Meta,
+        "The CPU clock, an integer in Hz.",
+    ),
+    live(
+        "name",
+        Context::HostInterrupt,
+        Kind::Meta,
+        "Opaque per target (an IRQ name on Linux, a vector or a free name on a board), unique within the target and stable: a certificate cites the row by it.",
+    ),
+    live(
+        "handler",
+        Context::HostInterrupt,
+        Kind::Fact,
+        "M.interrupts.handler, a cost: the handler's execution time.",
+    ),
+    live(
+        "min_interarrival",
+        Context::HostInterrupt,
+        Kind::Fact,
+        "M.interrupts.min_interarrival, a spacing.",
+    ),
+    live(
+        "cost",
+        Context::HostWork,
+        Kind::Fact,
+        "M.work.cost, a cost: CPU time per arrival, or in any window.",
+    ),
+    live(
+        "min_interarrival",
+        Context::HostWork,
+        Kind::Fact,
+        "M.work.min_interarrival, a spacing: the sporadic form.",
+    ),
+    live(
+        "jitter",
+        Context::HostWork,
+        Kind::Fact,
+        "M.work.jitter, a cost: the sporadic form's release jitter. Absent is missing, not 0.",
+    ),
+    live(
+        "window",
+        Context::HostWork,
+        Kind::Fact,
+        "M.work.window, a spacing: the rate-limited form, at most `cost` in any window of this length. It fits the task `(cost, window, jitter = window - cost)`, a consequence of the definition. Not with `min_interarrival` or `jitter`.",
+    ),
+    live(
+        "above",
+        Context::HostWork,
+        Kind::Fact,
+        "The level the work runs at: `all`, a level, or `own` (play_launch: the level of the thread it delays).",
+    ),
+    live(
+        "release",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.release: per release.",
+    ),
+    live(
+        "scheduling",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.scheduling: per scheduling decision.",
+    ),
+    live(
+        "context_switch",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.context_switch: per switch.",
+    ),
+    live(
+        "tick_handler",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.tick_handler: per tick.",
+    ),
+    live(
+        "interrupt",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.interrupt: per interrupt, its entry and exit.",
+    ),
+    live(
+        "ipi",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.ipi: per cross-core wake-up.",
+    ),
+    live(
+        "crpd",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.crpd: per preemption (cache-related).",
+    ),
+    live(
+        "monitor_check",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.monitor_check: per run-time check.",
+    ),
+    live(
+        "pass_chores",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.pass_chores: per executor pass.",
+    ),
+    live(
+        "idle_poll",
+        Context::HostOverheads,
+        Kind::Fact,
+        "M.ovh.idle_poll: per idle poll.",
+    ),
+    live(
+        "cores",
+        Context::HostPartition,
+        Kind::Fact,
+        "The partition's core count, at least 1. A plain resource fact, no provenance.",
+    ),
+    live(
+        "budget",
+        Context::HostSupply,
+        Kind::Fact,
+        "M.supply.budget, a cost.",
+    ),
+    live(
+        "period",
+        Context::HostSupply,
+        Kind::Fact,
+        "M.supply.period, a spacing; at least `budget`.",
+    ),
 ];
 
 /// Render the whole grammar as the Format Reference.
@@ -2292,10 +2737,54 @@ pub fn render_markdown() -> String {
          carry rules, and an extension may not add rules.\n\n",
     );
 
-    let mut contexts: Vec<Context> = FIELDS.iter().map(|f| f.context).collect();
+    let mut contexts: Vec<Context> = FIELDS
+        .iter()
+        .map(|f| f.context)
+        .filter(|c| !c.is_platform())
+        .collect();
     contexts.dedup();
+    render_contexts(&mut out, &contexts);
+    out.push_str(&render_bounds());
+    out.push_str(&render_values());
+    out.push_str(&crate::integrity::render_markdown());
+    out.push_str(&render_host_facts());
+    out
+}
 
-    for context in contexts {
+/// The platform file's host facts (host-facts.md): its own part of the
+/// reference, since a contract never states them.
+fn render_host_facts() -> String {
+    let mut out = String::from(
+        "# Platform file — host facts\n\n\
+         `requires.<target>` and `measured.<target>` in a target's platform file \
+         (`<stem>.system.<target>.yaml`; `docs/design/host-facts.md`). The target is \
+         a key the author chooses: `host` on play_launch's Linux target, the board's \
+         name on nano-ros. `links`, `timers`, `paths` and `ages` cannot name a target, \
+         in either section, and rlm never adds another direct child of `measured:` \
+         or `requires:`, so a board's name never collides with a future key.\n\n\
+         `requires.<target>` states **premises**: checked against the realizer's probe \
+         and cited, never charged; one the probe contradicts refuses. \
+         `measured.<target>` states the **terms** an analysis charges. Each row's id \
+         (`R.*`, `M.*`) is what a certificate cites, permanent once tagged \
+         (`host_facts::HOST_FACTS`, which also gives each term its role). A key that \
+         is not listed is a parse error, at every level.\n\n\
+         Every term carries its provenance: `{ max, min?, source, n?, run, \
+         conditions?, configured? }`. A **cost** states `max`, a **spacing** states \
+         `min`; the opposite alone is refused. Unstated never means 0: a verdict that \
+         needs an absent term has no bound and names its id.\n\n",
+    );
+    let mut contexts: Vec<Context> = FIELDS
+        .iter()
+        .map(|f| f.context)
+        .filter(|c| c.is_platform())
+        .collect();
+    contexts.dedup();
+    render_contexts(&mut out, &contexts);
+    out
+}
+
+fn render_contexts(out: &mut String, contexts: &[Context]) {
+    for &context in contexts {
         out.push_str(&format!("## `{}`\n\n", context.label()));
         out.push_str("| key | kind | layer | status | meaning |\n|---|---|---|---|---|\n");
         for f in allowed(context) {
@@ -2330,10 +2819,6 @@ pub fn render_markdown() -> String {
         }
         out.push('\n');
     }
-    out.push_str(&render_bounds());
-    out.push_str(&render_values());
-    out.push_str(&crate::integrity::render_markdown());
-    out
 }
 
 /// The "Values read from the launch tree" section (play_launch phase 94).
