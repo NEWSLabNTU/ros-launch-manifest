@@ -112,9 +112,11 @@ runs at. Every one of these numbers is a fact with its own provenance
 Ids (added with the grammar, nros 241 to confirm before the tag):
 `M.interrupts` (a row is cited as `M.interrupts` plus its `name`),
 `M.interrupts.handler`, `M.interrupts.min_interarrival`,
-`M.middleware_threads`, `M.parameter_services`, and for their fields
-`M.work.cost`, `M.work.min_interarrival`, `M.work.jitter`, `M.work.window`;
-a supply's fields are `M.supply.budget` and `M.supply.period`.
+`M.middleware_threads`, `M.parameter_services`, each field per term
+(`M.middleware_threads.cost`, `.min_interarrival`, `.jitter`, `.window`, and
+the same under `M.parameter_services`), and a supply (`M.supply`, cited with
+its level) with `M.supply.budget` and `M.supply.period` (nros 241, review of
+#100).
 
 - **Interrupt sources** are rows: `{ name, handler, min_interarrival }`.
   `handler` and `min_interarrival` each carry provenance. Each row is a
