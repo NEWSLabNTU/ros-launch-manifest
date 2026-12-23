@@ -350,12 +350,19 @@ pub enum MapWarning {
     /// fact is kept as one rank, so this is a state the mapper itself
     /// produces.
     ///
-    /// The tie runs under `SCHED_FIFO`: a started job runs to completion
-    /// against its equals, which is what the response-time proof models (one
-    /// level, one slot per node). A tied node whose job never finishes holds
-    /// its equals off, so the tie is reported. `SCHED_RR` is never derived,
-    /// because its slice expiry preempts a job in favour of an equal, which
-    /// the proof does not model (`proofs/docs/premises.md`).
+    /// A fact, not a defect: these nodes share a level and run first-come
+    /// under `SCHED_FIFO`. A started job runs to completion against its
+    /// equals, which is what the response-time proof models (one level, one
+    /// slot per node), provided no tied node's job suspends or calls
+    /// `sched_yield` mid-job (`proofs/docs/premises.md`). Whether the group's
+    /// combined work can make one of them miss is the response-time
+    /// analysis's answer, not this report's, so a consumer should show it as
+    /// information. `SCHED_RR` is never derived, because its slice expiry
+    /// preempts a job in favour of an equal, which the proof does not model.
+    ///
+    /// The name predates `v0.3.66`, when a tie could still be "mitigated" by
+    /// deriving `SCHED_RR`. It is kept for compatibility and is to become
+    /// `PriorityTie` at the next schema bump.
     ///
     /// `rr_timeslice_us` (the host's slice; absent means the platform file did
     /// not state it, not "assume the default") and `shortest_period_us` are

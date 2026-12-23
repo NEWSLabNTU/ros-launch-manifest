@@ -17,6 +17,9 @@ The tag after the 2027-01-05 cut.
   which the response-time proof does not model, so a certificate for such a
   tie proved nothing about the run. Every tie is now `SCHED_FIFO` and still
   reported as `UnmitigatedPriorityTie`, now also where the slice would fit.
+  The report is a fact, not a defect, and consumers should show it as
+  information; the variant is to be renamed `PriorityTie` at the next schema
+  bump.
   An explicit `SCHED_RR` override is honoured as before. The proof's premises
   are collected in `proofs/docs/premises.md`.
 
