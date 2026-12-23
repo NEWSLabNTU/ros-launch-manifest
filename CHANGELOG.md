@@ -79,6 +79,19 @@ The tag after the 2027-01-05 cut.
   unverified. Nine cases (`k36-init-over-count` added in review). API: `TraceCheck` gains `Creations`, so a
   realizer's exhaustive match on it needs the arm.
 
+- **Breach instants in the run-time cases** (play_launch #32, decided on
+  play_launch PR 86). `check::conformance::breach` gives a violated trace's
+  first breach instant, the earliest instant at which the trace decides the
+  violation, on the judging monitor's clock, `± ε` (`Breach::within_ms`)
+  where it depends on a link's far end. A case may state `breach_ms`, and
+  `run_case` checks it; every violated case states one, and
+  `k35-outage-first-breach-of-two` checks that a second breach does not move
+  the first. `dynamic.md` gives `t_b`, one rule id per key (other ids aliases
+  for one release), and the split of a detection delay: `D` (to the monitor
+  knowing, the realizer's formula per rule id, host terms from
+  `measured.<target>`) and `R` (to the report). API: `TraceCase` gains
+  `breach_ms`.
+
 ## v0.3.65 - 2026-12-22
 
 GRAMMAR_VERSION moves to 0.3.65 and the workspace version to 0.38.0, for the
