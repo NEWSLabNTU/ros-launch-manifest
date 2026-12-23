@@ -122,11 +122,13 @@ impl Priority {
     }
 }
 
-/// The synthesized default task has always carried level 0; a realizer that
-/// reads it keeps doing so.
+/// The scheduler's default policy. The synthesized default task (the nodes no
+/// task claims, [`crate::DEFAULT_TASK`]) is the background `SCHED_OTHER` task,
+/// which is exactly this: read as `Level(0)` it would pass for an analysable
+/// fixed-priority level to anything that sorts by priority.
 impl Default for Priority {
     fn default() -> Self {
-        Priority::Level(0)
+        Priority::Default
     }
 }
 

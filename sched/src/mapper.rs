@@ -755,7 +755,10 @@ mod tests {
             .find(|t| t.name == DEFAULT_TASK)
             .expect("default task present");
         assert_eq!(default_task.members, vec!["/bg".to_string()]);
-        assert_eq!(default_task.priority, 0);
+        assert!(
+            default_task.priority.is_default(),
+            "the background task is the default policy, not level 0"
+        );
         assert!(default_task.sched_class.is_none());
     }
 
@@ -1035,6 +1038,6 @@ mod tests {
             plan.tasks[0].members,
             vec!["/a".to_string(), "/b".to_string()]
         );
-        assert_eq!(plan.tasks[0].priority, 0);
+        assert!(plan.tasks[0].priority.is_default());
     }
 }

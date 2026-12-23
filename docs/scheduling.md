@@ -768,7 +768,7 @@ bare number there was microseconds).
   sorts above it, and a fixed-priority response-time analysis does not
   analyse such a task, so it gets no response time (on Linux it costs the
   real-time tasks nothing beyond what the fair server charges). The
-  synthesized default task keeps level 0.
+  synthesized default task (the nodes no task claims) is `default` too.
 - **`resolve(tasks, assigns, nodes, target) -> ResolvedTaskTable`**
   (`resolve.rs`), for a caller that builds tasks and `AssignRule`s in
   memory: explicit `nodes` selectors win over `scope` selectors

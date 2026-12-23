@@ -38,6 +38,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   `ResolvedTask::priority` are `Priority` (`Level(i64)` or `Default`; it
   compares equal to an `i64` level, `level()` gives the number), and
   `PosixError` gains `Spec`.
+- **The synthesized default task is `priority: default`** (nros 241,
+  review of #103). The task the mappers make for the nodes no task claims
+  is the background `SCHED_OTHER` task, so it carries `Priority::Default`
+  (now `Priority::default()`), no longer `Level(0)`, which read as an
+  analysable fixed-priority level to anything that sorts by priority.
 
 ## v0.3.65 - 2026-12-22
 
