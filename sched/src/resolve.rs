@@ -514,7 +514,7 @@ mod resolve_tests {
         let table = resolve(&sched.tasks, &sched.assign, &[node("/a", "/")], "posix").unwrap();
         assert!(table.is_single_task());
         assert_eq!(table.tasks[0].members, vec!["/a".to_string()]);
-        assert_eq!(table.tasks[0].priority, 0);
+        assert!(table.tasks[0].priority.is_default());
     }
 
     #[test]
