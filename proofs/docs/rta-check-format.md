@@ -1,7 +1,8 @@
 # The `rta-check` case format (draft)
 
-**Status: agreed format, version 1, reviewed by nano-ros (the `Check.answer` Rust port and
-#6657's export) and play_launch (#34).** No executable reads this format yet.
+**Status: draft of version 1.** Reviewed by nano-ros's rlm maintainer;
+waiting on the `Check.answer` Rust port's review (it and #6657's export read
+this format, as does play_launch #34). No executable reads this format yet.
 `lake exe rta-check` is meant to follow it once the format is agreed.
 
 `rta-check` checks response-time claims with `RlmProofs.Check.answer` and
