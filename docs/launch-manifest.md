@@ -1480,6 +1480,10 @@ checker can verify all valid arg combinations produce sound manifests.
 Use `if:` when a node or topic only exists in certain launch configurations.
 
 ```yaml
+args:
+  launch_validator: { type: bool }
+  use_new_mode: { type: bool }
+  mode:
 nodes:
   validator:
     if: $(var launch_validator)         # boolean: true when "true"
@@ -1492,6 +1496,13 @@ nodes:
 Supports `==`, `!=`, `and`, `or`, parentheses. All comparisons are
 string equality.
 
+A condition reads only arguments the contract declares under `args:`
+(since v0.3.66). One that reads an undeclared argument is refused, naming
+the argument: a realizer that substitutes the declared arguments would
+otherwise be left with `$(var main)`, which is not `true`, and drop the
+entity in silence. A condition that still holds `$(` when it is evaluated
+is an error, never false.
+
 After filtering, refs to conditional nodes that were removed are
 silently dropped. Refs to unconditional nodes are always required.
 
@@ -1500,6 +1511,8 @@ the code creates only under some launch arguments while the node itself
 always runs:
 
 ```yaml
+args:
+  detection03_enabled: { type: bool }
 nodes:
   tracker:
     sub:
@@ -1524,6 +1537,9 @@ endpoint's condition itself, or the endpoint was reported unknown; a name
 no endpoint declares, under any condition, still is.
 
 ```yaml
+args:
+  gnss_enabled: { type: bool }
+  stop_check_enabled: { type: bool }
 nodes:
   pose_initializer:
     srv:

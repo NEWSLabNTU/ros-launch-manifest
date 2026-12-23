@@ -910,7 +910,7 @@ nodes:
     let args = HashMap::from([("x".into(), "a".into()), ("y".into(), "b".into())]);
     let resolved = resolve_args(&m.args, &args).unwrap();
     let mut m1 = substitute_manifest(&m, &resolved).unwrap();
-    filter_manifest(&mut m1);
+    filter_manifest(&mut m1).unwrap();
     assert!(m1.nodes.contains_key("both_true"));
     assert!(m1.nodes.contains_key("either_true"));
 
@@ -918,7 +918,7 @@ nodes:
     let args2 = HashMap::from([("x".into(), "a".into()), ("y".into(), "c".into())]);
     let resolved2 = resolve_args(&m.args, &args2).unwrap();
     let mut m2 = substitute_manifest(&m, &resolved2).unwrap();
-    filter_manifest(&mut m2);
+    filter_manifest(&mut m2).unwrap();
     assert!(!m2.nodes.contains_key("both_true"));
     assert!(m2.nodes.contains_key("either_true"));
 
@@ -926,7 +926,7 @@ nodes:
     let args3 = HashMap::from([("x".into(), "z".into()), ("y".into(), "z".into())]);
     let resolved3 = resolve_args(&m.args, &args3).unwrap();
     let mut m3 = substitute_manifest(&m, &resolved3).unwrap();
-    filter_manifest(&mut m3);
+    filter_manifest(&mut m3).unwrap();
     assert!(!m3.nodes.contains_key("both_true"));
     assert!(!m3.nodes.contains_key("either_true"));
 }
@@ -953,7 +953,7 @@ nodes:
     let args = HashMap::from([("mode".into(), "new".into())]);
     let resolved = resolve_args(&m.args, &args).unwrap();
     let mut filtered = substitute_manifest(&m, &resolved).unwrap();
-    filter_manifest(&mut filtered);
+    filter_manifest(&mut filtered).unwrap();
     assert!(
         !filtered.nodes.contains_key("legacy"),
         "unless should exclude when expr is true"
@@ -963,7 +963,7 @@ nodes:
     let args2 = HashMap::from([("mode".into(), "old".into())]);
     let resolved2 = resolve_args(&m.args, &args2).unwrap();
     let mut filtered2 = substitute_manifest(&m, &resolved2).unwrap();
-    filter_manifest(&mut filtered2);
+    filter_manifest(&mut filtered2).unwrap();
     assert!(
         filtered2.nodes.contains_key("legacy"),
         "unless should include when expr is false"
@@ -993,7 +993,7 @@ actions:
     server: []
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
     assert!(
         !m.services.contains_key("conditional_svc"),
         "service if=false → filtered"
@@ -1030,7 +1030,7 @@ nodes:
     ]);
     let resolved = resolve_args(&m.args, &args).unwrap();
     let mut m1 = substitute_manifest(&m, &resolved).unwrap();
-    filter_manifest(&mut m1);
+    filter_manifest(&mut m1).unwrap();
     assert!(m1.nodes.contains_key("complex"));
 
     // a=n, b=n, c=z → (false or false) and true → false
@@ -1041,7 +1041,7 @@ nodes:
     ]);
     let resolved2 = resolve_args(&m.args, &args2).unwrap();
     let mut m2 = substitute_manifest(&m, &resolved2).unwrap();
-    filter_manifest(&mut m2);
+    filter_manifest(&mut m2).unwrap();
     assert!(!m2.nodes.contains_key("complex"));
 }
 
@@ -1068,7 +1068,7 @@ event_chains:
     max_latency: 50ms
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
     assert!(!m.paths.contains_key("debug_path"));
     assert!(m.paths.contains_key("active_path"));
     // Condition cleared on surviving path
@@ -1243,7 +1243,7 @@ topics:
     sub: [consumer/input]
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
 
     // optional_pub filtered → topic has 0 pub, 1 sub
     assert!(
@@ -1286,7 +1286,7 @@ services:
     client: [client_node/trigger]
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
 
     // Service still exists (client present) but server gone
     assert!(m.services.contains_key("trigger_svc"));
@@ -1323,7 +1323,7 @@ services:
     client: [opt_client/svc]
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
 
     assert!(
         !m.services.contains_key("gone_svc"),
@@ -1353,7 +1353,7 @@ actions:
     client: [opt_client/act]
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
 
     assert!(
         !m.actions.contains_key("gone_act"),
@@ -1580,8 +1580,9 @@ topics:
     for a in ["on", "off"] {
         for b in ["on", "off"] {
             for c in ["on", "off"] {
-                let main = evaluate(&format!("{a} == on or {b} == on and {c} == on"));
-                let fallback = evaluate(&format!("{a}==off and {b}==off or {a}==off and {c}==off"));
+                let main = evaluate(&format!("{a} == on or {b} == on and {c} == on")).unwrap();
+                let fallback =
+                    evaluate(&format!("{a}==off and {b}==off or {a}==off and {c}==off")).unwrap();
                 assert!(main || fallback, "a={a} b={b} c={c}");
             }
         }
@@ -1962,7 +1963,7 @@ services:
     client: [client/trigger]
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
 
     // cond_server filtered → server ref silently dropped
     assert!(m.services["svc"].server.is_empty());
@@ -2044,7 +2045,7 @@ event_chains:
     ]);
     let resolved1 = resolve_args(&m.args, &args1).unwrap();
     let mut m1 = substitute_manifest(&m, &resolved1).unwrap();
-    filter_manifest(&mut m1);
+    filter_manifest(&mut m1).unwrap();
 
     assert_eq!(m1.nodes.len(), 3, "ndt + twist + ekf");
     let result1 = run_checks(&m1);
@@ -2061,7 +2062,7 @@ event_chains:
     ]);
     let resolved2 = resolve_args(&m.args, &args2).unwrap();
     let mut m2 = substitute_manifest(&m, &resolved2).unwrap();
-    filter_manifest(&mut m2);
+    filter_manifest(&mut m2).unwrap();
 
     assert_eq!(m2.nodes.len(), 2, "eagleye + ekf");
     // twist topic: 0 pub + 0 sub after filter → removed
@@ -2127,7 +2128,7 @@ topics:
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     let mut m1 = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut m1);
+    filter_manifest(&mut m1).unwrap();
 
     assert!(m1.nodes.contains_key("sensor_driver"));
     assert!(m1.nodes.contains_key("processor"));
@@ -2151,7 +2152,7 @@ topics:
     ]);
     let args2 = resolve_args(&m.args, &scope_args2).unwrap();
     let mut m2 = substitute_manifest(&m, &args2).unwrap();
-    filter_manifest(&mut m2);
+    filter_manifest(&mut m2).unwrap();
 
     assert!(!m2.nodes.contains_key("sensor_driver"));
     assert!(m2.nodes.contains_key("processor"));
@@ -2262,7 +2263,7 @@ topics:
     sub: [optional_sub/input]
 "#;
     let mut m = parse_manifest_str(yaml).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
 
     // Topic should have been removed (both sides empty after filtering)
     assert!(

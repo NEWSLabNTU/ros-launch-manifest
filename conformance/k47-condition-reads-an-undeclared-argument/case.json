@@ -1,0 +1,2 @@
+{ "register": "K47",
+  "parse_error_contains": "reads launch argument `main`, which the contract does not declare under `args:`" }

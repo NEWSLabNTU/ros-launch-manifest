@@ -1,0 +1,10 @@
+# Since v0.3.66: a condition reads only declared arguments. With `main`
+# undeclared, a realizer substituting the declared arguments was left with
+# `$(var main)`, which is not `true`, and dropped `clu` and its rows in
+# silence (play_launch #114).
+nodes:
+  clu:
+    if: $(var main)
+    pub: [out]
+topics:
+  /out: { type: std_msgs/msg/Empty, pub: [clu/out], external: sub }

@@ -6,17 +6,154 @@
 //!
 //! All comparisons are string equality. Mirrors ROS 2 launch XML `if=`/`unless=`.
 
+/// A condition that cannot be evaluated: it still holds a substitution.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CondError {
+    /// Each `(path, text)` still holds `$(` (since v0.3.66). Evaluating the
+    /// text would read `$(var main)` as a bare word, which is not `true`, so
+    /// an `if:` would drop its entity in silence. The caller skipped
+    /// [`crate::substitute_manifest`], or ran it with too few arguments.
+    #[error(
+        "{} still hold(s) a substitution, so it cannot be evaluated; substitute the contract's arguments first: {}",
+        if conditions.len() == 1 { "a condition" } else { "conditions" },
+        conditions.iter().map(|(p, t)| if p.is_empty() { format!("`{t}`") } else { format!("{p}: `{t}`") }).collect::<Vec<_>>().join(", ")
+    )]
+    Unsubstituted { conditions: Vec<(String, String)> },
+}
+
 /// Evaluate a condition expression, after its `$(var …)` were substituted.
 ///
 /// Boolean form: a bare string (no operator) is compared to `"true"`.
 /// Expression form: supports `==`, `!=`, `and`, `or`, parentheses. A text
 /// outside the expression language is true exactly when it is `true`.
 /// The grammar is `docs/design/lexical.md` section 3.6.
-pub fn evaluate(expr: &str) -> bool {
+///
+/// # Errors
+///
+/// A text that still holds `$(` has no truth value yet
+/// ([`CondError::Unsubstituted`]); it is never read as false.
+pub fn evaluate(expr: &str) -> Result<bool, CondError> {
+    if expr.contains("$(") {
+        return Err(CondError::Unsubstituted {
+            conditions: vec![(String::new(), expr.to_string())],
+        });
+    }
+    Ok(evaluate_substituted(expr))
+}
+
+fn evaluate_substituted(expr: &str) -> bool {
     match parse(expr, false) {
         Parsed::Expr(c) => c.eval(&|_| None).unwrap_or(false),
         Parsed::Fallback(b) => b,
     }
+}
+
+/// The names of the launch arguments a condition reads, `$(var <name>)`, in
+/// order of appearance.
+pub fn read_args(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("$(var ") {
+        let after = &rest[i + 6..];
+        let Some(end) = after.find(')') else { break };
+        out.push(&after[..end]);
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// Every `if:` and `unless:` a manifest states, as `(path, text)`: the
+/// entities [`filter_manifest`] judges, in the same places, the bodies of its
+/// inline includes included.
+pub fn conditions(m: &crate::Manifest) -> Vec<(String, String)> {
+    let mut out = scope_conditions(m);
+    // An inline include is a nested scope (`<group>`): its conditions are
+    // judged with the outer ones (see `filter_manifest`).
+    for (k, inc) in &m.includes {
+        let crate::types::IncludeKind::Inline(inner) = &inc.kind;
+        out.extend(
+            conditions(inner)
+                .into_iter()
+                .map(|(p, t)| (format!("includes.{k}.{p}"), t)),
+        );
+    }
+    out
+}
+
+/// [`conditions`] of this scope alone: an include's own condition, not its
+/// body's.
+pub fn scope_conditions(m: &crate::Manifest) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut add = |path: String, i: &Option<String>, u: &Option<String>| {
+        if let Some(t) = i {
+            out.push((format!("{path}.if"), t.clone()));
+        }
+        if let Some(t) = u {
+            out.push((format!("{path}.unless"), t.clone()));
+        }
+    };
+    for (n, node) in &m.nodes {
+        add(
+            format!("nodes.{n}"),
+            &node.if_condition,
+            &node.unless_condition,
+        );
+        for (kind, eps) in [
+            ("pub", &node.publishers),
+            ("sub", &node.subscribers),
+            ("cli", &node.cli),
+        ] {
+            for (e, p) in eps {
+                add(
+                    format!("nodes.{n}.{kind}.{e}"),
+                    &p.if_condition,
+                    &p.unless_condition,
+                );
+            }
+        }
+        for (e, p) in &node.srv {
+            add(
+                format!("nodes.{n}.srv.{e}"),
+                &p.if_condition,
+                &p.unless_condition,
+            );
+        }
+        for (k, p) in &node.paths {
+            add(
+                format!("nodes.{n}.paths.{k}"),
+                &p.if_condition,
+                &p.unless_condition,
+            );
+        }
+    }
+    for (k, t) in &m.topics {
+        add(format!("topics.{k}"), &t.if_condition, &t.unless_condition);
+    }
+    for (k, t) in &m.services {
+        add(
+            format!("services.{k}"),
+            &t.if_condition,
+            &t.unless_condition,
+        );
+    }
+    for (k, t) in &m.actions {
+        add(format!("actions.{k}"), &t.if_condition, &t.unless_condition);
+    }
+    for (k, t) in &m.paths {
+        add(
+            format!("event_chains.{k}"),
+            &t.if_condition,
+            &t.unless_condition,
+        );
+    }
+    for (k, t) in &m.includes {
+        add(
+            format!("includes.{k}"),
+            &t.if_condition,
+            &t.unless_condition,
+        );
+    }
+    out
 }
 
 /// One side of a comparison, or a value standing alone.
@@ -90,22 +227,36 @@ pub fn parse(text: &str, vars: bool) -> Parsed {
 /// Check if an entity should be included based on its `if:` and `unless:` conditions.
 ///
 /// Returns `true` if the entity should be kept.
-pub fn should_include(if_cond: Option<&str>, unless_cond: Option<&str>) -> bool {
-    if let Some(expr) = if_cond
-        && !evaluate(expr)
-    {
-        return false;
+///
+/// # Errors
+///
+/// A condition that still holds `$(` ([`evaluate`]).
+pub fn should_include(if_cond: Option<&str>, unless_cond: Option<&str>) -> Result<bool, CondError> {
+    for c in [if_cond, unless_cond].into_iter().flatten() {
+        evaluate(c)?;
     }
-    if let Some(expr) = unless_cond
-        && evaluate(expr)
-    {
-        return false;
-    }
-    true
+    Ok(keep(if_cond, unless_cond))
+}
+
+fn keep(if_cond: Option<&str>, unless_cond: Option<&str>) -> bool {
+    !if_cond.is_some_and(|e| !evaluate_substituted(e))
+        && !unless_cond.is_some_and(evaluate_substituted)
 }
 
 /// Filter a manifest in place, removing entities where conditions are false.
-pub fn filter_manifest(manifest: &mut crate::Manifest) {
+///
+/// # Errors
+///
+/// Every condition that still holds `$(`, before anything is removed
+/// ([`CondError::Unsubstituted`]): run [`crate::substitute_manifest`] first.
+pub fn filter_manifest(manifest: &mut crate::Manifest) -> Result<(), CondError> {
+    let left: Vec<(String, String)> = conditions(manifest)
+        .into_iter()
+        .filter(|(_, t)| t.contains("$("))
+        .collect();
+    if !left.is_empty() {
+        return Err(CondError::Unsubstituted { conditions: left });
+    }
     // Collect conditional node names BEFORE filtering — used by cleanup
     // to infer which refs are optional (their node had a condition).
     //
@@ -144,7 +295,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
         gone(
             "nodes",
             k,
-            should_include(
+            keep(
                 node.if_condition.as_deref(),
                 node.unless_condition.as_deref(),
             ),
@@ -154,7 +305,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
         gone(
             "topics",
             k,
-            should_include(
+            keep(
                 topic.if_condition.as_deref(),
                 topic.unless_condition.as_deref(),
             ),
@@ -164,21 +315,21 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
         gone(
             "services",
             k,
-            should_include(svc.if_condition.as_deref(), svc.unless_condition.as_deref()),
+            keep(svc.if_condition.as_deref(), svc.unless_condition.as_deref()),
         )
     });
     manifest.actions.retain(|k, act| {
         gone(
             "actions",
             k,
-            should_include(act.if_condition.as_deref(), act.unless_condition.as_deref()),
+            keep(act.if_condition.as_deref(), act.unless_condition.as_deref()),
         )
     });
     manifest.paths.retain(|k, path| {
         gone(
             "event_chains",
             k,
-            should_include(
+            keep(
                 path.if_condition.as_deref(),
                 path.unless_condition.as_deref(),
             ),
@@ -188,7 +339,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
         gone(
             "includes",
             k,
-            should_include(inc.if_condition.as_deref(), inc.unless_condition.as_deref()),
+            keep(inc.if_condition.as_deref(), inc.unless_condition.as_deref()),
         )
     });
 
@@ -198,7 +349,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
             gone(
                 &format!("nodes.{n}.paths"),
                 k,
-                should_include(
+                keep(
                     path.if_condition.as_deref(),
                     path.unless_condition.as_deref(),
                 ),
@@ -217,7 +368,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
             ("cli", &mut node.cli),
         ] {
             eps.retain(|e, p| {
-                let keep = should_include(p.if_condition.as_deref(), p.unless_condition.as_deref());
+                let keep = keep(p.if_condition.as_deref(), p.unless_condition.as_deref());
                 if !keep {
                     dropped_endpoints.insert(format!("{n}/{e}"));
                 }
@@ -229,7 +380,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
             }
         }
         node.srv.retain(|e, p| {
-            let keep = should_include(p.if_condition.as_deref(), p.unless_condition.as_deref());
+            let keep = keep(p.if_condition.as_deref(), p.unless_condition.as_deref());
             if !keep {
                 dropped_endpoints.insert(format!("{n}/{e}"));
             }
@@ -345,7 +496,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
     // its own node set.
     for (name, inc) in manifest.includes.iter_mut() {
         let crate::types::IncludeKind::Inline(inner) = &mut inc.kind;
-        filter_manifest(inner);
+        filter_manifest(inner)?;
         undeclared.extend(
             inner
                 .undeclared
@@ -364,6 +515,7 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) {
     manifest
         .undeclared
         .extend(before.into_iter().filter(|k| !after.contains(k)));
+    Ok(())
 }
 
 /// `topics.<t>`, `services.<s>`, `actions.<a>`: the entities the
@@ -587,7 +739,7 @@ mod tests {
              topics:\n  /only_a: { type: T, pub: [a/o] }\n",
         )
         .unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
         let mut u = m.undeclared.clone();
         u.sort();
         assert_eq!(
@@ -610,112 +762,112 @@ mod tests {
 
     #[test]
     fn test_bool_true() {
-        assert!(evaluate("true"));
+        assert!(evaluate("true").unwrap());
     }
 
     #[test]
     fn test_bool_false() {
-        assert!(!evaluate("false"));
+        assert!(!evaluate("false").unwrap());
     }
 
     #[test]
     fn test_bool_empty() {
-        assert!(!evaluate(""));
+        assert!(!evaluate("").unwrap());
     }
 
     #[test]
     fn test_bool_arbitrary() {
-        assert!(!evaluate("yes"));
-        assert!(!evaluate("1"));
+        assert!(!evaluate("yes").unwrap());
+        assert!(!evaluate("1").unwrap());
     }
 
     // ── Comparison ──
 
     #[test]
     fn test_eq_true() {
-        assert!(evaluate("'true' == 'true'"));
+        assert!(evaluate("'true' == 'true'").unwrap());
     }
 
     #[test]
     fn test_eq_false() {
-        assert!(!evaluate("'true' == 'false'"));
+        assert!(!evaluate("'true' == 'false'").unwrap());
     }
 
     #[test]
     fn test_neq() {
-        assert!(evaluate("'a' != 'b'"));
-        assert!(!evaluate("'a' != 'a'"));
+        assert!(evaluate("'a' != 'b'").unwrap());
+        assert!(!evaluate("'a' != 'a'").unwrap());
     }
 
     #[test]
     fn test_bare_words() {
-        assert!(evaluate("true == true"));
-        assert!(!evaluate("true == false"));
+        assert!(evaluate("true == true").unwrap());
+        assert!(!evaluate("true == false").unwrap());
     }
 
     // ── Compound ──
 
     #[test]
     fn test_and() {
-        assert!(evaluate("true and true"));
-        assert!(!evaluate("true and false"));
-        assert!(!evaluate("false and true"));
+        assert!(evaluate("true and true").unwrap());
+        assert!(!evaluate("true and false").unwrap());
+        assert!(!evaluate("false and true").unwrap());
     }
 
     #[test]
     fn test_or() {
-        assert!(evaluate("true or false"));
-        assert!(evaluate("false or true"));
-        assert!(!evaluate("false or false"));
+        assert!(evaluate("true or false").unwrap());
+        assert!(evaluate("false or true").unwrap());
+        assert!(!evaluate("false or false").unwrap());
     }
 
     #[test]
     fn test_compound_with_comparison() {
-        assert!(evaluate("'a' == 'a' and 'b' == 'b'"));
-        assert!(!evaluate("'a' == 'a' and 'b' == 'c'"));
-        assert!(evaluate("'a' == 'x' or 'b' == 'b'"));
+        assert!(evaluate("'a' == 'a' and 'b' == 'b'").unwrap());
+        assert!(!evaluate("'a' == 'a' and 'b' == 'c'").unwrap());
+        assert!(evaluate("'a' == 'x' or 'b' == 'b'").unwrap());
     }
 
     #[test]
     fn test_parentheses() {
-        assert!(evaluate("(true)"));
-        assert!(evaluate("(true and true)"));
-        assert!(evaluate("(false or true) and true"));
-        assert!(!evaluate("(false or true) and false"));
+        assert!(evaluate("(true)").unwrap());
+        assert!(evaluate("(true and true)").unwrap());
+        assert!(evaluate("(false or true) and true").unwrap());
+        assert!(!evaluate("(false or true) and false").unwrap());
     }
 
     // ── should_include ──
 
     #[test]
     fn test_include_no_conditions() {
-        assert!(should_include(None, None));
+        assert!(keep(None, None));
     }
 
     #[test]
     fn test_include_if_true() {
-        assert!(should_include(Some("true"), None));
+        assert!(keep(Some("true"), None));
     }
 
     #[test]
     fn test_include_if_false() {
-        assert!(!should_include(Some("false"), None));
+        assert!(!keep(Some("false"), None));
     }
 
     #[test]
     fn test_include_unless_true() {
-        assert!(!should_include(None, Some("true")));
+        assert!(!keep(None, Some("true")));
     }
 
     #[test]
     fn test_include_unless_false() {
-        assert!(should_include(None, Some("false")));
+        assert!(keep(None, Some("false")));
     }
 
     #[test]
     fn test_include_if_and_unless() {
-        assert!(should_include(Some("true"), Some("false")));
-        assert!(!should_include(Some("true"), Some("true")));
-        assert!(!should_include(Some("false"), Some("false")));
+        assert!(keep(Some("true"), Some("false")));
+        assert!(!keep(Some("true"), Some("true")));
+        assert!(!keep(Some("false"), Some("false")));
     }
 
     // ── filter_manifest ──
@@ -753,7 +905,7 @@ topics:
         assert_eq!(m.nodes.len(), 5);
         assert_eq!(m.topics.len(), 2);
 
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         assert_eq!(m.nodes.len(), 3);
         assert!(m.nodes.contains_key("enabled_node"));
@@ -786,7 +938,7 @@ topics:
       - conditional_node/input
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         assert!(!m.nodes.contains_key("conditional_node"));
         // Ref to conditional node silently dropped (inferred optional)
@@ -815,7 +967,7 @@ topics:
       - conditional_node/input
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         assert!(m.nodes.contains_key("conditional_node"));
         // Conditional node present — ref kept
@@ -840,7 +992,7 @@ topics:
       - nonexistent_node/input
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         // Ref to unconditional node kept (checker will error)
         let subs = &m.topics["data"].subscribers;
@@ -870,7 +1022,7 @@ topics:
       - optional_node_b/input
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         let subs = &m.topics["data"].subscribers;
         assert_eq!(subs.len(), 2);
@@ -903,7 +1055,7 @@ topics:
     sub: []
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         // gone_topic: both sides empty → removed
         assert!(!m.topics.contains_key("gone_topic"));
@@ -932,12 +1084,65 @@ topics:
     pub: [opt_pub/out]
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
         assert!(m.topics.contains_key("typed_only"));
         assert!(!m.topics.contains_key("gone_topic"));
     }
 
     // ── Conditional includes (issue #0043) ──
+
+    /// K47: a condition still holding `$(` has no truth value. Evaluating it
+    /// is an error, never false, and `filter_manifest` removes nothing.
+    #[test]
+    fn a_leftover_substitution_is_an_error_not_false() {
+        assert!(matches!(
+            evaluate("$(var main)"),
+            Err(CondError::Unsubstituted { .. })
+        ));
+        assert!(should_include(Some("$(var main)"), None).is_err());
+        let yaml = "args:\n  main: { type: bool }\nnodes:\n  clu:\n    if: $(var main)\n    pub: [out]\n\
+                    includes:\n  g:\n    nodes:\n      inner: { unless: $(var main) }\n";
+        let mut m = crate::parse::parse_manifest_str(yaml).unwrap();
+        let e = filter_manifest(&mut m).unwrap_err();
+        let CondError::Unsubstituted { conditions } = &e;
+        let paths: Vec<&str> = conditions.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["nodes.clu.if", "includes.g.nodes.inner.unless"],
+            "{e}"
+        );
+        assert!(m.nodes.contains_key("clu"), "nothing is removed");
+    }
+
+    /// K47: `substitute_manifest` reaches an inline include's body, so its
+    /// conditions are judged with the launch's value, not dropped.
+    #[test]
+    fn an_inline_include_is_substituted_with_the_scope_arguments() {
+        let yaml = "args:\n  main: { type: bool }\nincludes:\n  g:\n    if: $(var main)\n    nodes:\n      inner: { if: $(var main) }\n";
+        let m = crate::parse::parse_manifest_str(yaml).unwrap();
+        let args = std::collections::HashMap::from([("main".to_string(), "true".to_string())]);
+        let mut s = crate::substitute_manifest(&m, &args).unwrap();
+        filter_manifest(&mut s).unwrap();
+        let inner = s.includes["g"].inline().expect("the include is kept");
+        assert!(inner.nodes.contains_key("inner"));
+    }
+
+    /// K47: the parser refuses a condition reading an undeclared argument; an
+    /// inline include may read the arguments of the scope around it.
+    #[test]
+    fn a_condition_reads_only_declared_arguments() {
+        let e = crate::parse::parse_manifest_str("nodes:\n  clu:\n    if: $(var main)\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("nodes.clu.if") && e.contains("`main`") && e.contains("args:"),
+            "{e}"
+        );
+        crate::parse::parse_manifest_str(
+            "args:\n  main:\nincludes:\n  g:\n    nodes:\n      inner: { if: $(var main) == 'x' }\n",
+        )
+        .expect("an inline include reads the outer arguments");
+    }
 
     #[test]
     fn test_conditions_inside_an_inline_include_are_evaluated() {
@@ -962,7 +1167,7 @@ includes:
           image: {}
 "#;
         let mut m = crate::parse::parse_manifest_str(yaml).unwrap();
-        crate::cond::filter_manifest(&mut m);
+        crate::cond::filter_manifest(&mut m).unwrap();
 
         let inner = m.includes["sensors"].inline().expect("inline include");
         assert!(
@@ -1011,7 +1216,7 @@ topics:
         let mut m = crate::parse_manifest_str(yaml).unwrap();
         assert_eq!(m.includes.len(), 2);
 
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         assert!(m.includes.is_empty(), "both includes are false");
         // The ref into the dropped external include is gone; the topic keeps
@@ -1056,7 +1261,7 @@ topics:
       - perception/points_in
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         assert_eq!(m.includes.len(), 2);
         for (name, inc) in &m.includes {
@@ -1090,7 +1295,7 @@ topics:
     type: std_msgs/msg/String
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
         assert!(m.topics.contains_key("/sensing/points"));
         assert!(m.topics.contains_key("/unused"));
     }
@@ -1116,7 +1321,7 @@ actions:
     type: example_interfaces/action/Fibonacci
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
         assert!(m.services.contains_key("/control/control_mode_request"));
         assert!(m.actions.contains_key("/planning/route"));
         // Without a mark and without endpoints the cleanup still drops them.
@@ -1146,7 +1351,7 @@ topics:
       - percption/points_in
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
 
         assert_eq!(m.includes.len(), 1, "unconditional include survives");
         assert_eq!(
@@ -1186,7 +1391,7 @@ services:
     server: [tracker/reset]
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
         let t = &m.nodes["tracker"];
         assert!(t.subscribers.contains_key("detection01"));
         assert!(!t.subscribers.contains_key("detection03"));
@@ -1239,7 +1444,7 @@ nodes:
         output: [state]
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
         let paths = &m.nodes["init"].paths;
         assert_eq!(paths["on_initialize"].reads, vec!["twist".to_string()]);
         assert_eq!(paths["on_initialize"].output, vec!["state".to_string()]);
@@ -1265,7 +1470,7 @@ topics:
     external: pub
 "#;
         let mut m = crate::parse_manifest_str(yaml).unwrap();
-        filter_manifest(&mut m);
+        filter_manifest(&mut m).unwrap();
         let ep = &m.nodes["tracker"].subscribers["detection03"];
         assert!(ep.if_condition.is_none());
         assert_eq!(m.topics["/in03"].subscribers.len(), 1);
