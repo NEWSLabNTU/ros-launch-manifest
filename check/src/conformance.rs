@@ -57,6 +57,12 @@ struct Case {
     /// The verdict the trace must get (`holds`, `violated`, `unverified`).
     #[serde(default)]
     verdict: Option<Verdict>,
+    /// A violated trace: the breach instant, ms, on the judging monitor's
+    /// clock (since v0.3.66, play_launch #32): the earliest instant at which
+    /// the trace up to then decides the violation. Only the first breach,
+    /// since a realizer reports each (rule, endpoint) once.
+    #[serde(default)]
+    breach_ms: Option<f64>,
     /// A launch tree (since v0.3.57): the launch configurations its launch
     /// files set, by name. The contract's values are evaluated against it
     /// before the rules run: a `$(var)` it does not name is unset, a
@@ -164,6 +170,19 @@ pub fn run_case(dir: &Path) -> Result<(), String> {
     if case.trace.is_some() {
         let t = trace_case_from(dir, case, manifest)?;
         let got = judge_trace(&t.check);
+        if got == t.verdict
+            && let Some(want) = t.breach_ms
+        {
+            return match breach(&t.check) {
+                Some(b) if (b.at_ms - want).abs() < 1e-6 => Ok(()),
+                other => Err(format!(
+                    "[{}] {}: expected the breach at {want} ms, the reference judge gives {:?}",
+                    t.register,
+                    dir.display(),
+                    other.map(|b| b.at_ms)
+                )),
+            };
+        }
         return if got == t.verdict {
             Ok(())
         } else {
@@ -392,6 +411,9 @@ pub struct TraceCase {
     pub register: String,
     pub check: TraceCheck,
     pub verdict: Verdict,
+    /// The first breach instant the case states, ms ([`breach`] must give
+    /// it); a realizer checks that its monitor decides the violation then.
+    pub breach_ms: Option<f64>,
 }
 
 /// What a run-time case judges, with the trace.
@@ -502,6 +524,7 @@ fn trace_case_from(
     mut manifest: ros_launch_manifest_types::Manifest,
 ) -> Result<TraceCase, String> {
     let reg = case.register.clone();
+    let breach_ms = case.breach_ms;
     let spec = case.trace.expect("a trace case");
     let verdict = case
         .verdict
@@ -787,6 +810,7 @@ fn trace_case_from(
         register: reg,
         check,
         verdict,
+        breach_ms,
     })
 }
 
@@ -968,6 +992,160 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
             }
         }
     }
+}
+
+/// When a violation is decided (since v0.3.66, play_launch #32).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Breach {
+    /// The first breach instant, ms, on the judging monitor's clock: the
+    /// earliest instant at which the trace up to then decides the violation.
+    pub at_ms: f64,
+    /// Where the instant depends on the far end of a link (a loss is decided
+    /// at the far end's publish plus `max_latency`), the clock offset ε of
+    /// that link: the instant is `at_ms ± within_ms`. 0 elsewhere.
+    pub within_ms: f64,
+}
+
+/// The first breach instant of a violated trace (play_launch #32), `None`
+/// when [`judge_trace`] does not give `Violated`. A take whose being on time
+/// cannot be decided (rlm #108) is counted as on time, so the instant is one
+/// the trace decides whatever the undecided takes were.
+pub fn breach(check: &TraceCheck) -> Option<Breach> {
+    if judge_trace(check) != Verdict::Violated {
+        return None;
+    }
+    let at = |at_ms: f64| {
+        Some(Breach {
+            at_ms,
+            within_ms: 0.0,
+        })
+    };
+    match check {
+        TraceCheck::Outage(t) => at(down_intervals(t, true).first()?.0),
+        TraceCheck::Availability {
+            trace,
+            min,
+            over_ms,
+        } => at(availability_breach(
+            &down_intervals(trace, true),
+            (1.0 - min) * over_ms,
+            *over_ms,
+        )?),
+        TraceCheck::Outages {
+            trace,
+            max,
+            in_ms,
+            nominal_gap_ms,
+        } => {
+            let starts = episode_starts(trace, (*nominal_gap_ms)?, true);
+            let m = *max as usize;
+            at(starts.windows(m + 1).find(|w| w[m] - w[0] < *in_ms)?[m])
+        }
+        TraceCheck::Lossless(t) => {
+            let max = t.max_latency_ms?;
+            let allowance = t.allowance_ms.unwrap_or(0.0);
+            let first = t
+                .publish_at_ms
+                .iter()
+                .zip(&t.latency_ms)
+                .filter(|(p, l)| (**p as f64) >= allowance && !on_time(t, **l).unwrap_or(true))
+                .map(|(p, _)| *p as f64 + max)
+                .fold(f64::INFINITY, f64::min);
+            first.is_finite().then_some(Breach {
+                at_ms: first,
+                within_ms: t.clock_offset_ms.unwrap_or(0.0),
+            })
+        }
+        TraceCheck::Miss {
+            max_latency_ms,
+            window,
+            max_consecutive,
+            latency_ms,
+            ..
+        } => {
+            let outcome: Vec<bool> = latency_ms
+                .iter()
+                .map(|l| l.is_none_or(|l| l as f64 > *max_latency_ms))
+                .collect();
+            // The first activation after which the prefix is violated, decided
+            // at its own deadline: activation i (from 1) is at i * 100 ms.
+            let k = (1..=outcome.len()).find(|&n| {
+                judge_window(&outcome[..n], *window, *max_consecutive) == Verdict::Violated
+            })?;
+            at(k as f64 * 100.0 + max_latency_ms)
+        }
+        TraceCheck::MinRate {
+            min_rate_hz,
+            tolerance_ms,
+            publish_at_ms: times,
+            end_ms,
+            ..
+        }
+        | TraceCheck::SubMinRate {
+            min_rate_hz,
+            tolerance_ms,
+            take_at_ms: times,
+            end_ms,
+            ..
+        } => {
+            let bound = 1000.0 / min_rate_hz + (*tolerance_ms)?;
+            let mut times = times.clone();
+            if let Some(&last) = times.last()
+                && *end_ms > last
+            {
+                times.push(*end_ms);
+            }
+            let g = times.windows(2).find(|g| (g[1] - g[0]) as f64 > bound)?;
+            at(g[0] as f64 + bound)
+        }
+        TraceCheck::Creations {
+            count,
+            deferred,
+            created_at_ms,
+            first_spin_ms,
+            ..
+        } => {
+            let mut sorted = created_at_ms.clone();
+            sorted.sort();
+            let mut first = sorted.get(*count as usize).map(|&t| t as f64);
+            if !*deferred && let Some(spin) = first_spin_ms {
+                let by_spin = sorted.iter().filter(|&&t| t <= *spin).count() as u32;
+                let under = (by_spin < *count).then_some(*spin as f64);
+                let late = sorted.iter().find(|&&t| t > *spin).map(|&t| t as f64);
+                for c in [under, late].into_iter().flatten() {
+                    first = Some(first.map_or(c, |f| f.min(c)));
+                }
+            }
+            at(first?)
+        }
+        // Its trace carries no publish instants, only ages.
+        TraceCheck::SourceLatencyExternal { .. } => None,
+    }
+}
+
+/// The first instant at which some window of `over` holds more than `budget`
+/// of down-time: a window ending at that instant starts at 0 or at a
+/// down-interval's start, clamped, and its down-time grows only inside down
+/// intervals.
+fn availability_breach(down: &[(f64, f64)], budget: f64, over: f64) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    let starts = std::iter::once(0.0).chain(down.iter().map(|d| d.0));
+    for s in starts {
+        let mut acc = 0.0;
+        for &(a, b) in down {
+            let (a, b) = (a.max(s), b.min(s + over));
+            if a >= b {
+                continue;
+            }
+            if acc + (b - a) > budget + 1e-9 {
+                let t = a + (budget - acc).max(0.0);
+                best = Some(best.map_or(t, |x: f64| x.min(t)));
+                break;
+            }
+            acc += b - a;
+        }
+    }
+    best
 }
 
 /// Whether a take is on time: within the subscriber's `max_latency` of its

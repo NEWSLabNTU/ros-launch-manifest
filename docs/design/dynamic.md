@@ -50,6 +50,51 @@ trace that satisfies the formula and one that breaks it.
 | `safe_state.settle` | `□ (react → ◇_[0, settle] safe)`; the safe state's `commands` hold from then | `safe-state-violated`, `safe-state-unjudged` | levels tests |
 | `links.<n>.max_transport` | `□ (pub(m) → ◇_[0, max_transport] take(m))` per hop across the link | `check --against <run>` (`transport-exceeded`), by decision (links.md L5) not live | `check --against` tests |
 
+## Breach instants, rule ids and detection delay (since v0.3.66)
+
+Decided on play_launch #32 (design: play_launch
+`docs/design/runtime-check-definitions.md`, PR 86; signed off by nano-ros, an
+amendment to shared-timing-analysis.md 12.3 Q12): the meaning of each check
+is rlm's, including **when** a violation is decided.
+
+- **The breach instant `t_b`** of a violated trace is the earliest instant at
+  which the trace up to then decides the violation, on the judging monitor's
+  clock. It is a consequence of the trace and the contract, the same for
+  every realizer: `check::conformance::breach` computes it, and a run-time
+  case states it as `breach_ms`. Where it depends on the far end of a link (a
+  loss is decided at the far end's publish plus `max_latency`) it is
+  `t_b ± ε`, ε the link's `clock_offset` (rlm #109), and `Breach::within_ms`
+  carries ε; across a link with no ε the check is unverified, as on-time is.
+  A take whose being on time is undecided counts as on time.
+- **Only the first breach** per (rule, endpoint) is pinned: realizers report
+  each once. `k35-outage-first-breach-of-two` checks that a second, longer
+  breach does not move the first.
+- **The detection delay** `D = t_known − t_b`, from the breach to the monitor
+  knowing, is the realizer's: it states, per rule id and beside the term ids
+  its analysis charges, a formula whose code terms are its own (a sweep
+  period, a spin, a park granule) and whose host terms come from
+  `measured.<target>` (the tick, a timer's jitter, ε). An FDTI charges `D`. The
+  time from knowing to the report leaving the realizer (writing a note,
+  batching) is a separate term `R`, added only where a reaction goes through
+  the report. A realizer may state no bound for a trigger class; an FDTI that
+  charges it is then not bounded, naming it.
+- **One rule id per key**, below; a realizer's other id for the same key is
+  read as an alias for one release.
+
+| Key | `t_b` | Rule id | Alias (one release) |
+|---|---|---|---|
+| `sub.max_outage` | the last on-time take (or the creation, plus the allowance on the first interval) plus `max_outage`, accruing only while expected | `outage-runtime` | nano-ros `silence-runtime` |
+| `sub.max_latency` (a late take) | not a violation by itself: a late take counts as lost, judged through `max_outage` and `lossless`; a realizer may log it as info | `late-take` (info) | nano-ros `late-take-runtime` |
+| `sub.availability` | the first instant some window of `over` holds more than `(1 − min)·over` of down-time | `availability-runtime` | — |
+| `sub.outages` | the start of the `max + 1`-th episode in a window | `outages-runtime` | — |
+| `topics.lossless` | the first lost sample's publish plus `max_latency`, `± ε` | `lossless-runtime` | — |
+| `pub.min_rate` | the first gap's start plus `1/f + tol` | `rate-hierarchy-runtime` | — |
+| `sub.min_rate` | the first take gap's start plus `1/f + tol` | `sub-rate-runtime` | — |
+| `miss` (event chain) | the deadline (`t_in + max_latency`) of the activation that first breaks the window | `miss-window-runtime`, `miss-consecutive-runtime` | nano-ros `deadline-miss-runtime` (single misses) |
+| event chain `max_latency` | `t_in + max_latency`, whether or not an output ever comes | `max-latency-runtime` | — |
+| `count` / `created` | the creation past `count`; for `init`, the first spin when fewer exist then, or a creation after it, whichever is first | `endpoint-count-runtime` | — |
+| `fault_reaction.within` | the violation plus `within` | `reaction-within-runtime` | nano-ros `route-deadline-runtime` |
+
 ## What the tests established
 
 - (before v0.3.48, when `drop` was a key) `drop` was the window bound it was defined as; the long-run ratio the old
