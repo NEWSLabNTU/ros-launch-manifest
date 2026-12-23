@@ -1,0 +1,7 @@
+# Proof plan C2, C3: the topic's only publisher is external and states no
+# rate, so whether it sends is a fact this contract does not state. The
+# outage requirement is unverified (a warning), not refused.
+nodes:
+  s: { sub: { in: { max_outage: 1s } } }
+topics:
+  /t: { type: std_msgs/msg/Header, external: pub, sub: [s/in] }

@@ -110,6 +110,27 @@ impl ros_launch_manifest_types::values::Lookup for Configurations<'_> {
 struct Expected {
     rule: String,
     path: String,
+    /// `error`, `warning` or `info`: compared only where the case states
+    /// it, so a case that names none still holds a finding by rule and path.
+    #[serde(default)]
+    severity: Option<String>,
+    /// For a run-based finding, the proof plan's word for it (C2, C3):
+    /// `infeasible`, `design misfit` or `unverified`. Compared only where
+    /// the case states it.
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+/// The kind a diagnostic's message names in its first words, if any.
+fn kind_of(message: &str) -> Option<String> {
+    ["infeasible", "design misfit", "unverified"]
+        .into_iter()
+        .find(|k| {
+            message
+                .strip_prefix(k)
+                .is_some_and(|rest| rest.starts_with(':'))
+        })
+        .map(str::to_string)
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,6 +216,8 @@ pub fn run_case(dir: &Path) -> Result<(), String> {
     let value_findings = value_errors.into_iter().map(|e| Expected {
         rule: e.code.to_string(),
         path: e.path,
+        severity: Some("error".to_string()),
+        kind: None,
     });
     let mut found: Vec<Expected> = run_checks(&manifest)
         .diagnostics
@@ -215,12 +238,33 @@ pub fn run_case(dir: &Path) -> Result<(), String> {
                 .unwrap_or_default(),
         )
         .map(|d| Expected {
+            kind: kind_of(&d.message),
+            severity: Some(d.severity.to_string()),
             rule: d.rule_id,
             path: d.path,
         })
         .chain(value_findings)
         .filter(|d| case.rules.contains(&d.rule))
         .collect();
+    // A severity or kind the case does not state for that finding is not
+    // compared.
+    for f in &mut found {
+        let stated = |pick: fn(&Expected) -> bool| {
+            case.expect
+                .iter()
+                .any(|w| w.rule == f.rule && w.path == f.path && pick(w))
+        };
+        let (severity, kind) = (
+            stated(|w| w.severity.is_some()),
+            stated(|w| w.kind.is_some()),
+        );
+        if !severity {
+            f.severity = None;
+        }
+        if !kind {
+            f.kind = None;
+        }
+    }
     found.sort();
     found.dedup();
     let mut want = case.expect.clone();

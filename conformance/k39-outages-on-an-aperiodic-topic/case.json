@@ -1,3 +1,3 @@
 { "register": "K39",
   "rules": ["outage-aperiodic"],
-  "expect": [{"rule": "outage-aperiodic", "path": "nodes.s.sub.in.outages"}] }
+  "expect": [{"rule": "outage-aperiodic", "path": "nodes.s.sub.in.outages", "severity": "error", "kind": "design misfit"}] }
