@@ -907,20 +907,94 @@ fn a_timer_chain_starts_with_a_boundary() {
     );
 }
 
-/// `manifest_periodic`: every hop is a `state: true` subscription, so the
-/// route from `/current_pose` to `/control_cmd` does not exist. The state
-/// edges are not causal and the chain is skipped, named.
+/// `manifest_periodic`: every hop is a `state: true` subscription read by a
+/// timer. Until v0.3.66 the route did not exist (`NoRoute`): derive routed
+/// over triggering hops only. The definition charges a full period per
+/// timer boundary anywhere on a route (ros-launch-manifest#20 (1),
+/// autoware-contract #144), so the route crosses the two reads, each timer a
+/// boundary. Its 133 ms of sampling against the 50 ms bound is the
+/// feasibility check's to report, not a missing route.
 #[test]
-fn a_state_only_topology_has_no_route() {
+fn a_state_only_topology_routes_through_its_reads() {
     let (input, report) = mapper_input_from_model(&periodic(), &DeriveFacts::default());
-    assert!(input.chains.is_empty());
+    assert!(
+        report.chains_skipped.is_empty(),
+        "{:?}",
+        report.chains_skipped
+    );
+    assert_eq!(input.chains.len(), 1);
     assert_eq!(
-        report.chains_skipped,
-        vec![SkippedChain {
-            scope_path: s("//pose_to_cmd"),
-            reason: ChainSkip::NoRoute,
-            cycles: Vec::new(),
-        }]
+        input.chains[0].elements,
+        vec![
+            ChainElement::Boundary {
+                node: s("/trajectory_planner"),
+                path: s("periodic"),
+                period_ms: 100.0,
+                exec_ms: None,
+                role: None,
+            },
+            ChainElement::Boundary {
+                node: s("/controller"),
+                path: s("periodic"),
+                period_ms: 1000.0 / 30.0,
+                exec_ms: None,
+                role: None,
+            },
+        ]
+    );
+}
+
+/// autoware-contract #144, the tracker shape: the detections reach the
+/// tracker through a sampled subscription its 10 Hz publish timer reads,
+/// mid-route. The chain from the points to the tracked objects is the
+/// lidar's stimulus, a segment (the detector), then the tracker's timer as a
+/// boundary; before v0.3.66 it was `NoRoute`.
+#[test]
+fn a_chain_crosses_a_sampled_read_mid_route() {
+    let model = Model::new(&[("/", None)])
+        .node("/lidar", "/", None)
+        .node("/detector", "/", None)
+        .node("/tracker", "/", None)
+        .timer("/lidar", "scan", 10.0, &["points"], Some(1.0))
+        .input("/detector", "detect", &["points"], &["objects"], Some(40.0))
+        .timer("/tracker", "publish", 10.0, &["tracked"], Some(5.0))
+        .state_sub("/tracker/objects")
+        .topic("/points", &["/lidar/points"], &["/detector/points"])
+        .topic("/objects", &["/detector/objects"], &["/tracker/objects"])
+        .topic("/tracked", &["/tracker/tracked"], &[])
+        .scope_path(
+            "/",
+            "points_to_tracked",
+            &["/points"],
+            &["/tracked"],
+            Some(300.0),
+        )
+        .done();
+    let (input, report) = mapper_input_from_model(&model, &DeriveFacts::default());
+    assert!(
+        report.chains_skipped.is_empty(),
+        "{:?}",
+        report.chains_skipped
+    );
+    assert_eq!(
+        input.chains[0].elements,
+        vec![
+            ChainElement::Boundary {
+                node: s("/lidar"),
+                path: s("scan"),
+                period_ms: 100.0,
+                exec_ms: None,
+                role: Some(ElementRole::Stimulus),
+            },
+            segment(&[("/detector", "detect")]),
+            ChainElement::Boundary {
+                node: s("/tracker"),
+                path: s("publish"),
+                period_ms: 100.0,
+                exec_ms: None,
+                role: None,
+            },
+        ]
     );
 }
 
