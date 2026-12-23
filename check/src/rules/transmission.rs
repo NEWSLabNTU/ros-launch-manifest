@@ -2,22 +2,30 @@
 //! subscriber's `max_latency`, `max_outage` and `availability`, a topic's
 //! `lossless` and `depends_on`, and a link's `loss`.
 //!
-//! - `link-exceeds-latency` (error): the link a subscriber names is
-//!   designed slower than the subscriber requires (`links.<l>.max_transport`
-//!   above `sub.<e>.max_latency`).
-//! - `outage-aperiodic` (error): a `max_outage` (or `availability`), or an
-//!   `outages` (since v0.3.55, rlm #38), on a topic whose every publisher is
-//!   `aperiodic`, `once`, or external with no rate: no publisher is expected
+//! Errors say which kind they are (proof-plan.md C3, section 3.1).
+//!
+//! - `link-exceeds-latency` (error, design misfit): the link a subscriber
+//!   names is designed slower than the subscriber requires
+//!   (`links.<l>.max_transport` above `sub.<e>.max_latency`). The run where
+//!   the link takes its full bound misses the requirement.
+//! - `outage-aperiodic`: a `max_outage` (or `availability`), or an
+//!   `outages` (since v0.3.55, rlm #38), on a topic no publisher is expected
 //!   to send, so a silence is no outage, and the topic has no nominal gap
-//!   from which an outage episode is counted.
-//! - `outage-zero` (error, since v0.3.65): a `max_outage` of zero on a topic
+//!   from which an outage episode is counted. An error (design misfit) when
+//!   every publisher is declared here as `aperiodic` or `once`: the run in
+//!   which none sends is the publishers' own design. *Unverified* (a
+//!   warning) when an external publisher states no rate: whether it sends
+//!   is a fact this manifest does not state (C2).
+//! - `outage-zero` (error, infeasible, since v0.3.65): a `max_outage` of zero on a topic
 //!   this contract's publishers promise to send. Two on-time takes are at
 //!   least 1 ns apart, so no run can meet it, whatever the discovery
 //!   allowance (proofs/RlmProofs/Refusal.lean, `zeroOutage`). A contract
 //!   with `modes:` is not judged: a run may stay in a level that does not
 //!   expect the topic, where no outage accrues.
-//! - `lossless-unbounded-link` (error): a `lossless` topic's subscriber on
-//!   no link, or on a link that states no `loss`.
+//! - `lossless-unbounded-link` (warning, *unverified*): a `lossless`
+//!   topic's subscriber on no link, or on a link that states no `loss`. The
+//!   missing loss bound is a fact, so the requirement is not judged (C2);
+//!   through v0.3.65 this was an error.
 //! - `depends-on-unknown`, `depends-on-cycle` (error): a `depends_on` that
 //!   names no topic of this manifest, or that leads back to its own topic.
 //! - `availability-unproven` (info): an `availability` cannot be proven at
@@ -28,7 +36,11 @@
 //!   a necessary check only.
 
 use super::{ValidationRule, endpoint_topic::topic_for_sub};
-use crate::{CheckContext, check::Severity, graph::DataflowGraph};
+use crate::{
+    CheckContext,
+    check::{Refusal, Severity},
+    graph::DataflowGraph,
+};
 use ros_launch_manifest_types::{
     Created, EffectiveTrigger, EndpointProps, ExternalSide, Manifest, OptBound, TopicDecl,
 };
@@ -58,8 +70,9 @@ impl ValidationRule for LinkExceedsLatencyRule {
                 continue;
             };
             if t > l {
-                ctx.error(
+                ctx.refuse(
                     self.id(),
+                    Refusal::DesignMisfit,
                     &format!("nodes.{n}.sub.{e}.max_latency"),
                     format!(
                         "subscriber '{n}/{e}' requires a sample within {l}ms of its publish \
@@ -141,17 +154,38 @@ impl ValidationRule for OutageAperiodicRule {
             let Some((tname, topic)) = topic_for_sub(manifest, n, e) else {
                 continue;
             };
-            if topic_unrated(manifest, topic) {
-                for key in keys {
-                    ctx.error(
+            if !topic_unrated(manifest, topic) {
+                continue;
+            }
+            // Every publisher declared here and unrated: the design itself
+            // says none sends. An external publisher with no rate may send;
+            // that is a missing fact, not a misfit.
+            let external = matches!(topic.external, Some(ExternalSide::Pub | ExternalSide::Both));
+            let declared = !topic.publishers.is_empty() && !external;
+            for key in keys {
+                let path = format!("nodes.{n}.sub.{e}.{key}");
+                if declared {
+                    ctx.refuse(
                         self.id(),
-                        &format!("nodes.{n}.sub.{e}.{key}"),
+                        Refusal::DesignMisfit,
+                        &path,
                         format!(
                             "subscriber '{n}/{e}' states `{key}`, but no publisher of topic \
-                             '{tname}' is expected to send: each is `aperiodic`, `once`, or \
-                             external with no rate. A silence there is no outage, and the \
-                             topic has no nominal gap to count an outage episode from. State \
-                             the publisher's rate (a heartbeat), or drop the key"
+                             '{tname}' is expected to send: each is `aperiodic` or `once`. A \
+                             silence there is no outage, and the topic has no nominal gap to \
+                             count an outage episode from. State the publisher's rate (a \
+                             heartbeat), or drop the key"
+                        ),
+                    );
+                } else {
+                    ctx.unverified(
+                        self.id(),
+                        &path,
+                        format!(
+                            "subscriber '{n}/{e}' states `{key}`, but topic '{tname}' has an \
+                             external publisher that states no rate, so this manifest does not \
+                             say whether it sends, nor what nominal gap an outage is counted \
+                             from. State the topic's rate, or drop the key"
                         ),
                     );
                 }
@@ -190,8 +224,9 @@ impl ValidationRule for OutageZeroRule {
                 continue;
             };
             if topic_expected(manifest, topic) {
-                ctx.error(
+                ctx.refuse(
                     self.id(),
+                    Refusal::Infeasible,
                     &format!("nodes.{n}.sub.{e}.max_outage"),
                     format!(
                         "subscriber '{n}/{e}' allows no silence at all on topic '{tname}' \
@@ -229,13 +264,13 @@ impl ValidationRule for LosslessUnboundedLinkRule {
                     (Some(l), None) => format!("names the link '{l}', which states no `loss`"),
                     (Some(_), Some(_)) => continue,
                 };
-                ctx.error(
+                ctx.unverified(
                     self.id(),
                     &format!("topics.{tname}.lossless"),
                     format!(
                         "topic '{tname}' is `lossless`, but its subscriber '{sref}' {why}: no \
                          transport can promise delivery within a deadline over a link whose \
-                         losses are unbounded. State `links.<l>.loss: {{ max, in }}` on the \
+                         losses are not bounded, so the requirement is not judged. State `links.<l>.loss: {{ max, in }}` on the \
                          link it crosses"
                     ),
                 );
@@ -402,6 +437,65 @@ mod tests {
             .collect()
     }
 
+    /// What each case reports: an error that names its kind, or a warning
+    /// that says the requirement is unverified (proof-plan.md C2, C3).
+    fn verdicts(yaml: &str) -> Vec<(String, crate::Severity, String)> {
+        let m = parse_manifest_str(yaml).unwrap();
+        run_checks(&m)
+            .diagnostics
+            .into_iter()
+            .filter(|d| {
+                [
+                    "link-exceeds-latency",
+                    "outage-aperiodic",
+                    "outage-zero",
+                    "lossless-unbounded-link",
+                ]
+                .contains(&d.rule_id.as_str())
+            })
+            .map(|d| {
+                let head = d.message.split(':').next().unwrap_or("").to_string();
+                (d.rule_id, d.severity, head)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn refusals_name_their_kind_and_a_missing_fact_is_unverified() {
+        use crate::Severity::{Error, Warning};
+        let v = |r: &str, s, h: &str| vec![(r.to_string(), s, h.to_string())];
+        assert_eq!(
+            verdicts(
+                "links:\n  l: { max_transport: 20ms }\nnodes:\n  s:\n    sub:\n      a: { link: l, max_latency: 10ms }\n"
+            ),
+            v("link-exceeds-latency", Error, "design misfit")
+        );
+        assert_eq!(
+            verdicts(
+                "nodes:\n  p:\n    pub:\n      o: { aperiodic: true }\n    paths:\n      w: { trigger: aperiodic, output: [o] }\n  s:\n    sub:\n      a: { max_outage: 1s }\ntopics:\n  /t: { type: T, pub: [p/o], sub: [s/a] }\n"
+            ),
+            v("outage-aperiodic", Error, "design misfit")
+        );
+        assert_eq!(
+            verdicts(
+                "nodes:\n  s:\n    sub:\n      a: { max_outage: 1s }\ntopics:\n  /t: { type: T, external: pub, sub: [s/a] }\n"
+            ),
+            v("outage-aperiodic", Warning, "unverified")
+        );
+        assert_eq!(
+            verdicts(
+                "nodes:\n  p:\n    pub: { o: {} }\n    paths:\n      tick: { trigger: { timer: { rate: 10Hz } }, output: [o] }\n  s:\n    sub:\n      a: { max_outage: 0ms }\ntopics:\n  /t: { type: T, pub: [p/o], sub: [s/a] }\n"
+            ),
+            v("outage-zero", Error, "infeasible")
+        );
+        assert_eq!(
+            verdicts(
+                "nodes:\n  s:\n    sub:\n      a: {}\ntopics:\n  /t: { type: T, lossless: true, sub: [s/a] }\n"
+            ),
+            v("lossless-unbounded-link", Warning, "unverified")
+        );
+    }
+
     #[test]
     fn a_link_slower_than_the_requirement_is_refused() {
         let base = "links:\n  l: { max_transport: 20ms }\nnodes:\n  s:\n    sub:\n      a: { link: l, max_latency: LAT }\n";
@@ -446,7 +540,7 @@ mod tests {
             rules("nodes:\n  s:\n    sub:\n      a: { max_outage: 1s }\ntopics:\n  /t: { type: T, pub: [q/o], sub: [s/a] }\n")
                 .is_empty()
         );
-        // External with no rate: refused; with a rate: expected to send.
+        // External with no rate: unverified; with a rate: expected to send.
         let ext = "nodes:\n  s:\n    sub:\n      a: { max_outage: 1s }\ntopics:\n  /t: { type: T, external: pub, sub: [s/a] RATE}\n";
         assert_eq!(rules(&ext.replace("RATE", "")), hit);
         assert!(rules(&ext.replace("RATE", ", rate: 10Hz")).is_empty());

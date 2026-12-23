@@ -22,6 +22,25 @@ impl std::fmt::Display for Severity {
     }
 }
 
+/// The two kinds of run-based error (proof-plan.md C3, section 3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// No run on which the facts hold and the designs are realised meets
+    /// the requirement.
+    Infeasible,
+    /// One such run, with each design at its stated limit, misses it.
+    DesignMisfit,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::Infeasible => write!(f, "infeasible"),
+            Refusal::DesignMisfit => write!(f, "design misfit"),
+        }
+    }
+}
+
 /// A diagnostic message from a validation rule.
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
@@ -84,6 +103,23 @@ impl CheckContext {
 
     pub fn warning(&mut self, rule_id: &str, path: &str, message: String) {
         self.emit(rule_id, Severity::Warning, path, message);
+    }
+
+    /// A run-based refusal (proof-plan.md C3, section 3.1): an error that
+    /// says which of the two kinds it is.
+    pub fn refuse(&mut self, rule_id: &str, kind: Refusal, path: &str, message: String) {
+        self.emit(rule_id, Severity::Error, path, format!("{kind}: {message}"));
+    }
+
+    /// A requirement this rule cannot judge because a fact it needs is not
+    /// stated (proof-plan.md C2): never a refusal.
+    pub fn unverified(&mut self, rule_id: &str, path: &str, message: String) {
+        self.emit(
+            rule_id,
+            Severity::Warning,
+            path,
+            format!("unverified: {message}"),
+        );
     }
 
     pub fn has_errors(&self) -> bool {
