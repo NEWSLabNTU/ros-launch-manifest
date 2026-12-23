@@ -1,0 +1,1 @@
+{"register": "K38", "target": {"name": "robot", "measured": {"robot": {"clock_offset": {"lan": {"max": "2ms", "source": "measured", "n": 86400, "run": "chronyc tracking 24h"}}}}}, "trace": {"source_latency_external": "s/in", "stamp_age_ms": [14, 17]}, "verdict": "holds"}

@@ -1,0 +1,14 @@
+# Register K38, run time (since v0.3.67, rlm #108): the external producer
+# states 5ms of source latency, the subscriber 10ms of hop latency over the
+# link `lan`. At each take, take - stamp <= 5ms + 10ms + eps, eps the
+# target's clock_offset for `lan`. eps = 2ms: 17ms is within 17ms. With eps = 0 it would breach 15ms: the offset bound is what holds it.
+links:
+  lan: { max_transport: 5ms }
+nodes:
+  s:
+    sub: { in: { link: lan, max_latency: 10ms } }
+topics:
+  /cam:
+    type: sensor_msgs/msg/Image
+    sub: [s/in]
+    external: { side: pub, source_latency: 5ms }

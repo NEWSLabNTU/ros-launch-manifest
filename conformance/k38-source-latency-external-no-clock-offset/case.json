@@ -1,0 +1,1 @@
+{"register": "K38", "target": {"name": "robot"}, "trace": {"source_latency_external": "s/in", "stamp_age_ms": [30]}, "verdict": "unverified"}

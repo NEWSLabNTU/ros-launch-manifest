@@ -1,0 +1,11 @@
+# Register K35, run time (since v0.3.67, rlm #108): `max_latency: 10ms`
+# across the link `lan`, whose ends' clocks the target bounds within 2ms.
+# A take within 8ms of its publish is surely on time, one past 12ms surely
+# late, one between undecided. The second sample is taken 11ms after its publish: on time or late by the clocks' offset, so `lossless` is not judged.
+links:
+  lan: { max_transport: 5ms }
+nodes:
+  p: { pub: { out: {} } }
+  s: { sub: { in: { link: lan, max_latency: 10ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], lossless: true }

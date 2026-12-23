@@ -399,6 +399,15 @@ pub const REWRITES: &[Rewrite] = &[
         find: contract_measured,
     },
     Rewrite {
+        id: "link-clock-offset",
+        unit: "K19 #108",
+        since: "0.3.67",
+        from: "links.<l>.clock: synced",
+        to: "the target's platform file: `measured: { <target>: { clock_offset: { <l>: { max, source, n, run } } } }`",
+        when: "never written: the contract states no bound on the clocks' offset, which only a measurement or a stated reference can give; `clock: unsynced` is the default and reads as nothing",
+        find: link_clock_offset,
+    },
+    Rewrite {
         id: "max-age-outage",
         unit: "6880",
         since: "0.3.48",
@@ -3074,6 +3083,33 @@ fn block_yaml(y: &Yaml, depth: usize, out: &mut String) {
 /// `source: { measured: ... }` and a timer's `jitter` are reported with the
 /// platform-file `measured:` entry to write; the bound keeps its number as
 /// the designed value. Never written: the contract does not name the target.
+/// rlm #108: whether a link's ends agree on the time is a bound the target
+/// states (`measured.<target>.clock_offset.<link>`), not a flag in the
+/// contract. `migrate` cannot invent the bound, so `clock: synced` is
+/// reported with the entry to write and left as it is (deprecated since
+/// v0.3.42).
+fn link_clock_offset(doc: &Doc) -> Vec<Edit> {
+    const ID: &str = "link-clock-offset";
+    let Some(links) = doc.yaml["links"].as_hash() else {
+        return Vec::new();
+    };
+    for (k, v) in links {
+        let Some(link) = key_str(k) else { continue };
+        if v["clock"].as_str() == Some("synced") {
+            doc.skip(
+                ID,
+                &format!("links.{link}.clock"),
+                &format!(
+                    "a flag cannot say how far the clocks differ: state `measured: {{ <target>: \
+                     {{ clock_offset: {{ {link}: {{ max: <bound>, source: measured, n: <samples>, \
+                     run: <how> }} }} }} }}` in each target's platform file"
+                ),
+            );
+        }
+    }
+    Vec::new()
+}
+
 fn contract_measured(doc: &Doc) -> Vec<Edit> {
     const ID: &str = "contract-measured";
     fn scalar(y: &Yaml) -> String {
@@ -5838,6 +5874,22 @@ nodes:
             m.skipped
         );
         assert!(!run(&m.output).changed());
+    }
+
+    /// rlm #108: `clock: synced` is reported with the platform-file entry
+    /// that replaces it, never rewritten; `unsynced` says nothing.
+    #[test]
+    fn a_synced_link_clock_asks_for_the_targets_offset_bound() {
+        let src = "links:\n  lan: { max_transport: 5ms, clock: synced }\n  ser: { max_transport: 9ms, clock: unsynced }\n";
+        let m = run(src);
+        let got: Vec<_> = m
+            .skipped
+            .iter()
+            .filter(|s| s.starts_with("link-clock-offset"))
+            .collect();
+        assert_eq!(got.len(), 1, "{:?}", m.skipped);
+        assert!(got[0].contains("links.lan.clock") && got[0].contains("clock_offset: { lan:"));
+        assert!(!m.output.contains("clock_offset"), "nothing is written");
     }
 
     /// Register K11/K12: a bound's observations and a timer's jitter are
