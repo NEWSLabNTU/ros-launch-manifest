@@ -183,6 +183,16 @@ is recorded, and until the Lean model has general supply (shared timing note
 section 6, M4/M5) a level with one gets no answer. The partition's `cores` is a
 plain resource fact, and play_launch's global EDF test (#0129) reads it now.
 
+### 3.5 Clock agreement (rlm #108)
+
+| id | key | charged as |
+|---|---|---|
+| M.clock_offset | `clock_offset.<link>` | a **cost**: the most this target's clock and the clock at the far end of `<link>` can differ (ε), as this target sees it. `max` required, with provenance (`chronyc tracking`, `ptp4l`, or a stated reference). Read by `max_latency`'s on-time test (on time within `max_latency − ε`, late past `max_latency + ε`, undecided between, which is unverified) and by `source-latency-external` (`take − stamp ≤ source_latency + max_latency + ε`). Unstated: the clocks are not known to agree, and only arrivals are timed across the link |
+
+It replaces the contract's deprecated `links.<l>.clock` (K19): "synced" names no
+precision, and both checks need one. `migrate` cannot invent ε, so it reports
+`clock: synced` and asks for the bound.
+
 ## 4. Provenance, per term
 
 One form for every `measured:` entry: links, timers and paths as well as these
@@ -226,7 +236,10 @@ stay valid, and it gains two optional fields:
 - **Pass facts**: probed from the binary.
 - **Per-callback execution time**: keyed by callback. It may later sit under
   `measured.<target>.callbacks`, but not now.
-- **Clock offset between devices**: a network fact.
+- **Clock offset between other devices**: a network fact. The offset of
+  *this* target's clock against the far end of a link it judges is a target
+  term (3.5, rlm #108): it decides whether a take across that link is on
+  time. Agreement between device pairs this target does not judge stays out.
 - **RMW lock protocols**: a backend fact. Their hold times per platform are
   measured terms (3.1).
 

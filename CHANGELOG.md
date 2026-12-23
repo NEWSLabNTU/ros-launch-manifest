@@ -6,6 +6,33 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.67 (unreleased)
+
+The tag after the 2027-01-05 cut.
+
+- **Clock agreement is a bound, and an external producer's `source_latency`
+  is judged at the take** (rlm #108; play_launch #36; registers K19, K35,
+  K38). `measured.<target>.clock_offset.<link>` is a cost term
+  (`M.clock_offset`): the most this target's clock and the far end of the
+  link can differ (ε).
+  - With it, `max_latency`'s on-time test has three bands: surely on time
+    (`<= max_latency - ε`), surely late (`> max_latency + ε`), and undecided
+    between them. A verdict that depends on an undecided take is
+    unverified; the reference judges both ways (`conformance::undecided`).
+  - An external producer's `source_latency` is judged at each in-tree take:
+    `take - stamp <= source_latency + max_latency + ε`
+    (`source-latency-external`). It is unverified with no stamp, no
+    `max_latency`, no link or no ε, and a breach names both spans.
+  - With ε unstated, the clocks are not known to agree, as before.
+  - `links.<l>.clock` stays deprecated. `migrate` reports `clock: synced`
+    with the platform-file entry to write (`link-clock-offset`).
+  - Six cases: `k38-source-latency-external-{held, breached,
+    held-by-offset, no-clock-offset}` and `k35-clock-offset-{surely-late,
+    undecided}`.
+  - API: `HostTerms` gains `clock_offset` and `clock_offset_ms`, `SubTrace`
+    gains `clock_offset_ms`, and `TraceCheck` gains `SourceLatencyExternal`,
+    so a realizer's match over it needs an arm.
+
 ## v0.3.66 (unreleased)
 
 - **Host facts in the platform file** (`docs/design/host-facts.md`;

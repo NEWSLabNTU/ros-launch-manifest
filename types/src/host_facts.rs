@@ -265,6 +265,9 @@ pub const HOST_FACTS: &[HostFact] = &[
         Role::Resource,
     ),
     fact("M.supply", "measured.supply.<level>", Role::Group),
+    // clock agreement (5, rlm #108): this target's clock against the far end
+    // of a link it judges
+    fact("M.clock_offset", "measured.clock_offset.<link>", Role::Cost),
     fact(
         "M.supply.budget",
         "measured.supply.<level>.budget",
@@ -949,6 +952,12 @@ pub struct HostTerms {
     /// M.supply: `<level>` -> the server it runs under.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub supply: BTreeMap<String, Supply>,
+    /// M.clock_offset: `<link>` -> the most this target's clock and the
+    /// clock at the far end of the link can differ (rlm #108). Unstated:
+    /// the two clocks are not known to agree, and only arrivals can be
+    /// timed across the link.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub clock_offset: BTreeMap<String, Term>,
 }
 
 /// One interrupt source: a sporadic task above every level. `name` is
@@ -1252,6 +1261,16 @@ const SINGLE_TERMS: &[&str] = &[
 ];
 
 impl HostTerms {
+    /// ε of a link, ms: the stated bound on the offset between this
+    /// target's clock and the far end's (M.clock_offset). `None`: the clocks
+    /// are not known to agree.
+    pub fn clock_offset_ms(&self, link: &str) -> Option<f64> {
+        self.clock_offset
+            .get(link)
+            .and_then(|t| t.bound(Role::Cost))
+            .map(|d| d.as_millis_f64())
+    }
+
     fn single(&self, key: &str) -> Option<&Term> {
         match key {
             "kernel_release_latency" => self.kernel_release_latency.as_ref(),
@@ -1342,6 +1361,15 @@ impl HostTerms {
             if s.budget.max > s.period.min {
                 return Err(format!("`{here}`: `budget` is more than its `period`"));
             }
+        }
+        for (link, t) in &self.clock_offset {
+            if link.trim().is_empty() {
+                return Err(format!("`{}` names an empty link", at("clock_offset")));
+            }
+            t.check(
+                "measured.clock_offset.<link>",
+                &at(&format!("clock_offset.{link}")),
+            )?;
         }
         if let Some(ovh) = &self.overheads {
             for (key, entry) in ovh.entries() {
@@ -1562,12 +1590,36 @@ mod tests {
             "measured.parameter_services.window",
             "measured.supply.<level>.budget",
             "measured.supply.<level>.period",
+            "measured.clock_offset.<link>",
         ] {
             role_of(p);
         }
         for f in HOST_FACTS {
             assert!(f.path.starts_with("requires.") || f.path.starts_with("measured."));
         }
+    }
+
+    #[test]
+    fn a_clock_offset_is_a_cost_per_link() {
+        let ok = serde_json::json!({
+            "clock_offset": { "lan": { "max": "1ms", "source": "measured", "n": 86400,
+                "run": "chronyc tracking 24h" } }
+        });
+        let t = terms(ok).unwrap();
+        assert_eq!(t.clock_offset_ms("lan"), Some(1.0));
+        assert_eq!(
+            t.clock_offset_ms("wan"),
+            None,
+            "unstated: not known to agree"
+        );
+        let min_only = serde_json::json!({
+            "clock_offset": { "lan": { "min": "1ms", "source": "stated", "run": "r" } }
+        });
+        let e = terms(min_only).unwrap_err();
+        assert!(
+            e.contains("clock_offset.lan") && e.contains("is a cost"),
+            "{e}"
+        );
     }
 
     #[test]
@@ -1817,7 +1869,8 @@ mod tests {
             "parameter_services": { "cost": term, "window": sp, "above": "own" },
             "overheads": Value::Object(ovh),
             "reservation_partition": { "cores": 2 },
-            "supply": { "l": { "budget": term, "period": sp } }
+            "supply": { "l": { "budget": term, "period": sp } },
+            "clock_offset": { "lan": term }
         }))
         .unwrap();
         let r = serde_json::to_value(&req).unwrap();

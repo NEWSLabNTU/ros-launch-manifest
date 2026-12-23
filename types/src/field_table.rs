@@ -2125,8 +2125,8 @@ pub const FIELDS: &[Field] = &[
     deprecated(
         "clock",
         Context::Link,
-        "nothing (a target fact no rule reads)",
-        "`synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Synced: a message's stamp age at the receiver is its transport, so it can be measured per message. Unsynced: only arrivals can be timed, so `measure` cannot propose the bound. Deprecated in v0.3.42 (register K19): whether two ends share a clock is the target's.",
+        "the target's `measured.<target>.clock_offset.<link>` (a bound, not a flag)",
+        "`synced` or `unsynced` (the default): whether the two ends' clocks are comparable. Deprecated in v0.3.42 (register K19): whether two ends share a clock is the target's. Since v0.3.66 (rlm #108) the target states how far they can differ, `measured.<target>.clock_offset.<link>: { max, source, ... }`; `migrate` cannot invent that bound, so it reports `clock: synced` and asks for it.",
     ),
     removed(
         "monitor",
@@ -2477,6 +2477,12 @@ pub const FIELDS: &[Field] = &[
         Context::HostMeasured,
         Kind::Fact,
         "M.reservation_partition: `{ cores }`, the cores of the root domain `SCHED_DEADLINE` threads share (Linux).",
+    ),
+    live(
+        "clock_offset",
+        Context::HostMeasured,
+        Kind::Fact,
+        "M.clock_offset (since v0.3.67, rlm #108): `<link>` -> a cost, the most this target's clock and the clock at the far end of the link can differ (ε), measured (`chronyc tracking`, `ptp4l`) or stated. With it, a take across the link is timed against its publish in three bands: surely on time (`take - publish <= max_latency - ε`), surely late (`> max_latency + ε`), undecided between them, which leaves a verdict that depends on it unverified; and an external producer's `source_latency` is judged at the take (`source-latency-external`). Unstated: the clocks are not known to agree, only arrivals are timed. It replaces the contract's deprecated `links.<l>.clock`.",
     ),
     live(
         "supply",

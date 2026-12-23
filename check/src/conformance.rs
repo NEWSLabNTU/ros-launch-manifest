@@ -346,6 +346,15 @@ struct TraceSpec {
     /// `creations`: the node's first spin, ms; absent when it never spins.
     #[serde(default)]
     first_spin_ms: Option<u64>,
+    /// Judge the `source_latency` of the external producer of the topic this
+    /// subscriber, `<node>/<endpoint>`, takes (since v0.3.67, rlm #108,
+    /// `source-latency-external`).
+    #[serde(default)]
+    source_latency_external: Option<String>,
+    /// `source_latency_external`: each take's `take - stamp`, ms, read
+    /// across the two clocks, or `null` for a sample with no stamp.
+    #[serde(default)]
+    stamp_age_ms: Vec<Option<u64>>,
 }
 
 /// A subscriber's trace, with its bounds resolved: publish i (from 1) is at
@@ -363,6 +372,12 @@ pub struct SubTrace {
     pub allowance_ms: Option<f64>,
     /// The link's ends share a clock; when not, every take is on time.
     pub synced: bool,
+    /// ε, ms (since v0.3.67, rlm #108): the target's stated bound on the
+    /// offset between the subscriber's clock and the far end of the link it
+    /// names (`measured.<target>.clock_offset.<link>`). With it a take is
+    /// surely on time within `max_latency - ε`, surely late past
+    /// `max_latency + ε`, and undecided between; `None`: no bound stated.
+    pub clock_offset_ms: Option<f64>,
     /// When the publisher is expected to send, `[from, to]` ms.
     pub active_ms: Vec<(u64, u64)>,
     pub publish_at_ms: Vec<u64>,
@@ -453,6 +468,20 @@ pub enum TraceCheck {
         created_at_ms: Vec<u64>,
         first_spin_ms: Option<u64>,
     },
+    /// `topics.<t>.external.source_latency` at the take (since v0.3.67, rlm
+    /// #108, `source-latency-external`): every take of the external topic by
+    /// the subscriber has `take - stamp <= source_latency + max_latency +
+    /// ε`, ε the target's `clock_offset` for the link the subscriber names.
+    /// Unverified with no `max_latency`, no link, no stated ε, or a sample
+    /// with no stamp (where no stamped sample breaches); a breach cannot be
+    /// attributed to either span.
+    SourceLatencyExternal {
+        endpoint: String,
+        source_latency_ms: f64,
+        max_latency_ms: Option<f64>,
+        clock_offset_ms: Option<f64>,
+        stamp_age_ms: Vec<Option<u64>>,
+    },
     /// `event_chains.<c>.miss`: the weakly-hard window definition over the chain's
     /// activations, an activation missing when no output carrying its stamp
     /// comes within `max_latency`. Activation i (from 1) is an input publish
@@ -485,6 +514,11 @@ fn trace_case_from(
         .as_ref()
         .and_then(|t| t.discovery.as_ref())
         .map(|d| d.allowance.as_millis_f64());
+    // ε of a link on the case's target (rlm #108).
+    let clock_offset = |link: Option<&str>| -> Option<f64> {
+        let t = case.target.as_ref()?;
+        t.measured.targets.get(&t.name)?.clock_offset_ms(link?)
+    };
     let sub_trace = |ep_ref: &str| -> Result<SubTrace, String> {
         let (node, ep) = ep_ref
             .rsplit_once('/')
@@ -510,6 +544,7 @@ fn trace_case_from(
             max_outage_ms: props.max_outage.ms(),
             allowance_ms,
             synced: spec.synced.unwrap_or(true),
+            clock_offset_ms: clock_offset(props.link.as_deref()),
             active_ms: spec.active_ms.clone().unwrap_or(vec![(0, end_ms)]),
             publish_at_ms: spec.publish_at_ms.clone(),
             latency_ms: spec.latency_ms.clone(),
@@ -701,11 +736,49 @@ fn trace_case_from(
                 first_spin_ms: spec.first_spin_ms,
             }
         }
+        (None, None) if spec.source_latency_external.is_some() => {
+            let ep_ref = spec.source_latency_external.clone().unwrap();
+            let (node, ep) = ep_ref.rsplit_once('/').ok_or_else(|| {
+                format!("[{reg}] `source_latency_external` names <node>/<endpoint>")
+            })?;
+            let props = manifest
+                .nodes
+                .get(node)
+                .and_then(|n| n.subscribers.get(ep))
+                .ok_or_else(|| format!("[{reg}] no subscriber {ep_ref}"))?;
+            let topic = manifest
+                .topics
+                .values()
+                .find(|t| t.subscribers.iter().any(|s| s == &ep_ref))
+                .ok_or_else(|| format!("[{reg}] no topic lists {ep_ref}"))?;
+            let source_latency_ms = topic
+                .source_latency
+                .ms()
+                .filter(|_| {
+                    matches!(
+                        topic.external,
+                        Some(
+                            ros_launch_manifest_types::ExternalSide::Pub
+                                | ros_launch_manifest_types::ExternalSide::Both
+                        )
+                    )
+                })
+                .ok_or_else(|| {
+                    format!("[{reg}] {ep_ref}'s topic has no external producer's `source_latency`")
+                })?;
+            TraceCheck::SourceLatencyExternal {
+                endpoint: ep_ref.clone(),
+                source_latency_ms,
+                max_latency_ms: props.max_latency.ms(),
+                clock_offset_ms: clock_offset(props.link.as_deref()),
+                stamp_age_ms: spec.stamp_age_ms,
+            }
+        }
         _ => {
             return Err(format!(
                 "[{reg}] a trace names exactly one of `max_outage`, `availability`, `outages`, \
                  `lossless`, \
-                 `min_rate`, `sub_min_rate`, `miss`, `creations`"
+                 `min_rate`, `sub_min_rate`, `miss`, `creations`, `source_latency_external`"
             ));
         }
     };
@@ -740,27 +813,30 @@ pub fn trace_cases() -> Result<Vec<TraceCase>, String> {
 /// The reference judge: each key's definition (dynamic.md) over the trace.
 pub fn judge_trace(check: &TraceCheck) -> Verdict {
     match check {
-        TraceCheck::Outage(t) => {
-            if down_intervals(t).is_empty() {
+        TraceCheck::Outage(t) => undecided(|assume| {
+            if down_intervals(t, assume).is_empty() {
                 Verdict::Holds
             } else {
                 Verdict::Violated
             }
-        }
+        }),
         TraceCheck::Availability {
             trace,
             min,
             over_ms,
-        } => {
+        } => undecided(|assume| {
             let budget = (1.0 - min) * over_ms;
-            if worst_window_down_ms(&down_intervals(trace), *over_ms, trace.end_ms as f64)
-                > budget + 1e-9
+            if worst_window_down_ms(
+                &down_intervals(trace, assume),
+                *over_ms,
+                trace.end_ms as f64,
+            ) > budget + 1e-9
             {
                 Verdict::Violated
             } else {
                 Verdict::Holds
             }
-        }
+        }),
         TraceCheck::Outages {
             trace,
             max,
@@ -770,13 +846,15 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
             let Some(nominal_gap_ms) = nominal_gap_ms else {
                 return Verdict::Unverified;
             };
-            let starts = episode_starts(trace, *nominal_gap_ms);
-            let m = *max as usize;
-            if starts.windows(m + 1).any(|w| w[m] - w[0] < *in_ms) {
-                Verdict::Violated
-            } else {
-                Verdict::Holds
-            }
+            undecided(|assume| {
+                let starts = episode_starts(trace, *nominal_gap_ms, assume);
+                let m = *max as usize;
+                if starts.windows(m + 1).any(|w| w[m] - w[0] < *in_ms) {
+                    Verdict::Violated
+                } else {
+                    Verdict::Holds
+                }
+            })
         }
         // A subscriber with no `max_latency` has no instant at which a sample
         // is settled, so it is not judged (`lossless-unverified`, 4.3).
@@ -786,12 +864,37 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
             // subscription's creation at 0) may precede the match, so it is
             // not charged: the allowance covers loss as it covers silence.
             let allowance = t.allowance_ms.unwrap_or(0.0);
-            if t.publish_at_ms
+            undecided(|assume| {
+                if t.publish_at_ms
+                    .iter()
+                    .zip(&t.latency_ms)
+                    .any(|(at, l)| (*at as f64) >= allowance && !on_time(t, *l).unwrap_or(assume))
+                {
+                    Verdict::Violated
+                } else {
+                    Verdict::Holds
+                }
+            })
+        }
+        TraceCheck::SourceLatencyExternal {
+            source_latency_ms,
+            max_latency_ms,
+            clock_offset_ms,
+            stamp_age_ms,
+            ..
+        } => {
+            let (Some(max), Some(eps)) = (max_latency_ms, clock_offset_ms) else {
+                return Verdict::Unverified;
+            };
+            let bound = source_latency_ms + max + eps;
+            if stamp_age_ms
                 .iter()
-                .zip(&t.latency_ms)
-                .any(|(at, l)| (*at as f64) >= allowance && !on_time(t, *l))
+                .flatten()
+                .any(|&a| a as f64 > bound + 1e-9)
             {
                 Verdict::Violated
+            } else if stamp_age_ms.iter().any(Option::is_none) {
+                Verdict::Unverified
             } else {
                 Verdict::Holds
             }
@@ -867,14 +970,44 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
     }
 }
 
-/// A take is on time when it is taken within the subscriber's
-/// `max_latency`; with no `max_latency`, or a link whose ends share no
-/// clock (only arrivals can be timed), every take is.
-fn on_time(t: &SubTrace, latency: Option<u64>) -> bool {
-    match (latency, t.max_latency_ms) {
-        (None, _) => false,
-        (Some(l), Some(max)) if t.synced => l as f64 <= max,
-        (Some(_), _) => true,
+/// Whether a take is on time: within the subscriber's `max_latency` of its
+/// publish. With no `max_latency`, or across a link whose ends share no
+/// clock and whose target states no ε (only arrivals can be timed), every
+/// take is. With ε (rlm #108) a take within `max_latency - ε` is surely on
+/// time, one past `max_latency + ε` surely late, and one between is
+/// undecided (`None`): a verdict that depends on it is unverified.
+fn on_time(t: &SubTrace, latency: Option<u64>) -> Option<bool> {
+    let Some(l) = latency else {
+        return Some(false);
+    };
+    let Some(max) = t.max_latency_ms else {
+        return Some(true);
+    };
+    let eps = match (t.clock_offset_ms, t.synced) {
+        (Some(e), _) => e,
+        (None, true) => 0.0,
+        (None, false) => return Some(true),
+    };
+    let l = l as f64;
+    if l <= max - eps {
+        Some(true)
+    } else if l > max + eps {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// A verdict over undecided takes (rlm #108): judged once with every
+/// undecided take late and once with every one on time. Holds when it holds
+/// even with them late, violated when violated even with them on time, and
+/// otherwise it depends on what cannot be decided: unverified.
+fn undecided(judge: impl Fn(bool) -> Verdict) -> Verdict {
+    match (judge(false), judge(true)) {
+        (Verdict::Unverified, _) | (_, Verdict::Unverified) => Verdict::Unverified,
+        (Verdict::Holds, _) => Verdict::Holds,
+        (_, Verdict::Violated) => Verdict::Violated,
+        _ => Verdict::Unverified,
     }
 }
 
@@ -884,7 +1017,7 @@ fn on_time(t: &SubTrace, latency: Option<u64>) -> bool {
 /// only while the publisher is expected to send (`active_ms`), and every
 /// instant after it passed `max_outage` (plus the allowance, in the first
 /// gap) is down until the next on-time take.
-fn down_intervals(t: &SubTrace) -> Vec<(f64, f64)> {
+fn down_intervals(t: &SubTrace, assume: bool) -> Vec<(f64, f64)> {
     let Some(outage) = t.max_outage_ms else {
         return Vec::new();
     };
@@ -892,7 +1025,7 @@ fn down_intervals(t: &SubTrace) -> Vec<(f64, f64)> {
         .publish_at_ms
         .iter()
         .zip(&t.latency_ms)
-        .filter(|(_, l)| on_time(t, **l))
+        .filter(|(_, l)| on_time(t, **l).unwrap_or(assume))
         .map(|(p, l)| (p + l.unwrap()) as f64)
         .filter(|at| *at <= t.end_ms as f64)
         .collect();
@@ -936,12 +1069,12 @@ fn down_intervals(t: &SubTrace) -> Vec<(f64, f64)> {
 /// between on-time takes, the instant the silence, accrued only while the
 /// publisher is expected to send, passes the nominal gap (plus the
 /// allowance, in the first gap). One start per gap at most, in order.
-fn episode_starts(t: &SubTrace, nominal_gap_ms: f64) -> Vec<f64> {
+fn episode_starts(t: &SubTrace, nominal_gap_ms: f64, assume: bool) -> Vec<f64> {
     let mut takes: Vec<f64> = t
         .publish_at_ms
         .iter()
         .zip(&t.latency_ms)
-        .filter(|(_, l)| on_time(t, **l))
+        .filter(|(_, l)| on_time(t, **l).unwrap_or(assume))
         .map(|(p, l)| (p + l.unwrap()) as f64)
         .filter(|at| *at <= t.end_ms as f64)
         .collect();
