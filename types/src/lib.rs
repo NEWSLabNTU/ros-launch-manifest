@@ -9,6 +9,7 @@ pub mod consequence;
 pub mod duration;
 pub mod extension;
 pub mod field_table;
+pub mod host_facts;
 pub mod integrity;
 pub mod measured;
 pub mod migrate;

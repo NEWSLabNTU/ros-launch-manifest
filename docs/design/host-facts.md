@@ -29,6 +29,13 @@ nano-ros.
 
 Both sections are optional, so this is a non-breaking grammar bump.
 
+**Reserved names.** The target is a key the author chooses, so rlm never
+adds another direct child of `measured:` or `requires:`. A new category goes
+inside a target section (`measured.<target>.callbacks` later) or into an
+existing one, so a user's board name can never collide with a future key.
+`measured:`'s older keys, `links`, `timers`, `paths` and `ages`, cannot name a
+target in either section, and the parser says so (nros 241, 2026-12-23).
+
 ## 2. `requires.<target>`
 
 The vocabulary is closed and owned by rlm: every key has a stable id that the
@@ -101,6 +108,13 @@ higher tasks' interference windows. play_launch does this today with its
 Each is a task in the analysis, with a cost, an arrival model and the level it
 runs at. Every one of these numbers is a fact with its own provenance
 (section 4): a cost, a period, a minimum interarrival time, a jitter.
+
+Ids (added with the grammar, nros 241 to confirm before the tag):
+`M.interrupts` (a row is cited as `M.interrupts` plus its `name`),
+`M.interrupts.handler`, `M.interrupts.min_interarrival`,
+`M.middleware_threads`, `M.parameter_services`, and for their fields
+`M.work.cost`, `M.work.min_interarrival`, `M.work.jitter`, `M.work.window`;
+a supply's fields are `M.supply.budget` and `M.supply.period`.
 
 - **Interrupt sources** are rows: `{ name, handler, min_interarrival }`.
   `handler` and `min_interarrival` each carry provenance. Each row is a
@@ -191,6 +205,15 @@ stay valid, and it gains two optional fields:
   `load`, `kernel`, `cpu`, `clock_hz`. Conditions are premises (section 6).
 - Provenance is per term, never per file, since one profile mixes stated and
   measured rows.
+- On a host term `source` is required. rlm's older `Observed` (links,
+  timers, paths, ages) gains `source` and `conditions` as optional fields, so
+  files written before keep reading.
+- `{ included_in, run }` names a term of the same target, by key or id; that
+  term must be stated, since being inside a missing term is missing, and a
+  chain of inclusions may not form a cycle. `run` is required.
+- The role of every term, cost or spacing, is one table in rlm
+  (`types::host_facts::HOST_FACTS`), which the parser, the checker and both
+  realizers read.
 - Unstated never means 0, at any key. The check reports the term unverified
   (C2/C3, rlm #92/#98), and each verdict that needs it has no bound and names
   the id.
