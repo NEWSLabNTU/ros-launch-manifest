@@ -757,10 +757,10 @@ Every term carries its provenance: `{ max, min?, source, n?, run, conditions?, c
 
 | key | kind | layer | status | meaning |
 |---|---|---|---|---|
-| `cost` | fact | core |  | M.work.cost, a cost: CPU time per arrival, or in any window. |
-| `min_interarrival` | fact | core |  | M.work.min_interarrival, a spacing: the sporadic form. |
-| `jitter` | fact | core |  | M.work.jitter, a cost: the sporadic form's release jitter. Absent is missing, not 0. |
-| `window` | fact | core |  | M.work.window, a spacing: the rate-limited form, at most `cost` in any window of this length. It fits the task `(cost, window, jitter = window - cost)`, a consequence of the definition. Not with `min_interarrival` or `jitter`. |
+| `cost` | fact | core |  | M.middleware_threads.cost / M.parameter_services.cost, a cost: CPU time per arrival, or in any window. |
+| `min_interarrival` | fact | core |  | M.middleware_threads.min_interarrival / M.parameter_services.min_interarrival, a spacing: the sporadic form. |
+| `jitter` | fact | core |  | M.middleware_threads.jitter / M.parameter_services.jitter, a cost: the sporadic form's release jitter. Absent is missing, not 0. |
+| `window` | fact | core |  | M.middleware_threads.window / M.parameter_services.window, a spacing: the rate-limited form, at most `cost` in any window of this length. It fits the task `(cost, window, jitter = window - cost)`, a consequence of the definition. Not with `min_interarrival` or `jitter`. |
 | `above` | fact | core |  | The level the work runs at: `all`, a level, or `own` (play_launch: the level of the thread it delays). |
 
 ## `measured.<target>.overheads`

@@ -179,14 +179,46 @@ pub const HOST_FACTS: &[HostFact] = &[
         "measured.parameter_services",
         Role::Group,
     ),
-    fact("M.work.cost", "measured.<work>.cost", Role::Cost),
     fact(
-        "M.work.min_interarrival",
-        "measured.<work>.min_interarrival",
+        "M.middleware_threads.cost",
+        "measured.middleware_threads.cost",
+        Role::Cost,
+    ),
+    fact(
+        "M.middleware_threads.min_interarrival",
+        "measured.middleware_threads.min_interarrival",
         Role::Spacing,
     ),
-    fact("M.work.jitter", "measured.<work>.jitter", Role::Cost),
-    fact("M.work.window", "measured.<work>.window", Role::Spacing),
+    fact(
+        "M.middleware_threads.jitter",
+        "measured.middleware_threads.jitter",
+        Role::Cost,
+    ),
+    fact(
+        "M.middleware_threads.window",
+        "measured.middleware_threads.window",
+        Role::Spacing,
+    ),
+    fact(
+        "M.parameter_services.cost",
+        "measured.parameter_services.cost",
+        Role::Cost,
+    ),
+    fact(
+        "M.parameter_services.min_interarrival",
+        "measured.parameter_services.min_interarrival",
+        Role::Spacing,
+    ),
+    fact(
+        "M.parameter_services.jitter",
+        "measured.parameter_services.jitter",
+        Role::Cost,
+    ),
+    fact(
+        "M.parameter_services.window",
+        "measured.parameter_services.window",
+        Role::Spacing,
+    ),
     // overheads (3.3)
     fact("M.ovh.release", "measured.overheads.release", Role::Cost),
     fact(
@@ -1276,18 +1308,18 @@ impl HostTerms {
                     jitter,
                     ..
                 } => {
-                    cost.check("measured.<work>.cost", &format!("{here}.cost"))?;
+                    cost.check(&format!("measured.{key}.cost"), &format!("{here}.cost"))?;
                     min_interarrival.check(
-                        "measured.<work>.min_interarrival",
+                        &format!("measured.{key}.min_interarrival"),
                         &format!("{here}.min_interarrival"),
                     )?;
                     if let Some(j) = jitter {
-                        j.check("measured.<work>.jitter", &format!("{here}.jitter"))?;
+                        j.check(&format!("measured.{key}.jitter"), &format!("{here}.jitter"))?;
                     }
                 }
                 Work::RateLimited { cost, window, .. } => {
-                    cost.check("measured.<work>.cost", &format!("{here}.cost"))?;
-                    window.check("measured.<work>.window", &format!("{here}.window"))?;
+                    cost.check(&format!("measured.{key}.cost"), &format!("{here}.cost"))?;
+                    window.check(&format!("measured.{key}.window"), &format!("{here}.window"))?;
                     if cost.max > window.min {
                         return Err(format!(
                             "`{here}`: `cost` is more than its `window` can hold"
@@ -1520,10 +1552,14 @@ mod tests {
             "measured.middleware_locks",
             "measured.interrupts[].handler",
             "measured.interrupts[].min_interarrival",
-            "measured.<work>.cost",
-            "measured.<work>.min_interarrival",
-            "measured.<work>.jitter",
-            "measured.<work>.window",
+            "measured.middleware_threads.cost",
+            "measured.middleware_threads.min_interarrival",
+            "measured.middleware_threads.jitter",
+            "measured.middleware_threads.window",
+            "measured.parameter_services.cost",
+            "measured.parameter_services.min_interarrival",
+            "measured.parameter_services.jitter",
+            "measured.parameter_services.window",
             "measured.supply.<level>.budget",
             "measured.supply.<level>.period",
         ] {
