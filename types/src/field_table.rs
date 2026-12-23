@@ -1604,7 +1604,7 @@ pub const FIELDS: &[Field] = &[
         "reaction",
         Context::Hazard,
         Kind::Meta,
-        "The event chain whose route reaches the safe state: a one-level reaction. Exactly one of `leaves` and `reaction`. A mode named here is refused since v0.3.15 (it was the pre-0.1.59 spelling of `leaves`): write `leaves: <mode>`, which `play_launch migrate` does.",
+        "The event chain whose route reaches the safe state: a one-level reaction. Since v0.3.66 (K48) the chain may be declared in this scope or in an enclosing one, found nearest first: a reaction route that leaves the hazard's scope (an emergency stop ending at the control command) is declared at the scope that holds its route, and the hazard stays where its integrity is owned. A chain of this scope that shadows an enclosing scope's chain of the same name is reported (`reaction-chain-shadowed`, info, naming both). A name no enclosing scope declares is `reaction-unreachable`. Exactly one of `leaves` and `reaction`. A mode named here is refused since v0.3.15 (it was the pre-0.1.59 spelling of `leaves`): write `leaves: <mode>`, which `play_launch migrate` does.",
     ),
     live(
         "when",

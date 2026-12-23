@@ -1997,7 +1997,10 @@ paths, and so is loss: an event chain's is its last subscribers'
 route may stay silent longer than the end allows, latency included.
 
 The checker traces the dataflow between the input and output topics,
-considering only nodes within this scope's subtree. When a parent scope
+considering only nodes within this scope's subtree. A chain whose ends or
+route need a node outside it has no route (the derivation's `NoEndpoints`
+or `NoRoute`, K49): declare it at the scope that holds the whole route.
+A hazard in a child scope may name it from there (K48). When a parent scope
 and child scope declare paths with the same resolved (input, output)
 topics, `latency-bound-overflow` checks that the child's bound ≤ the parent's.
 
@@ -2705,7 +2708,7 @@ reported rather than assumed:
 | Rule | Severity | When |
 |------|----------|------|
 | `fault-reaction-time` | Error / Info | `FDTI + FRTI > ftti` (error, naming every term); otherwise an info stating the slack |
-| `reaction-unreachable` | Error | An `fault_reaction.reaction` naming no path on its own node, or one that is neither triggered by the subscription, nor a timer path (which polls it, since v0.3.44), nor an input-triggered path that `reads:` it (since v0.3.61): the violation would never start it; a hazard `reaction:` naming no event chain in its scope; or no chain of `fault_reaction` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
+| `reaction-unreachable` | Error | An `fault_reaction.reaction` naming no path on its own node, or one that is neither triggered by the subscription, nor a timer path (which polls it, since v0.3.44), nor an input-triggered path that `reads:` it (since v0.3.61): the violation would never start it; a hazard `reaction:` naming no event chain in its scope or an enclosing one (an enclosing scope since v0.3.66, K48: found nearest first); or no chain of `fault_reaction` reactions leading from the guards to that path's output — the declared `max_latency` is then used as the route |
 | `reaction-unbudgeted` | Warning | No route **and** no declared `max_latency`, or a route that reaches the sink with no `safe_state` settle — the check runs on INCOMPLETE EVIDENCE |
 | `reaction-unguarded` | Warning | No subscriber of the reaction's output declares a `fault_reaction` — a stalled reaction would go unnoticed |
 | `reaction-within` | Error | An `fault_reaction.within` smaller than the reaction path's own `max_latency` |
@@ -3222,7 +3225,8 @@ across manifest files. The ones that bear on this document:
 | `manifest-parse` | A contract file that could not be read at all. Counted and reported separately from the per-manifest tallies, because the file it names is absent from the index and would otherwise count as clean | Error |
 | `consistency` | Same resolved topic/service has conflicting `type:`, `rate:`, topic-level `qos:`, `lossless:` or `depends_on:` across scopes; or an `external_topics:` `type:` contradicting the internal `topics:` one | Error |
 | `latency-bound-overflow` | Descendant path bound exceeds a matched ancestor path bound (part > whole) | Error |
-| `chain-latency` | An event chain's DERIVED route total (critical path, `max` over fork-join branches; under `route: earliest`, `min` over alternative routes) exceeds its declared `max_latency`; supersedes the per-manifest flat sum where a route was traced | Warning |
+| `chain-latency` | An event chain's DERIVED route total (critical path, `max` over fork-join branches; under `route: earliest`, `min` over alternative routes) exceeds its declared `max_latency`; supersedes the per-manifest flat sum where a route was traced. The route lies within the chain's scope's subtree, as the scheduling derivation's does (K49, v0.3.66): a chain whose ends or route need a node outside it has no route, and is reported unrouted, never judged over the whole tree | Warning |
+| `reaction-chain-shadowed` | A hazard's `reaction:` names an event chain that its own scope and an enclosing scope both declare: the nearer one is taken (K48, v0.3.66). Names both chains and both files | Info |
 | `chain-latest-route` | A `route: earliest` chain's latest route, named with its total, where it is longer than the route the bound is judged on | Info |
 | `chain-sampling-feasibility` | An event chain's sampling cost (clock boundaries alone) already meets or exceeds its bound — structurally infeasible, no scheduling assignment can fix it. Emitted before `chain-latency` | Warning |
 | `jitter-feasibility` | An event chain's declared `max_jitter` is below the sampling jitter its route already carries — one whole period per clock boundary crossed | Warning |
