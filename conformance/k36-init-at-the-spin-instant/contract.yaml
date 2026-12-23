@@ -1,0 +1,4 @@
+# Register K36: an instance created at the first spin's own instant counts
+# as created before it.
+nodes:
+  s: { sub: { in: { count: 2 } } }

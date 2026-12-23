@@ -44,6 +44,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   (now `Priority::default()`), no longer `Level(0)`, which read as an
   analysable fixed-priority level to anything that sorts by priority.
 
+- **Run-time traces for K36** (`conformance/k36-*`, play_launch #66).
+  A trace case names `creations: <node>/<endpoint>` with the instances'
+  `created_at_ms` and the node's `first_spin_ms` (absent: it never spins),
+  and `check::conformance::TraceCheck::Creations` judges it: more than
+  `count` is violated either way; for `created: init`, fewer than `count`
+  by the first spin, or one after it, is violated (an instance at the
+  spin's own instant counts as before it), and a node that never spins is
+  unverified. Eight cases. API: `TraceCheck` gains `Creations`, so a
+  realizer's exhaustive match on it needs the arm.
+
 ## v0.3.65 - 2026-12-22
 
 GRAMMAR_VERSION moves to 0.3.65 and the workspace version to 0.38.0, for the

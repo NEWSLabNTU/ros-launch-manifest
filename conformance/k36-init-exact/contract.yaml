@@ -1,0 +1,3 @@
+# Register K36: two instances, both created before the first spin.
+nodes:
+  s: { sub: { in: { count: 2 } } }

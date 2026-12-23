@@ -1,0 +1,4 @@
+# Register K36: `created: deferred` allows instances after the first spin,
+# up to `count`.
+nodes:
+  s: { sub: { in: { count: 3, created: deferred } } }

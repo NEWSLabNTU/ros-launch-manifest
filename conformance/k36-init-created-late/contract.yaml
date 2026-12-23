@@ -1,0 +1,3 @@
+# Register K36: an `init` instance created after the first spin.
+nodes:
+  s: { sub: { in: { count: 2 } } }

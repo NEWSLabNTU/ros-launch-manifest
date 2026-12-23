@@ -1,0 +1,4 @@
+# Register K36: `created: init` (the default) with three instances, one of
+# them created by the first spin.
+nodes:
+  s: { sub: { in: { count: 3 } } }
