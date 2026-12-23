@@ -6,7 +6,7 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.67 (unreleased)
+## v0.3.66 (unreleased)
 
 The tag after the 2027-01-05 cut.
 
@@ -32,8 +32,6 @@ The tag after the 2027-01-05 cut.
   - API: `HostTerms` gains `clock_offset` and `clock_offset_ms`, `SubTrace`
     gains `clock_offset_ms`, and `TraceCheck` gains `SourceLatencyExternal`,
     so a realizer's match over it needs an arm.
-
-## v0.3.66 (unreleased)
 
 - **Host facts in the platform file** (`docs/design/host-facts.md`;
   `types::host_facts`). Two optional sections keyed by target:
