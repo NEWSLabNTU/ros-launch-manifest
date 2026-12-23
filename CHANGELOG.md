@@ -10,6 +10,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 The tag after the 2027-01-05 cut.
 
+- **A global parameter is its own kind in the model** (SystemModel schema
+  7). `SetParameter` / `<set_parameter>` is `ParamSource::Global { name,
+  value }`, no longer `ParamSource::Inline`, so a reader can tell a broadcast
+  to every node in scope from a node's own `<param>`. It keeps its place in
+  `param_sources` (globals ahead of the node's own sources, a later `<param>`
+  overriding one), and `resolved_params` folds it as it folds `Inline`, so a
+  bake is unchanged. A schema-6 model still loads, its globals read as
+  `Inline` as before; a reader older than this refuses a schema-7 model by
+  its version.
+
 - **A priority tie runs under `SCHED_FIFO`; no mapper derives `SCHED_RR`.**
   `rate_monotonic`, `deadline_monotonic` and `chain_aware` used to give a tie
   `SCHED_RR` when the host's `rr_timeslice` was shorter than the tied nodes'
