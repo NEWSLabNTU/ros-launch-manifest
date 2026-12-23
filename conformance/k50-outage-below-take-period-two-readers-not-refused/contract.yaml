@@ -1,0 +1,18 @@
+# Register K50 (proposed): two 10 Hz readers of one polled cache can be
+# offset by half a period and take it every 50ms between them, so the
+# longest gap is provably at least 1 / (1/100 + 1/100) = 50ms, not 100ms.
+# A `max_outage` of 90ms can be met and is not refused: the rates of the
+# readers add up.
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 50Hz } }, output: [out] }
+  s:
+    sub: { in: { sampled: true, max_outage: 90ms } }
+    pub: { cmd: {} }
+    paths:
+      plan: { trigger: { timer: { rate: 10Hz } }, output: [cmd] }
+      check: { trigger: { timer: { rate: 10Hz } }, output: [] }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in] }

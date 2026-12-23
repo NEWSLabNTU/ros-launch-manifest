@@ -16,6 +16,18 @@
 //!   allowance (proofs/RlmProofs/Refusal.lean, `zeroOutage`). A contract
 //!   with `modes:` is not judged: a run may stay in a level that does not
 //!   expect the topic, where no outage accrues.
+//! - `outage-below-take-period` (error): a `max_outage` on a sampled
+//!   subscription that is shorter than the shortest longest-gap its reading
+//!   paths allow. A polled cache is taken only when a path that reads it
+//!   runs, so with timer readers of periods P_i the takes leave a gap of at
+//!   least 1 / sum(1/P_i) somewhere: their mean gap, which the longest is
+//!   never below. One reader: its period. Judged only where every take is a
+//!   reader's (no path is triggered by the subscription) and every reader
+//!   has a period; otherwise silent. Release jitter is left out of the
+//!   error: it may stretch a gap but need not. With one reader, a
+//!   `max_outage` under its period plus its stated jitter is a warning,
+//!   `outage-within-take-jitter`. The usual intent behind such a bound is
+//!   the data's age at use, which is `max_publish_age`.
 //! - `lossless-unbounded-link` (error): a `lossless` topic's subscriber on
 //!   no link, or on a link that states no `loss`.
 //! - `depends-on-unknown`, `depends-on-cycle` (error): a `depends_on` that
@@ -198,6 +210,110 @@ impl ValidationRule for OutageZeroRule {
                          (`max_outage` is zero), which no run can meet: there is always some \
                          time between two samples. State the longest silence the subscriber \
                          tolerates, at least the publisher's period, or drop the key"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+pub struct OutageBelowTakePeriodRule;
+
+/// The timer periods (ms) and release jitters (ms, where stated) of the
+/// paths of node `n` that take the sampled subscription `e`, or `None` when
+/// the takes are not all a timer reader's: a path triggered by `e` takes it
+/// on arrival, and a reader with no period may take it at any time.
+fn sampled_takers(
+    manifest: &Manifest,
+    n: &str,
+    e: &str,
+) -> Option<Vec<(String, f64, Option<f64>)>> {
+    let node = manifest.nodes.get(n)?;
+    let triggered = node.paths.values().any(|p| {
+        matches!(p.effective_trigger(), EffectiveTrigger::Input(ref ins) if ins.iter().any(|i| i == e))
+    });
+    if triggered {
+        return None;
+    }
+    let readers = node.paths_reading(e);
+    if readers.is_empty() {
+        return None;
+    }
+    readers
+        .into_iter()
+        .map(|name| {
+            let path = node.paths.get(name)?;
+            match path.effective_trigger() {
+                EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => Some((
+                    name.to_string(),
+                    1000.0 / rate_hz,
+                    path.timer_jitter().and_then(|j| j.ms()),
+                )),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+impl ValidationRule for OutageBelowTakePeriodRule {
+    fn id(&self) -> &str {
+        "outage-below-take-period"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        // As `outage-zero`: a run may stay in a level that does not expect
+        // the topic, where no outage accrues.
+        if !manifest.modes.is_empty() {
+            return;
+        }
+        for (n, e, p) in subscribers(manifest) {
+            let Some(outage) = p.max_outage.ms() else {
+                continue;
+            };
+            if p.state != Some(true) || p.created == Some(Created::Deferred) {
+                continue;
+            }
+            let Some((tname, topic)) = topic_for_sub(manifest, n, e) else {
+                continue;
+            };
+            if !topic_expected(manifest, topic) {
+                continue; // `outage-aperiodic`'s, or a publisher declared elsewhere
+            }
+            let Some(takers) = sampled_takers(manifest, n, e) else {
+                continue;
+            };
+            let rate: f64 = takers.iter().map(|(_, period, _)| 1.0 / period).sum();
+            let bound = 1.0 / rate;
+            let named = takers
+                .iter()
+                .map(|(name, period, _)| format!("'{name}' every {period:.2}ms"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let at = format!("nodes.{n}.sub.{e}.max_outage");
+            if outage < bound {
+                ctx.error(
+                    self.id(),
+                    &at,
+                    format!(
+                        "subscriber '{n}/{e}' (sampled) allows {outage:.2}ms with no on-time take \
+                         on topic '{tname}', but it is taken only when a path that reads it runs \
+                         ({named}), so some gap between takes is at least {bound:.2}ms: no run \
+                         can meet it. If the requirement is how old the data may be when it is \
+                         used, that is `max_publish_age`; otherwise state at least {bound:.2}ms"
+                    ),
+                );
+            } else if let [(name, period, Some(jitter))] = takers.as_slice()
+                && outage < period + jitter
+            {
+                ctx.emit(
+                    "outage-within-take-jitter",
+                    Severity::Warning,
+                    &at,
+                    format!(
+                        "subscriber '{n}/{e}' (sampled) allows {outage:.2}ms with no on-time take \
+                         on topic '{tname}'; its one reader '{name}' runs every {period:.2}ms with \
+                         up to {jitter:.2}ms release jitter, so a gap of up to {:.2}ms can miss it",
+                        period + jitter
                     ),
                 );
             }
@@ -390,6 +506,8 @@ mod tests {
                     "link-exceeds-latency",
                     "outage-aperiodic",
                     "outage-zero",
+                    "outage-below-take-period",
+                    "outage-within-take-jitter",
                     "lossless-unbounded-link",
                     "depends-on-unknown",
                     "depends-on-cycle",
@@ -545,5 +663,47 @@ mod tests {
                 .iter()
                 .any(|(r, _)| r == "outage-aperiodic")
         );
+    }
+
+    /// A polled cache read by timers: one 10 Hz reader takes it every
+    /// 100ms, so 90ms is refused and 100ms is not; two offset 10 Hz readers
+    /// can take it every 50ms, so 90ms is not refused, and 40ms is.
+    #[test]
+    fn a_sampled_outage_below_its_readers_take_period_is_refused() {
+        let yaml = |readers: &str, outage: &str, extra: &str| {
+            format!(
+                "nodes:\n  p:\n    pub: {{ o: {{}} }}\n    paths:\n      tick: {{ trigger: {{ timer: {{ rate: 50Hz }} }}, output: [o] }}\n  s:\n    sub:\n      a: {{ sampled: true, max_outage: {outage} }}\n    pub: {{ out: {{}} }}\n    paths:\n{readers}{extra}topics:\n  /t: {{ type: T, pub: [p/o], sub: [s/a] }}\n"
+            )
+        };
+        let one = "      plan: { trigger: { timer: { rate: 10Hz } }, output: [out] }\n";
+        let two = "      plan: { trigger: { timer: { rate: 10Hz } }, output: [out] }\n      check: { trigger: { timer: { rate: 10Hz } }, output: [] }\n";
+        let hit = [(
+            "outage-below-take-period".to_string(),
+            "nodes.s.sub.a.max_outage".to_string(),
+        )];
+        assert_eq!(rules(&yaml(one, "90ms", "")), hit);
+        assert!(rules(&yaml(one, "100ms", "")).is_empty());
+        // Two readers interleave: the sum of their rates decides.
+        assert!(rules(&yaml(two, "90ms", "")).is_empty());
+        assert_eq!(rules(&yaml(two, "40ms", "")), hit);
+        // A path triggered by the subscription takes it on arrival: silent.
+        let triggered = format!("{one}      store: {{ trigger: {{ input: [a] }}, output: [] }}\n");
+        assert!(rules(&yaml(&triggered, "90ms", "")).is_empty());
+        // A reader with no period (it names the cache in `reads:`): silent.
+        let unknown = "      plan: { trigger: { timer: { rate: 10Hz } }, output: [out], reads: [a] }\n      peek: { trigger: aperiodic, output: [], reads: [a] }\n";
+        assert!(rules(&yaml(unknown, "90ms", "")).is_empty());
+        // Not sampled: taken on arrival, the publisher's matter.
+        assert!(rules(&yaml(one, "90ms", "").replace("sampled: true, ", "")).is_empty());
+        // Stated jitter: within period + jitter is a warning, not an error.
+        let jittery =
+            "      plan: { trigger: { timer: { rate: 10Hz, jitter: 5ms } }, output: [out] }\n";
+        assert_eq!(
+            rules(&yaml(jittery, "102ms", "")),
+            [(
+                "outage-within-take-jitter".to_string(),
+                "nodes.s.sub.a.max_outage".to_string()
+            )]
+        );
+        assert!(rules(&yaml(jittery, "105ms", "")).is_empty());
     }
 }

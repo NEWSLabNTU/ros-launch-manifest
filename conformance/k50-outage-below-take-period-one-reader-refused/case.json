@@ -1,0 +1,2 @@
+{ "register": "K50", "rules": ["outage-below-take-period"],
+  "expect": [{"rule": "outage-below-take-period", "path": "nodes.s.sub.in.max_outage"}] }
