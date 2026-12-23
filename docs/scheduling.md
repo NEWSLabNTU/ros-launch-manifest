@@ -746,8 +746,12 @@ bare number there was microseconds).
   the port's address plan (nano-ros RFC-0079 section 6) places the task, and
   decides what a platform without a transport band does with it.
 - **`TaskPlatformSpec`** per target sub-table (`posix`, `freertos`,
-  `zephyr`, `threadx`, `nuttx`): `priority: i64` (i64 admits Zephyr
-  negative coop priorities), `stack_bytes`, `core`, `sched_class`,
+  `zephyr`, `threadx`, `nuttx`): `priority` (a level, `i64` to admit
+  Zephyr negative coop priorities, or `default`; below), `stack_bytes`,
+  `core` (one CPU) or `cpus` (several, an affinity mask; not both),
+  `sched_class`, `nice` (`-20..=19`, `SCHED_OTHER`/`SCHED_BATCH` only),
+  `uclamp: { min, max }` (Linux uclamp, `0..=1024`, an absent bound the
+  kernel's own; `min` is a no-op on an RT policy),
   `preempt_threshold`, and per-platform overrides of the generic head:
   `deadline`, `budget`/`period` (sporadic budget + replenishment period,
   both required for a sporadic policy — lets one platform's kernel sporadic
@@ -755,6 +759,16 @@ bare number there was microseconds).
   targets), and `time_slice` (round-robin slice among same-priority tasks;
   ThreadX-only today, ignored elsewhere — on Linux the slice is the global
   `resources.rr_timeslice`, not a per-task value).
+- **`priority: default`** (`Priority::Default`, since v0.3.66) is the
+  scheduler's default policy: `SCHED_OTHER` on Linux, tuned by `nice`, and
+  on an RTOS what its scheduler gives a thread no priority was asked for. A
+  `SCHED_OTHER`, `SCHED_BATCH` or `SCHED_IDLE` task writes it instead of a
+  priority 0 its policy has no use for; `SCHED_FIFO`/`SCHED_RR` with it are
+  refused. It is not "no constraint" and never the top level: every level
+  sorts above it, and a fixed-priority response-time analysis does not
+  analyse such a task, so it gets no response time (on Linux it costs the
+  real-time tasks nothing beyond what the fair server charges). The
+  synthesized default task keeps level 0.
 - **`resolve(tasks, assigns, nodes, target) -> ResolvedTaskTable`**
   (`resolve.rs`), for a caller that builds tasks and `AssignRule`s in
   memory: explicit `nodes` selectors win over `scope` selectors

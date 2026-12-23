@@ -637,7 +637,7 @@ fn realize_posix(
             };
             ResolvedTask {
                 name: name.clone(),
-                priority: *prio,
+                priority: (*prio).into(),
                 sched_class: Some(sched.kind().as_str().to_string()),
                 posix: Some(crate::posix::PosixPlacement {
                     sched,
@@ -1064,7 +1064,7 @@ mod tests {
         plan.tasks
             .iter()
             .find(|t| t.members.iter().any(|m| m == node))
-            .map(|t| (t.name.as_str(), t.priority))
+            .map(|t| (t.name.as_str(), t.priority.level().unwrap()))
     }
 
     /// 45.10.b — the agnostic core is callable WITHOUT a platform / band and

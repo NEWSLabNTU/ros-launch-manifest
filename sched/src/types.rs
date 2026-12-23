@@ -88,20 +88,165 @@ impl TaskDef {
     }
 }
 
+/// A task's priority on one platform: a level, or the scheduler's default
+/// policy.
+///
+/// `Default` is `SCHED_OTHER` on Linux (CFS, tuned by `nice`), and on an RTOS
+/// whatever its scheduler gives a thread no priority was asked for. It is
+/// **not** "no constraint", and never the top level: a fixed-priority
+/// response-time analysis does not analyse such a task, so it gets no
+/// response time. A task that wants `SCHED_OTHER`, `SCHED_BATCH` or
+/// `SCHED_IDLE` writes `priority: default` instead of a priority 0 the policy
+/// has no use for. Written `default`; a level is an integer.
+///
+/// Ordering: every level is above `Default`; levels compare by number, as
+/// the platform's own scale does (a realizer whose scale runs the other way
+/// sorts itself).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Priority {
+    Level(i64),
+    Default,
+}
+
+impl Priority {
+    /// The level, or `None` for the scheduler's default policy.
+    pub fn level(self) -> Option<i64> {
+        match self {
+            Priority::Level(p) => Some(p),
+            Priority::Default => None,
+        }
+    }
+
+    pub fn is_default(self) -> bool {
+        self == Priority::Default
+    }
+}
+
+/// The synthesized default task has always carried level 0; a realizer that
+/// reads it keeps doing so.
+impl Default for Priority {
+    fn default() -> Self {
+        Priority::Level(0)
+    }
+}
+
+impl From<i64> for Priority {
+    fn from(p: i64) -> Self {
+        Priority::Level(p)
+    }
+}
+
+impl PartialEq<i64> for Priority {
+    fn eq(&self, other: &i64) -> bool {
+        *self == Priority::Level(*other)
+    }
+}
+
+impl Ord for Priority {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering::*;
+        match (self, other) {
+            (Priority::Level(a), Priority::Level(b)) => a.cmp(b),
+            (Priority::Default, Priority::Default) => Equal,
+            (Priority::Default, Priority::Level(_)) => Less,
+            (Priority::Level(_), Priority::Default) => Greater,
+        }
+    }
+}
+
+impl PartialOrd for Priority {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Display for Priority {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Priority::Level(p) => write!(f, "{p}"),
+            Priority::Default => f.write_str("default"),
+        }
+    }
+}
+
+impl Serialize for Priority {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Priority::Level(p) => s.serialize_i64(*p),
+            Priority::Default => s.serialize_str("default"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Priority {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = Priority;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a priority level (an integer) or `default`")
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Priority, E> {
+                Ok(Priority::Level(v))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Priority, E> {
+                i64::try_from(v)
+                    .map(Priority::Level)
+                    .map_err(|_| E::custom(format!("priority {v} is out of range")))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Priority, E> {
+                match v.trim() {
+                    "default" => Ok(Priority::Default),
+                    other => Err(E::custom(format!(
+                        "priority `{other}`: an integer level, or `default` for the scheduler's \
+                         default policy"
+                    ))),
+                }
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// Utilization clamp on the kernel's `0..=1024` scale (Linux uclamp). An
+/// absent bound is the kernel's own (`min` 0, `max` 1024).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Uclamp {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+}
+
 /// `[tasks.<name>.<target>]` — concrete per-platform placement. Same shape on
-/// every platform. `priority` is `i64` to admit Zephyr negative coop priorities.
+/// every platform. A level is `i64` to admit Zephyr negative coop priorities.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskPlatformSpec {
-    pub priority: i64,
+    /// A level, or `default` (the scheduler's default policy; see
+    /// [`Priority`]).
+    pub priority: Priority,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack_bytes: Option<u32>,
-    /// CPU core to pin to (SMP); `None` ⇒ unpinned.
+    /// CPU core to pin to (SMP); `None` ⇒ unpinned. One CPU; several are
+    /// [`Self::cpus`], and a spec states one or the other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core: Option<u32>,
+    /// CPUs the task may run on (an affinity mask), when more than one.
+    /// Not with `core`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<Vec<u32>>,
     /// POSIX scheduler class (e.g. `"SCHED_FIFO"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sched_class: Option<String>,
+    /// CFS nice value, `-20..=19`: `SCHED_OTHER` and `SCHED_BATCH` only, so
+    /// with `priority: default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nice: Option<i32>,
+    /// Utilization clamp (Linux uclamp). `min` is a no-op on an RT policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uclamp: Option<Uclamp>,
     /// ThreadX preemption threshold (ignored elsewhere).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preempt_threshold: Option<i64>,

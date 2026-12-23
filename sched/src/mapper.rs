@@ -323,7 +323,7 @@ fn build_ranked_plan(
             } else {
                 group.label.clone()
             },
-            priority,
+            priority: priority.into(),
             sched_class: Some(if rr { "SCHED_RR" } else { "SCHED_FIFO" }.to_string()),
             class: Some("real_time".to_string()),
             members,
@@ -713,7 +713,13 @@ mod tests {
         let got: Vec<(String, i64, Vec<String>)> = plan
             .tasks
             .iter()
-            .map(|t| (t.name.clone(), t.priority, t.members.clone()))
+            .map(|t| {
+                (
+                    t.name.clone(),
+                    t.priority.level().unwrap(),
+                    t.members.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             got,
@@ -814,7 +820,7 @@ mod tests {
         let got: Vec<(String, i64)> = plan
             .tasks
             .iter()
-            .map(|t| (t.name.clone(), t.priority))
+            .map(|t| (t.name.clone(), t.priority.level().unwrap()))
             .collect();
         assert_eq!(
             got,
@@ -832,7 +838,7 @@ mod tests {
         // Every priority inside the band.
         for t in &plan.tasks {
             assert!(
-                (10..=12).contains(&t.priority),
+                (10..=12).contains(&t.priority.level().unwrap()),
                 "task {} priority {} escaped band 10..=12",
                 t.name,
                 t.priority
@@ -865,7 +871,7 @@ mod tests {
         let plan = mapper.map(&input, &facts).expect("maps");
 
         for t in &plan.tasks {
-            assert!((10..=12).contains(&t.priority));
+            assert!((10..=12).contains(&t.priority.level().unwrap()));
         }
         assert!(crate::validate::deadline_priority_contradictions(&input, &plan).is_empty());
 

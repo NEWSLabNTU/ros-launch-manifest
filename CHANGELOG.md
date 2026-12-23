@@ -6,6 +6,21 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.66 (unreleased)
+
+- **A task's placement carries what a platform file's overrides say**
+  (play_launch #0137, GitHub #39). `TaskPlatformSpec` gains `nice`, `cpus`
+  (several CPUs; `core` stays the one-CPU form, and both is refused) and
+  `uclamp: { min, max }`, and `priority` takes `default`, the scheduler's
+  default policy (`SCHED_OTHER` on Linux), so a nice-only or `SCHED_BATCH`
+  task needs no priority 0. The typed `posix` placement reads all four, and
+  refuses what Linux cannot run (`default` on `SCHED_FIFO`, `nice` on an RT
+  policy). A response-time analysis does not analyse a `default` task, and
+  every level sorts above it. API: `TaskPlatformSpec::priority` and
+  `ResolvedTask::priority` are `Priority` (`Level(i64)` or `Default`; it
+  compares equal to an `i64` level, `level()` gives the number), and
+  `PosixError` gains `Spec`.
+
 ## v0.3.65 - 2026-12-22
 
 GRAMMAR_VERSION moves to 0.3.65 and the workspace version to 0.38.0, for the

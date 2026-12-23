@@ -159,7 +159,9 @@ pub(crate) fn bind_nodes(
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedTask {
     pub name: String,
-    pub priority: i64,
+    /// A level, or the scheduler's default policy, which a fixed-priority
+    /// analysis does not analyse ([`crate::types::Priority`]).
+    pub priority: crate::types::Priority,
     pub stack_bytes: Option<u32>,
     pub core: Option<u32>,
     pub sched_class: Option<String>,
@@ -302,17 +304,40 @@ fn posix_placement_from_spec(
         None => PosixPolicyKind::Other,
     };
 
-    // `priority` is `i64` to admit RTOS negative cooperative priorities, so it
+    use crate::posix::PosixError;
+
+    // A level is `i64` to admit RTOS negative cooperative priorities, so it
     // is narrowed here rather than at the schema. Out-of-range values are
     // caught by `PosixPlacement::validate`, which reports the real bound.
-    let priority = spec.priority.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    let level = spec
+        .priority
+        .level()
+        .map(|p| p.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
+    let rt_level = |class: &str| {
+        level.ok_or_else(|| PosixError::Spec {
+            reason: format!("{class} needs a priority level, not `priority: default`"),
+        })
+    };
+    if spec.nice.is_some() && !matches!(kind, PosixPolicyKind::Other | PosixPolicyKind::Batch) {
+        return Err(PosixError::Spec {
+            reason: format!(
+                "`nice` applies to SCHED_OTHER and SCHED_BATCH, not {}",
+                kind.as_str()
+            ),
+        });
+    }
+    let nice = spec.nice.unwrap_or(0);
 
     let sched = match kind {
-        PosixPolicyKind::Fifo => PosixSched::Fifo { priority },
-        PosixPolicyKind::Rr => PosixSched::Rr { priority },
+        PosixPolicyKind::Fifo => PosixSched::Fifo {
+            priority: rt_level("SCHED_FIFO")?,
+        },
+        PosixPolicyKind::Rr => PosixSched::Rr {
+            priority: rt_level("SCHED_RR")?,
+        },
         PosixPolicyKind::Idle => PosixSched::Idle,
-        PosixPolicyKind::Batch => PosixSched::Batch { nice: 0 },
-        PosixPolicyKind::Other => PosixSched::Other { nice: 0 },
+        PosixPolicyKind::Batch => PosixSched::Batch { nice },
+        PosixPolicyKind::Other => PosixSched::Other { nice },
         PosixPolicyKind::Deadline => {
             // v1 cannot author a reservation: it has no per-task runtime, and
             // substituting one would invent a number. Deriving SCHED_DEADLINE
@@ -325,12 +350,25 @@ fn posix_placement_from_spec(
         }
     };
 
-    let affinity = match spec.core {
-        Some(cpu) => PosixAffinity::Cpus { cpus: vec![cpu] },
-        None => PosixAffinity::Inherit,
+    let affinity = match (spec.core, &spec.cpus) {
+        (Some(_), Some(_)) => {
+            return Err(PosixError::Spec {
+                reason: "`core` and `cpus` both set: `core` is one CPU, `cpus` several".to_string(),
+            });
+        }
+        (Some(cpu), None) => PosixAffinity::Cpus { cpus: vec![cpu] },
+        (None, Some(cpus)) => PosixAffinity::Cpus { cpus: cpus.clone() },
+        (None, None) => PosixAffinity::Inherit,
     };
 
-    crate::posix::PosixPlacement::new(sched, affinity)
+    let placement = crate::posix::PosixPlacement::new(sched, affinity)?;
+    match spec.uclamp {
+        Some(u) => placement.with_uclamp(
+            u.min.unwrap_or(0),
+            u.max.unwrap_or(crate::posix::UCLAMP_MAX),
+        ),
+        None => Ok(placement),
+    }
 }
 
 #[cfg(test)]
@@ -598,5 +636,96 @@ nodes = ["/a_node"]
         // Equal priority → sorted by name ascending.
         assert_eq!(table.tasks[0].name, "a");
         assert_eq!(table.tasks[1].name, "b");
+    }
+
+    fn posix_of(spec: &str) -> Result<ResolvedTask, SchedError> {
+        let src = format!("[tasks.t.posix]\n{spec}\n[[assign]]\ntask = \"t\"\nnodes = [\"/a\"]\n");
+        let sched = parse_system_sched(&src).unwrap();
+        let table = resolve(&sched.tasks, &sched.assign, &[node("/a", "/")], "posix")?;
+        Ok(table.tasks.into_iter().find(|t| t.name == "t").unwrap())
+    }
+
+    /// play_launch #0137: `nice`, several `cpus` and `uclamp` reach the
+    /// typed placement, and `priority = "default"` asks for the scheduler's
+    /// default policy rather than a level the policy has no use for.
+    #[test]
+    fn the_default_policy_nice_cpus_and_uclamp_reach_the_placement() {
+        use crate::posix::{PosixAffinity, PosixSched};
+        let t = posix_of(
+            "priority = \"default\"\nsched_class = \"SCHED_BATCH\"\nnice = 5\n\
+             cpus = [2, 3]\nuclamp = { max = 512 }",
+        )
+        .unwrap();
+        assert!(t.priority.is_default());
+        let p = t.posix.unwrap();
+        assert_eq!(p.sched, PosixSched::Batch { nice: 5 });
+        assert_eq!(p.affinity, PosixAffinity::Cpus { cpus: vec![2, 3] });
+        assert_eq!(p.uclamp, Some((0, 1024 / 2)));
+
+        let other = posix_of("priority = \"default\"\nnice = -3").unwrap();
+        assert_eq!(other.posix.unwrap().sched, PosixSched::Other { nice: -3 });
+        let fifo = posix_of(
+            "priority = 40\nsched_class = \"SCHED_FIFO\"\nuclamp = { min = 0, max = 800 }",
+        )
+        .unwrap();
+        assert_eq!(fifo.posix.unwrap().uclamp, Some((0, 800)));
+    }
+
+    #[test]
+    fn a_placement_that_cannot_run_is_refused() {
+        for (spec, why) in [
+            (
+                "priority = \"default\"\nsched_class = \"SCHED_FIFO\"",
+                "needs a priority level",
+            ),
+            (
+                "priority = 40\nsched_class = \"SCHED_RR\"\nnice = 1",
+                "`nice` applies",
+            ),
+            (
+                "priority = \"default\"\ncore = 1\ncpus = [1, 2]",
+                "both set",
+            ),
+            ("priority = \"default\"\ncpus = []", "empty CPU mask"),
+            ("priority = \"default\"\nnice = 30", "-20..=19"),
+            (
+                "priority = \"default\"\nuclamp = { min = 900, max = 100 }",
+                "uclamp",
+            ),
+            ("priority = \"top\"", "`default`"),
+        ] {
+            let e = match parse_system_sched(&format!("[tasks.t.posix]\n{spec}\n")) {
+                Err(e) => e.to_string(),
+                Ok(_) => posix_of(spec).unwrap_err().to_string(),
+            };
+            assert!(e.contains(why), "{spec}: {e}");
+        }
+    }
+
+    /// The scheduler's default policy is never the top level: every level
+    /// sorts above it, so no reader takes it for the most urgent task.
+    #[test]
+    fn the_default_policy_sorts_below_every_level() {
+        use crate::types::Priority;
+        let mut v = [
+            Priority::Default,
+            Priority::Level(-5),
+            Priority::Level(0),
+            Priority::Level(80),
+        ];
+        v.sort();
+        assert_eq!(v[0], Priority::Default);
+        assert!(Priority::Default < Priority::Level(i64::MIN));
+        assert_eq!(Priority::Level(7), 7);
+        assert_eq!(Priority::Default.level(), None);
+        let yaml: crate::types::TaskPlatformSpec =
+            serde_yaml_ng::from_str("priority: default\nnice: 2\n").unwrap();
+        assert_eq!(
+            serde_yaml_ng::to_string(&yaml).unwrap(),
+            "priority: default\nnice: 2\n"
+        );
+        let old: crate::types::TaskPlatformSpec =
+            serde_yaml_ng::from_str("priority: 80\n").unwrap();
+        assert_eq!(old.priority, 80);
     }
 }
