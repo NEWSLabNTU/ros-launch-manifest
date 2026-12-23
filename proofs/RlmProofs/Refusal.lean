@@ -88,6 +88,74 @@ theorem Rule.some_run_fails {In Cert : Type} (r : Rule In Cert) {i : In} {cert :
   have ⟨σ, ha⟩ := r.satisfiable i cert h
   ⟨σ, ha, r.sound i cert h σ ha⟩
 
+/-! ## The second kind: a design misfit (C3, section 3.1)
+
+A design misfit is shown by one run, not by a checker over all runs: a run on
+which the facts hold and the designs are realised, each design taken to
+whichever stated limit the run reaches, and a requirement is missed. A
+link designed for 20 ms beside a 10 ms requirement is one: the run where a
+sample takes the link's full bound loses it.
+
+* **One run is the certificate.** Unlike an infeasible refusal, the claim is
+  existential, so the run itself proves it (`MisfitRule.run`).
+* **It cannot be vacuous.** The run is admissible (`MisfitRule.admissible`),
+  so the rule needs no separate satisfiability proof.
+* **It is carried to a contract only with its run.** `Includes` is not
+  enough: a fact the contract adds may exclude the run, and with it the
+  misfit. A misfit of the part is one of the contract when the run respects
+  the contract's own facts, designs and levels too (`Misfit.of_includes`).
+* **An infeasible part whose facts and designs can hold is a misfit**
+  (`Infeasible.misfit`): every admissible run then misses. The converse is
+  false, which is why the two kinds are kept apart. -/
+
+end Refusal
+
+namespace Obligations
+
+/-- Some admissible run misses a requirement. -/
+def Misfit (o : Obligations) : Prop := ∃ σ, o.Assumed σ ∧ ¬ o.Guaranteed σ
+
+/-- A run that misses a requirement of `part`, and is admissible for the
+contract `o` that includes it, makes `o` a misfit. -/
+theorem Misfit.of_includes {o part : Obligations} {σ : Trace} (hi : o.Includes part)
+    (ho : o.Assumed σ) (hmiss : ¬ part.Guaranteed σ) : o.Misfit :=
+  ⟨σ, ho, fun hg => hmiss fun r hr => hg r (hi.2.2.2 r hr)⟩
+
+/-- An infeasible contract whose facts and designs hold together on some run
+is a misfit. -/
+theorem Infeasible.misfit {o : Obligations} (h : o.Infeasible) (hs : ∃ σ, o.Assumed σ) :
+    o.Misfit :=
+  have ⟨σ, ha⟩ := hs
+  ⟨σ, ha, h σ ha⟩
+
+end Obligations
+
+namespace Refusal
+
+/-- An error-level rule of the second kind. Its certificate names one run,
+and the rule proves that run admissible for the part it reads and that the
+run misses one of the part's requirements. -/
+structure MisfitRule (In Cert : Type) where
+  part : In → Obligations
+  check : In → Cert → Bool
+  /-- The run the certificate names: the designs at their stated limits. -/
+  run : In → Cert → Trace
+  admissible : ∀ i cert, check i cert = true → (part i).Assumed (run i cert)
+  misses : ∀ i cert, check i cert = true → ¬ (part i).Guaranteed (run i cert)
+
+/-- **C3, design misfit**: a refusal the checker accepted is a misfit of the
+part it read. -/
+theorem MisfitRule.misfit {In Cert : Type} (r : MisfitRule In Cert) {i : In} {cert : Cert}
+    (h : r.check i cert = true) : (r.part i).Misfit :=
+  ⟨r.run i cert, r.admissible i cert h, r.misses i cert h⟩
+
+/-- The same refusal on a contract that includes the part, when the named run
+respects the contract's own facts, designs and levels too. -/
+theorem MisfitRule.misfit_of_includes {In Cert : Type} (r : MisfitRule In Cert) {i : In}
+    {cert : Cert} (h : r.check i cert = true) {o : Obligations} (hi : o.Includes (r.part i))
+    (ho : o.Assumed (r.run i cert)) : o.Misfit :=
+  Obligations.Misfit.of_includes hi ho (r.misses i cert h)
+
 /-! ## A rule: `max_outage: 0`
 
 Time is whole nanoseconds, so two on-time takes are at least 1 ns apart and
@@ -206,6 +274,11 @@ example :
   zeroOutage.refuses_only_infeasible
     (i := ⟨["degraded"], "fusion", "in", 1, 9, 0, [baseMode, "degraded"], some 500⟩) (cert := ())
     (by decide) (by decide)
+
+/-- The zero-outage part is a misfit too: it is infeasible, and its facts and
+designs hold on the quiet run. -/
+example (z : ZeroOutage) (h : zeroOutage.check z () = true) : (z.part).Misfit :=
+  (zeroOutage.sound z () h).misfit (zeroOutage.satisfiable z () h)
 
 /-! ## A hop too slow for its requirement
 
