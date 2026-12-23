@@ -10,6 +10,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 The tag after the 2027-01-05 cut.
 
+- **A priority tie runs under `SCHED_FIFO`; no mapper derives `SCHED_RR`.**
+  `rate_monotonic`, `deadline_monotonic` and `chain_aware` used to give a tie
+  `SCHED_RR` when the host's `rr_timeslice` was shorter than the tied nodes'
+  shortest period. RR's slice expiry preempts a job in favour of an equal,
+  which the response-time proof does not model, so a certificate for such a
+  tie proved nothing about the run. Every tie is now `SCHED_FIFO` and still
+  reported as `UnmitigatedPriorityTie`, now also where the slice would fit.
+  An explicit `SCHED_RR` override is honoured as before. The proof's premises
+  are collected in `proofs/docs/premises.md`.
+
 - **Clock agreement is a bound, and an external producer's `source_latency`
   is judged at the take** (rlm #108; play_launch #36; registers K19, K35,
   K38). `measured.<target>.clock_offset.<link>` is a cost term

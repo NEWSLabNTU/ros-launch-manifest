@@ -293,10 +293,9 @@ a contract does not say which target's file it belongs in.
   which is why it sits in `resources:` — on Linux the slice is a global
   sysctl (`/proc/sys/kernel/sched_rr_timeslice_ms`, default **100 ms**),
   not a per-task value, so the per-task `TaskPlatformSpec::time_slice`
-  cannot express it. Every mapper that can produce a priority tie —
-  `rate_monotonic`, `deadline_monotonic` and `chain_aware` — needs it to
-  decide whether `SCHED_RR` is worth deriving for that tie at all. Absent
-  means unknown, never "assume the default".
+  cannot express it. Since `v0.3.66` no mapper derives `SCHED_RR`, so it
+  decides nothing; a tie warning reports it as information. Absent means
+  unknown, never "assume the default".
 - **Unknown target** (`zephyr`, `freertos`, …): `resources`/`overrides`
   parse as raw `serde_yaml_ng::Value` (`PlatformResources::Raw` /
   `PlatformOverrideEntry::Raw`) — untyped, never range-validated (e.g.
@@ -415,36 +414,38 @@ A one-node rank still names itself after its node, so nothing moves for
 untied plans. The consumer explodes a grouped task into one task per member
 before applying overrides, so a multi-member task is transparent downstream.
 
-**Decide.** The tied set is then handed to `chain_aware`'s decision,
-`rr_policy_for_ties` (`sched/src/chain_aware_mapper.rs`): `SCHED_RR` when
-`resources.rr_timeslice` is strictly shorter than the shortest period among
-the tied nodes — the only case in which rotating between them changes
-anything — otherwise `SCHED_FIFO` plus a
-`MapWarning::UnmitigatedPriorityTie` naming both numbers. That function takes
-a **period closure**, not the whole `MapperInput`: it used to read each
-node's period off `node.paths`, which the two simple mappers never populate,
-so they would have seen `None` on every tie and could never have derived RR.
-Each mapper answers from the fact it ranks on — `1/rate_hz`
-(`period_from_rate`), the deadline under the implicit-deadline assumption, or
-for `chain_aware` the shortest budget among the node's paths
-(`shortest_node_budget_us`). Absent is not zero: a node with no usable period
-makes the slice comparison unanswerable, and RR is declined and reported
-rather than guessed. A non-positive or non-finite rate is not a period.
+**Run under FIFO, and report.** Every tie runs under `SCHED_FIFO`, and
+`tie_warnings` (`sched/src/chain_aware_mapper.rs`) reports each tied set as a
+`MapWarning::UnmitigatedPriorityTie`. Under `SCHED_FIFO` a started job runs
+to completion against its equals and only a more urgent priority preempts
+it, which is what the response-time proof models: one level, one slot per
+node (`proofs/docs/premises.md`). A tied node whose job never finishes holds
+its equals off, which is why the tie is reported.
 
-**Band-compression ties take the same decision, deliberately.** Five distinct
-rates in a three-level band already produced equal priorities, silently FIFO;
-judging a tie the mapper *creates* by a different rule than one it *derives*
-would be a third policy. Practical effect: on a platform file that states
-`rr_timeslice`, a compressed plan can now carry `SCHED_RR` where it carried
-`SCHED_FIFO`, and where the slice does not fit, a warning appears that was
-previously absent.
+`SCHED_RR` is never derived (since `v0.3.66`). Until then the mapper derived
+it for a tie whenever `resources.rr_timeslice` was shorter than the shortest
+period among the tied nodes. But RR's slice expiry preempts a started job in
+favour of an equal and requeues it behind them, which breaks the proof's
+`hold` rule: a certificate for such a tie would be checked and still prove
+nothing about the run. An explicit `SCHED_RR` in an `overrides:` entry is
+still honoured; it is that entry's statement, not the mapper's.
+
+The warning still carries the host's slice and the shortest period, as
+information. Each mapper answers the period from the fact it ranks on:
+`1/rate_hz` (`period_from_rate`), the deadline under the implicit-deadline
+assumption, or for `chain_aware` the shortest budget among the node's paths
+(`shortest_node_budget_us`). Absent is not zero, and a non-positive or
+non-finite rate is not a period.
+
+**Band-compression ties are ties too.** Five distinct rates in a three-level
+band produce equal priorities; they run under `SCHED_FIFO` and are reported
+like an exact tie.
 
 Both simple mappers emit `class: real_time` and `sched_class: SCHED_FIFO`
-(or `SCHED_RR` for a mitigated tie) per ranked node, and populate `warnings`
+per ranked node, and populate `warnings`
 only — `details` (per-rank `--explain` provenance) remains a `chain_aware`
 feature. Neither writes the typed `posix` placement: **`ResolvedTask::posix`
-stays `None` for these two**, so RR is expressed in `sched_class` alone, and
-the consumer reads the `sched_class`/`priority`/`core` trio for these plans.
+stays `None` for these two**, so the consumer reads the `sched_class`/`priority`/`core` trio for these plans.
 That looks like an oversight and is not — play_launch's `derive_reservations`
 and `report_jitter_placement` both test `task.posix` for real-time-ness, so
 filling it would make every `rate_monotonic` task reservation-eligible and
@@ -578,14 +579,13 @@ model):
     what an absent declared cost produces, and why no cost is ever
     substituted from a deadline.
   - `UnmitigatedPriorityTie { priority, nodes, rr_timeslice_us,
-    shortest_period_us }` — two or more nodes ended at the same priority and
-    `SCHED_RR` could not be derived to rotate between them, either because
-    the platform file states no `rr_timeslice` (unknown, never "assume the
-    100 ms default"), because no tied node has a usable period, or because
-    the slice is not shorter than the shortest of them. Both numbers are
-    carried, both `Option`. Emitted by `rate_monotonic` and
+    shortest_period_us }` — two or more nodes ended at the same priority.
+    They run under `SCHED_FIFO`; `SCHED_RR` is never derived (since
+    `v0.3.66`). Both numbers are carried as information, both `Option`; an
+    absent `rr_timeslice_us` means the platform file did not state it, never
+    "assume the 100 ms default". Emitted by `rate_monotonic` and
     `deadline_monotonic` too since `v0.1.38` (design issue #53), not only by
-    `chain_aware`.
+    `chain_aware`. (The variant keeps its name for compatibility.)
   - `BandTooNarrow { distinct_classes, band_width, clamped }` — the band
     could not hold the classes remaining after every legal collapse; the
     lowest were clamped into `band.min` (ties, never inversions).

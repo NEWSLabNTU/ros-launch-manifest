@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     chain::{MapDiagnostics, MapWarning, ResolvedChain},
-    chain_aware_mapper::rr_policy_for_ties,
+    chain_aware_mapper::tie_warnings,
     platform::{PlatformResources, PriorityBand},
     resolve::{DEFAULT_TASK, ResolvedTask, ResolvedTaskTable, SchedError},
 };
@@ -266,12 +266,10 @@ fn rank_groups<'a, K: PartialEq>(
 ///
 /// A rank holding more than one node is ONE task carrying all of them: equal
 /// facts earn equal priority, and the band is spent on distinct facts rather
-/// than on the alphabet. Such a task then takes `chain_aware`'s policy
-/// decision for a tie — `SCHED_RR` where the host's slice is short enough to
-/// actually rotate between them, otherwise `SCHED_FIFO` with an
-/// [`MapWarning::UnmitigatedPriorityTie`] naming both numbers — via the shared
-/// [`rr_policy_for_ties`]. `period_us` answers "the shortest period this node
-/// runs at" from whichever fact this mapper ranks on.
+/// than on the alphabet. Such a task runs under `SCHED_FIFO` like every other,
+/// and the tie is reported as a [`MapWarning::UnmitigatedPriorityTie`] via
+/// the shared [`tie_warnings`]. `period_us` answers "the shortest period this
+/// node runs at" from whichever fact this mapper ranks on.
 fn build_ranked_plan(
     groups: &[RankGroup<'_>],
     rest: &[&MapperNode],
@@ -292,13 +290,13 @@ fn build_ranked_plan(
         }
     }
 
-    // The host's global `SCHED_RR` slice, in microseconds — the one number
-    // that decides whether rotating between tied nodes changes anything.
+    // The host's global `SCHED_RR` slice, in microseconds, reported with a
+    // tie for information only: no tie is ever run under SCHED_RR.
     let rr_slice_us = match facts {
         PlatformResources::Posix(p) => p.rr_timeslice.map(|d| d.as_micros()),
         PlatformResources::Raw(_) => None,
     };
-    let (rr_nodes, warnings) = rr_policy_for_ties(
+    let warnings = tie_warnings(
         &node_priority,
         &|node| period_by_name.get(node).copied().flatten(),
         rr_slice_us,
@@ -308,11 +306,6 @@ fn build_ranked_plan(
         let priority = spread_priority(i, n, band);
         let mut members: Vec<String> = group.nodes.iter().map(|n| n.name.clone()).collect();
         members.sort();
-        // Every member of a rank holds the same priority, so the tie decision
-        // is the same for all of them; reading it off the first is enough.
-        let rr = members
-            .first()
-            .is_some_and(|m| rr_nodes.contains(m.as_str()));
         tasks.push(ResolvedTask {
             // A one-node rank keeps naming itself after the node (the shape
             // every consumer has seen since this mapper existed). A tied rank
@@ -324,7 +317,7 @@ fn build_ranked_plan(
                 group.label.clone()
             },
             priority: priority.into(),
-            sched_class: Some(if rr { "SCHED_RR" } else { "SCHED_FIFO" }.to_string()),
+            sched_class: Some("SCHED_FIFO".to_string()),
             class: Some("real_time".to_string()),
             members,
             ..Default::default()
@@ -355,8 +348,8 @@ fn build_ranked_plan(
 /// node its own level and letting the node name decide which of two 30 Hz
 /// nodes preempts the other would make the alphabet a scheduling policy —
 /// renaming a node would change who preempts whom — and would spend four
-/// levels of the band on two facts. A tie is preserved instead, and mitigated
-/// the way [`crate::chain_aware_mapper`] already mitigates one
+/// levels of the band on two facts. A tie is preserved instead, run under
+/// `SCHED_FIFO` and reported, the way [`crate::chain_aware_mapper`] treats one
 /// (`docs/design-issues.md` #53).
 #[derive(Debug, Default)]
 pub struct RateMonotonicMapper;
@@ -408,7 +401,7 @@ impl SchedMapper for RateMonotonicMapper {
 
 /// A rate's period in microseconds. A non-positive or non-finite rate is not a
 /// period — absent, never zero, so the tie decision reports "unknown" rather
-/// than deriving `SCHED_RR` from a number nobody stated.
+/// than reporting a period nobody stated.
 fn period_from_rate(rate_hz: Option<f64>) -> Option<u64> {
     rate_hz
         .filter(|hz| *hz > 0.0 && hz.is_finite())
@@ -422,7 +415,7 @@ fn period_from_rate(rate_hz: Option<f64>) -> Option<u64> {
 /// fall into the non-RT default task.
 ///
 /// Same ruling as [`RateMonotonicMapper`]: equal facts earn equal priority,
-/// and the tie is mitigated rather than broken by name.
+/// and the tie is run under `SCHED_FIFO` rather than broken by name.
 #[derive(Debug, Default)]
 pub struct DeadlineMonotonicMapper;
 
@@ -541,8 +534,8 @@ mod tests {
         })
     }
 
-    /// Same, but with the host's global `SCHED_RR` slice stated — the number
-    /// that decides whether a tie can be mitigated.
+    /// Same, but with the host's global `SCHED_RR` slice stated. It is
+    /// reported with a tie and decides nothing.
     fn posix_facts_rr(band: Option<(i64, i64)>, slice_us: i64) -> PlatformFacts {
         PlatformFacts::Posix(PosixResources {
             rt_priority_band: band.map(|(min, max)| PriorityBand { min, max }),
@@ -642,7 +635,7 @@ mod tests {
             "a tied task names the fact its members share, not one member"
         );
 
-        // No slice stated, so the tie cannot be mitigated -- and that is
+        // The tie runs under SCHED_FIFO, and that is
         // REPORTED rather than papered over with a name-ordered spread.
         assert_eq!(task.sched_class.as_deref(), Some("SCHED_FIFO"));
         let (priority, nodes, shortest_period_us) = tie_warning(&diags.warnings);
@@ -655,29 +648,27 @@ mod tests {
         );
     }
 
-    /// The tie is mitigated when the host's slice is short enough to rotate
-    /// between the tied nodes -- `chain_aware`'s rule, reached through the
-    /// same function.
+    /// A short slice does not make the mapper derive `SCHED_RR`: slice expiry
+    /// preempts a job in favour of an equal, which the response-time proof
+    /// does not model (`proofs/docs/premises.md`). The tie stays FIFO and is
+    /// reported.
     #[test]
-    fn rate_monotonic_tie_takes_sched_rr_when_the_slice_fits() {
+    fn rate_monotonic_tie_stays_fifo_when_the_slice_fits() {
         let mapper = RateMonotonicMapper;
         let input = MapperInput {
             nodes: vec![node("/b", Some(50.0), None), node("/a", Some(50.0), None)],
             chains: Vec::new(),
         };
-        // 1 ms against a 20 ms period: rotating actually rotates.
+        // 1 ms against a 20 ms period: RR would rotate, and is still not used.
         let facts = posix_facts_rr(Some((10, 40)), 1_000);
         let (plan, diags) = mapper.map_with_diagnostics(&input, &facts).expect("maps");
-        assert_eq!(plan.tasks[0].sched_class.as_deref(), Some("SCHED_RR"));
-        assert!(
-            diags.warnings.is_empty(),
-            "no tie left unmitigated: {:?}",
-            diags.warnings
-        );
+        assert_eq!(plan.tasks[0].sched_class.as_deref(), Some("SCHED_FIFO"));
+        let (_, nodes, shortest_period_us) = tie_warning(&diags.warnings);
+        assert_eq!(nodes, vec!["/a".to_string(), "/b".to_string()]);
+        assert_eq!(shortest_period_us, Some(20_000));
     }
 
-    /// A slice as long as the period changes nothing, so RR is declined and
-    /// the tie is reported instead -- the same refusal `chain_aware` makes.
+    /// A slice as long as the period: the same answer, FIFO and reported.
     #[test]
     fn rate_monotonic_tie_keeps_fifo_when_the_slice_is_as_long_as_the_period() {
         let mapper = RateMonotonicMapper;
@@ -999,7 +990,8 @@ mod tests {
             ],
             chains: Vec::new(),
         };
-        // 1 ms slice, shortest compressed-tie period 1/80 Hz = 12.5 ms.
+        // 1 ms slice, shortest compressed-tie period 1/80 Hz = 12.5 ms. RR
+        // would rotate; it is still not derived.
         let facts = posix_facts_rr(Some((10, 12)), 1_000);
         let (plan, diags) = mapper.map_with_diagnostics(&input, &facts).expect("maps");
 
@@ -1011,13 +1003,18 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(sched("/n100"), "SCHED_FIFO", "alone at priority 12");
-        assert_eq!(sched("/n80"), "SCHED_RR");
-        assert_eq!(sched("/n60"), "SCHED_RR");
-        assert_eq!(sched("/n40"), "SCHED_RR");
-        assert_eq!(sched("/n20"), "SCHED_RR");
-        assert!(
-            diags.warnings.is_empty(),
-            "the slice fits both tie sets: {:?}",
+        for tied in ["/n80", "/n60", "/n40", "/n20"] {
+            assert_eq!(sched(tied), "SCHED_FIFO", "{tied} is tied and stays FIFO");
+        }
+        let ties: Vec<_> = diags
+            .warnings
+            .iter()
+            .filter(|w| matches!(w, MapWarning::UnmitigatedPriorityTie { .. }))
+            .collect();
+        assert_eq!(
+            ties.len(),
+            2,
+            "both tie sets are reported: {:?}",
             diags.warnings
         );
     }

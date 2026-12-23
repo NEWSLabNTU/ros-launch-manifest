@@ -480,71 +480,53 @@ fn chain_aware_map(
 /// [`ResolvedTaskTable`]. A Linux apply layer consumes this; an RTOS
 /// realizer does NOT — it writes its own realization over the same
 /// [`RankedPlan`] ([`chain_aware_rank`]).
-/// Decide which tied nodes get `SCHED_RR` instead of `SCHED_FIFO`.
+/// Report the ties in a priority assignment.
 ///
-/// A tie is two or more nodes at the same final priority. Under `SCHED_FIFO`
-/// the first to run holds the CPU until it blocks; `SCHED_RR` rotates between
-/// them. So a tie is exactly the case RR exists for.
+/// A tie is two or more nodes at the same final priority. Every tie is run
+/// under `SCHED_FIFO`: a started job runs to completion against the jobs of
+/// its equals, and only a more urgent priority preempts it. That is the case
+/// the response-time proof models (one level, one slot per node;
+/// `proofs/docs/premises.md`).
 ///
-/// The catch is that Linux's RR slice is a **global sysctl**
-/// (`/proc/sys/kernel/sched_rr_timeslice_ms`), not a per-task value —
-/// `TaskPlatformSpec::time_slice_us` cannot express it — and its default is
-/// **100 ms**. Two tied 10 Hz nodes would get a slice as long as their whole
-/// period, so RR would behave exactly like FIFO while appearing to have solved
-/// starvation. Deriving it unconditionally would be a cosmetic change dressed
-/// as a real one.
+/// `SCHED_RR` is never derived. Its slice expiry preempts a started job in
+/// favour of an equal and requeues it behind them, which breaks the proof's
+/// `hold` rule, so a bound for an RR tie would be checked and still prove
+/// nothing about the run. An explicit `SCHED_RR` in an override is still
+/// honoured; it is the override's statement, not the mapper's.
 ///
-/// The rule is therefore conditional: derive `Rr` only when the host's actual
-/// slice is shorter than the shortest period among the tied nodes. Otherwise
-/// keep `Fifo` and warn, naming both numbers. An absent `rr_timeslice` is
-/// "unknown", never "assume the default".
+/// Each tie is still reported, because a tied node whose job does not finish
+/// holds its equals off, and the reader should see which nodes share a level.
+/// The warning carries the host's slice and the shortest period only as
+/// information.
 ///
 /// `period_us` answers "the shortest period this node runs at", because WHERE
 /// that fact lives differs per mapper: `chain_aware` reads it off the node's
 /// declared paths ([`shortest_node_budget_us`]), while `rate_monotonic` and
 /// `deadline_monotonic` rank on the node's own `rate_hz`/`deadline_us` and
-/// never populate `paths` at all. Taking the lookup as an argument is what
-/// lets all three mappers share ONE answer to "what does a tie mean" — the
-/// asymmetry this function's own doc describes was, until then, only
-/// `chain_aware`'s (see `docs/design-issues.md` #53).
-pub(crate) fn rr_policy_for_ties(
+/// never populate `paths` at all (`docs/design-issues.md` #53).
+pub(crate) fn tie_warnings(
     node_priority: &BTreeMap<String, i64>,
     period_us: &dyn Fn(&str) -> Option<u64>,
     rr_slice_us: Option<u64>,
-) -> (BTreeSet<String>, Vec<MapWarning>) {
+) -> Vec<MapWarning> {
     let mut by_priority: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     for (node, prio) in node_priority {
         by_priority.entry(*prio).or_default().push(node.clone());
     }
 
-    let mut rr_nodes = BTreeSet::new();
-    let mut warnings = Vec::new();
-
-    for (priority, nodes) in by_priority {
-        if nodes.len() < 2 {
-            continue;
-        }
-
-        let shortest_period_us = nodes.iter().filter_map(|n| period_us(n)).min();
-
-        let slice_is_useful = match (rr_slice_us, shortest_period_us) {
-            (Some(slice), Some(period)) => slice < period,
-            _ => false,
-        };
-
-        if slice_is_useful {
-            rr_nodes.extend(nodes);
-        } else {
-            warnings.push(MapWarning::UnmitigatedPriorityTie {
+    by_priority
+        .into_iter()
+        .filter(|(_, nodes)| nodes.len() >= 2)
+        .map(|(priority, nodes)| {
+            let shortest_period_us = nodes.iter().filter_map(|n| period_us(n)).min();
+            MapWarning::UnmitigatedPriorityTie {
                 priority,
                 nodes,
                 rr_timeslice_us: rr_slice_us,
                 shortest_period_us,
-            });
-        }
-    }
-
-    (rr_nodes, warnings)
+            }
+        })
+        .collect()
 }
 
 /// The shortest time budget any of a node's paths carries, in microseconds —
@@ -604,36 +586,25 @@ fn realize_posix(
         });
     }
 
-    // Step 6b: pick the RT policy per node. Band compression *creates* ties
-    // (it collapses adjacent ranks, and clamps into `band.min` when the band
-    // is too narrow), and under SCHED_FIFO a tie means one node can starve
-    // the others. SCHED_RR would time-slice between them — but only if the
-    // host's slice is short enough to matter. See `rr_policy_for_ties`.
-    // Microseconds are what `rr_policy_for_ties` and the period comparison
-    // downstream speak, so convert once at the seam rather than threading a
-    // `Duration` through the tie analysis.
+    // Step 6b: report ties. Band compression *creates* them (it collapses
+    // adjacent ranks, and clamps into `band.min` when the band is too
+    // narrow). Every node, tied or not, runs under SCHED_FIFO; see
+    // `tie_warnings`.
     let rr_slice_us = match facts {
         crate::PlatformResources::Posix(p) => p.rr_timeslice.map(|d| d.as_micros()),
         crate::PlatformResources::Raw(_) => None,
     };
-    let (rr_nodes, tie_warnings) = rr_policy_for_ties(
+    warnings.extend(tie_warnings(
         &node_priority,
         &|node| shortest_node_budget_us(input, node),
         rr_slice_us,
-    );
-    warnings.extend(tie_warnings);
+    ));
 
     let mut tasks: Vec<ResolvedTask> = node_priority
         .iter()
         .map(|(name, prio)| {
-            let sched = if rr_nodes.contains(name.as_str()) {
-                crate::posix::PosixSched::Rr {
-                    priority: *prio as i32,
-                }
-            } else {
-                crate::posix::PosixSched::Fifo {
-                    priority: *prio as i32,
-                }
+            let sched = crate::posix::PosixSched::Fifo {
+                priority: *prio as i32,
             };
             ResolvedTask {
                 name: name.clone(),
@@ -883,8 +854,7 @@ mod tests {
         }
     }
 
-    /// Two nodes at 10 Hz (100 ms period), which is the case the default
-    /// 100 ms RR slice cannot help.
+    /// Two nodes at 10 Hz (100 ms period).
     fn two_tied_nodes() -> MapperInput {
         MapperInput {
             nodes: vec![
@@ -899,87 +869,56 @@ mod tests {
         BTreeMap::from([("/a".to_string(), 30), ("/b".to_string(), 30)])
     }
 
-    #[test]
-    fn rr_is_derived_only_when_the_slice_is_shorter_than_the_period() {
-        // 1 ms slice against a 100 ms period: rotating actually rotates.
-        let input = two_tied_nodes();
-        let (rr, warns) = rr_policy_for_ties(
-            &tied_priorities(),
-            &|n| shortest_node_budget_us(&input, n),
-            Some(1_000),
-        );
-        assert_eq!(rr.len(), 2, "both tied nodes should get SCHED_RR");
-        assert!(warns.is_empty(), "no tie left unmitigated: {warns:?}");
+    fn the_tie(warns: &[MapWarning]) -> (i64, Vec<String>, Option<u64>, Option<u64>) {
+        match warns {
+            [
+                MapWarning::UnmitigatedPriorityTie {
+                    priority,
+                    nodes,
+                    rr_timeslice_us,
+                    shortest_period_us,
+                },
+            ] => (
+                *priority,
+                nodes.clone(),
+                *rr_timeslice_us,
+                *shortest_period_us,
+            ),
+            other => panic!("expected exactly one UnmitigatedPriorityTie, got {other:?}"),
+        }
     }
 
     #[test]
-    fn a_slice_as_long_as_the_period_derives_fifo_and_warns() {
-        // Linux's DEFAULT slice is 100 ms and the nodes run at 10 Hz, so a
-        // slice covers the whole period: SCHED_RR would behave exactly like
-        // SCHED_FIFO while looking like it fixed starvation.
+    fn a_tie_is_reported_with_both_numbers_whatever_the_slice() {
+        // A 1 ms slice would rotate a 10 Hz tie, a 100 ms one would not, and
+        // an unknown one says nothing. None of them decides the policy: every
+        // tie runs under SCHED_FIFO, and is reported with the numbers as
+        // information.
         let input = two_tied_nodes();
-        let (rr, warns) = rr_policy_for_ties(
-            &tied_priorities(),
-            &|n| shortest_node_budget_us(&input, n),
-            Some(100_000),
-        );
-        assert!(
-            rr.is_empty(),
-            "RR must not be derived when it changes nothing"
-        );
-        assert_eq!(warns.len(), 1);
-        let MapWarning::UnmitigatedPriorityTie {
-            priority,
-            nodes,
-            rr_timeslice_us,
-            shortest_period_us,
-        } = &warns[0]
-        else {
-            panic!("expected UnmitigatedPriorityTie, got {:?}", warns[0]);
-        };
-        assert_eq!(*priority, 30);
-        assert_eq!(nodes, &vec!["/a".to_string(), "/b".to_string()]);
-        // Both numbers reported, so the reader can see WHY it declined.
-        assert_eq!(*rr_timeslice_us, Some(100_000));
-        assert_eq!(*shortest_period_us, Some(100_000));
-    }
-
-    #[test]
-    fn an_unknown_slice_never_assumes_the_default() {
-        // `rr_timeslice` absent means the platform file did not say. That
-        // is unknown, not 100 ms, and guessing either way would be inventing
-        // a number.
-        let input = two_tied_nodes();
-        let (rr, warns) = rr_policy_for_ties(
-            &tied_priorities(),
-            &|n| shortest_node_budget_us(&input, n),
-            None,
-        );
-        assert!(rr.is_empty());
-        assert_eq!(warns.len(), 1);
-        let MapWarning::UnmitigatedPriorityTie {
-            rr_timeslice_us, ..
-        } = &warns[0]
-        else {
-            panic!("expected UnmitigatedPriorityTie");
-        };
-        assert_eq!(*rr_timeslice_us, None);
+        for slice in [Some(1_000), Some(100_000), None] {
+            let warns = tie_warnings(
+                &tied_priorities(),
+                &|n| shortest_node_budget_us(&input, n),
+                slice,
+            );
+            let (priority, nodes, rr_timeslice_us, shortest_period_us) = the_tie(&warns);
+            assert_eq!(priority, 30);
+            assert_eq!(nodes, vec!["/a".to_string(), "/b".to_string()]);
+            assert_eq!(rr_timeslice_us, slice, "absent stays absent, never 100 ms");
+            assert_eq!(shortest_period_us, Some(100_000));
+        }
     }
 
     #[test]
     fn distinct_priorities_are_not_ties() {
         let prios = BTreeMap::from([("/a".to_string(), 30), ("/b".to_string(), 31)]);
         let input = two_tied_nodes();
-        let (rr, warns) =
-            rr_policy_for_ties(&prios, &|n| shortest_node_budget_us(&input, n), Some(1_000));
-        assert!(rr.is_empty(), "no tie, so nothing to time-slice");
+        let warns = tie_warnings(&prios, &|n| shortest_node_budget_us(&input, n), Some(1_000));
         assert!(warns.is_empty());
     }
 
     #[test]
-    fn a_tie_with_no_timing_fact_cannot_be_judged_and_warns() {
-        // Nothing to compare the slice against, so RR is declined rather than
-        // guessed at.
+    fn a_tie_with_no_timing_fact_reports_no_period() {
         let input = MapperInput {
             nodes: vec![
                 node("/a", None, vec![once_path("p")]),
@@ -987,20 +926,13 @@ mod tests {
             ],
             chains: Vec::new(),
         };
-        let (rr, warns) = rr_policy_for_ties(
+        let warns = tie_warnings(
             &tied_priorities(),
             &|n| shortest_node_budget_us(&input, n),
             Some(1_000),
         );
-        assert!(rr.is_empty());
-        assert_eq!(warns.len(), 1);
-        let MapWarning::UnmitigatedPriorityTie {
-            shortest_period_us, ..
-        } = &warns[0]
-        else {
-            panic!("expected UnmitigatedPriorityTie");
-        };
-        assert_eq!(*shortest_period_us, None);
+        let (_, _, _, shortest_period_us) = the_tie(&warns);
+        assert_eq!(shortest_period_us, None);
     }
 
     fn node(name: &str, criticality: Option<Criticality>, paths: Vec<MapperPath>) -> MapperNode {
