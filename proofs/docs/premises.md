@@ -1,0 +1,95 @@
+# The premises of the response-time check
+
+`Check.answer` and `Check.answerAll` (`Check/Response.lean`) say `bounded` only
+when the numbers pass and every premise below holds. This page collects the
+premises in one place. The Lean sources stay the authority: where this page
+and a docstring disagree, the docstring is right and this page is stale.
+
+A premise is in one of three states:
+- **checked**: the checker reads a fact for it and refuses (`unanalysable`)
+  when the fact is broken or not stated;
+- **assumed**: nothing reads it, and `bounded` is true only of runs that meet
+  it;
+- **host**: a property of the platform, stated through the facts but not
+  observable to the checker.
+
+## The scheduling model (`Rta/Levels.lean`)
+
+One core. Fixed priority with preemption thresholds: levels are scheduled by
+priority with preemption between them, and a started job holds its
+`threshold`, which is at least as urgent as its level. Level 0 is the most
+urgent, and rank 0 inside a level. A run obeys rules 1 to 6, the fields of
+`Obeys`:
+
+| Rule | Field | Meaning | State |
+| --- | --- | --- | --- |
+| 6 | `releases`, `in_order` | releases keep the period and the jitter, in index order | assumed |
+| 1 | `cost_le`, `only_pending` | no job costs more than its task's cost; only released, unfinished jobs run | assumed |
+| 2 | `never_idle` | the CPU is never idle while a job waits | assumed |
+| 5 | `start` | a job starts only when no job of a more urgent level waits | assumed |
+| 3 | `preempt` | a started job is preempted at once by a level more urgent than its threshold | assumed |
+| 3, 4 | `hold` | and by no other: while it is unfinished, only jobs of a level more urgent than its threshold run | assumed |
+
+`hold` with `threshold ≤ level` means **a job runs to completion against the
+jobs of its own level**. A scheduler that can preempt a started job in favour
+of one of the same level does not obey the model. Linux `SCHED_RR` between
+threads of one priority is such a scheduler: at slice expiry it requeues the
+running thread behind its equals. No theorem here covers it.
+
+Inside a level, rule 5 is `InRankOrder`: jobs start in the order of `ahead`
+(rank, then index). Between tasks of equal rank there is no rule, so any order
+is covered.
+
+## Premises the checker reads (`CoreFacts`)
+
+Every field is a premise. A field that is `none` counts as broken.
+
+| Fact | Scope | Refusal | Meaning |
+| --- | --- | --- | --- |
+| `task` | core | (wrong answer, not a refusal) | **everything that runs on the core**: callbacks, the RMW backend's tasks, interrupt handlers, the kernel tick, the session drain. The check cannot see a missing task, and without it `bounded` can be false |
+| `budgeted` | core | `budget` | a budget (a server, or real-time throttling) holds a task back |
+| `suspends` | core | `suspension` | a job waits mid-run |
+| `locks` | core | `lock` | tasks share a lock the levels do not account for |
+| `tail` | core | `tail` | a pass does work of its own after its callbacks |
+| `slot` | level | `queue` | which tasks share a queue; unstated, a level with two or more tasks is refused |
+| `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period |
+| `waits` | level | (switches to the pass count) | a job can wait one more pass of its level; `Rta/Passes.lean` bounds such a level by counting passes |
+
+A period of 0, a threshold less urgent than its level, or tasks of one slot
+that differ in level or rank are refused as `invalid`.
+
+## Premises nothing reads
+
+- Every cost includes the kernel's overheads.
+- The executor follows rules 1 to 6, and on a level that works in passes the
+  rules of passes. The evidence is the executor's own, not a proof.
+- Arrivals keep to the stated periods and jitter. For a subscription, one
+  stream per publisher, at the rate its contract states.
+
+## Host premises
+
+What the platform must give for the facts above to be true. See
+`docs/design/guarantees.toml`, entry "Host premises", and
+`docs/design/host-facts.md`.
+
+- The preemption model is fully preemptive (for Linux, `PREEMPT_RT`), so a
+  more urgent level does preempt at once (rule 3), within the stated kernel
+  latency.
+- Real-time throttling is off. On Linux that needs `sched_rt_runtime_us = -1`
+  and, from 6.12, a fair server runtime of 0 on every CPU (debugfs, root
+  only). Without both readings, `budgeted` is `some true`.
+- Interrupts, CPU frequency and memory residency are counted in the costs or
+  stated as tasks.
+
+## Linux scheduling classes
+
+How a Linux plan maps onto the model. This is a reading of the model, not a
+theorem about Linux.
+
+| Configuration | Covered by |
+| --- | --- |
+| `SCHED_FIFO`, distinct priorities, one thread per task | `answer_sound`: level = priority order, rank 0, threshold = level, distinct slots |
+| `SCHED_FIFO`, several threads at one priority | `answer_sound`: one level, rank 0, distinct slots. A thread that a more urgent one preempts stays at the head of its priority's list, which `hold` needs. A job that blocks or calls `sched_yield` goes to the tail: that is `suspends` |
+| `SCHED_RR`, several threads at one priority | not covered: slice expiry breaks `hold`. Standard analysis only |
+| `SCHED_DEADLINE` | not covered: a budget (`budgeted`) |
+| `SCHED_OTHER` | not analysed (`Priority::Default`) |
