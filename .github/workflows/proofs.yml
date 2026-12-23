@@ -70,3 +70,15 @@ jobs:
         run: |
           lake env lean LeanDecls.lean
           python3 ../scripts/check_guarantees.py --lean-decls .lake/lean-decls.txt
+
+      # The decoder against hand-checked answers: one per answer kind, and a
+      # decode error (so the exit status is 1).
+      - name: rta-check answers the golden cases
+        run: |
+          lake build rta-check
+          set +e
+          .lake/build/bin/rta-check < tests/rta-check-cases.jsonl > .lake/rta-check-out.jsonl
+          status=$?
+          set -e
+          diff -u tests/rta-check-expected.jsonl .lake/rta-check-out.jsonl
+          test "$status" -eq 1
