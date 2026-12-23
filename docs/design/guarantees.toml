@@ -529,13 +529,15 @@ id = "P11"
 title = "Sound refusals: every refusal has a witness"
 [property.lean]
 status = "partial"
-note = "One rule is proved: outage-zero refuses only contracts no run can meet. The proof is about the rule's Lean model, whose premises include that the node is started; the other error rules have no proof."
+note = "A refusal is one of two kinds. Infeasible: no run meets the requirement, shown by a proved checker. Design misfit: one run, with the designs at their stated limits, misses it, shown by that run. Both forms are proved, and so is that a misfit holds for a whole contract only when its run also respects the contract's other facts, since a fact the contract adds can rule the run out. One rule is proved: outage-zero refuses only contracts no run can meet; its proof is about the rule's Lean model, whose premises include that the node is started. The other error rules have no proof."
 evidence = [
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Refusal.zeroOutage" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Refusal.MisfitRule.misfit" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Obligations.Misfit.of_includes" },
 ]
 [property.static]
 status = "partial"
-note = "Refusals are covered by conformance cases and a second, Datalog implementation of the rules; there is no witness per refusal."
+note = "Each timing error says which kind it is: infeasible, or design misfit. A rule that lacks a fact it needs reports the requirement unverified, a warning, and a requirement that can still be met alongside the others is a warning too. Conformance cases state the expected severity and kind, and a second, Datalog implementation of the rules checks the findings; there is no witness per refusal."
 evidence = [
   { repo = "rlm", kind = "symbol", ref = "oracle::findings" },
 ]
