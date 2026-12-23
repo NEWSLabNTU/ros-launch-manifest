@@ -50,6 +50,11 @@ pub enum PosixError {
         deadline_ns: u64,
         period_ns: u64,
     },
+    /// A task spec that names fields which do not go together (a nice value
+    /// on an RT policy, `priority: default` on `SCHED_FIFO`, `core` with
+    /// `cpus`).
+    #[error("{reason}")]
+    Spec { reason: String },
 }
 
 /// The largest legal utilization-clamp value. The kernel's scale is 0..=1024,
