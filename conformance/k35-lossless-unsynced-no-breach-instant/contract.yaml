@@ -1,0 +1,16 @@
+# Register K35 (play_launch #32): a sample never taken across a link whose
+# ends share no clock and whose target states no clock offset. The trace is
+# violated (a sample never taken is lost whatever the clocks), but the loss
+# instant is the far end's publish plus max_latency on the far clock, whose
+# offset is unknown: the case states no breach instant, and breach() gives
+# none, so no realizer is failed on clock skew.
+links:
+  ser: { max_transport: 5ms, loss: { max: 1, in: 20 } }
+nodes:
+  p:
+    pub: { out: {} }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }
+  s: { sub: { in: { link: ser, max_latency: 20ms } } }
+topics:
+  /t: { type: std_msgs/msg/Header, pub: [p/out], sub: [s/in], lossless: true }
