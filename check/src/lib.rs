@@ -14,7 +14,7 @@ pub use rules::{
 };
 
 pub use check::{
-    CheckContext, CheckResult, Diagnostic, Severity, run_checks, run_checks_with_spans,
+    CheckContext, CheckResult, Diagnostic, Refusal, Severity, run_checks, run_checks_with_spans,
 };
 
 /// Path to this repository's checker fixtures (`tests/fixtures/<pkg>/manifest.yaml`).

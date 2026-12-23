@@ -9,9 +9,13 @@
 //!
 //! Three verdicts, and the distinction between the last two is the point:
 //!
-//! - `min_latency > max_latency` — a contradiction, error.
-//! - both declared and `max_latency - min_latency > max_jitter` — the
-//!   declarations cannot all hold, error.
+//! - `min_latency > max_latency` — a contradiction, error (infeasible,
+//!   proof-plan.md C3): no run has a latency at least the floor and at most
+//!   the ceiling.
+//! - both declared and `max_latency - min_latency > max_jitter` — a
+//!   warning. The range is wider than the spread allows, but a run whose
+//!   latencies sit in any `max_jitter`-wide window of it meets all three, so
+//!   this is no refusal; through v0.3.65 it was an error.
 //! - `max_jitter` declared, `max_latency` above it, `min_latency` ABSENT —
 //!   the bound is unverifiable from declarations, info. An absent floor is
 //!   not a floor of zero: an upper bound of 40ms says nothing about whether
@@ -23,7 +27,7 @@
 //!   floor.
 
 use super::ValidationRule;
-use crate::{CheckContext, graph::DataflowGraph};
+use crate::{CheckContext, check::Refusal, graph::DataflowGraph};
 use ros_launch_manifest_types::{Manifest, OptBound, PathDecl};
 
 pub struct JitterRangeRule;
@@ -64,8 +68,9 @@ fn check_path(rule_id: &str, yaml_path: &str, what: &str, path: &PathDecl, ctx: 
     if let (Some(max), Some(min)) = (max, min)
         && min > max
     {
-        ctx.error(
+        ctx.refuse(
             rule_id,
+            Refusal::Infeasible,
             &format!("{yaml_path}.min_latency"),
             format!(
                 "{what} declares min_latency ({min:.2}ms) above its own max_latency \
@@ -89,13 +94,15 @@ fn check_path(rule_id: &str, yaml_path: &str, what: &str, path: &PathDecl, ctx: 
         return;
     }
     match min {
-        Some(floor) if max - floor > jitter => ctx.error(
+        Some(floor) if max - floor > jitter => ctx.warning(
             rule_id,
             &format!("{yaml_path}.max_jitter"),
             format!(
                 "{what} declares max_jitter ({jitter:.2}ms) but its own latency range \
-                 {floor:.2}..{max:.2}ms spans {:.2}ms. The declarations cannot all hold: \
-                 tighten max_latency, raise min_latency, or loosen max_jitter",
+                 {floor:.2}..{max:.2}ms spans {:.2}ms, so the range alone does not keep the \
+                 spread within it. All three hold only if the latencies stay within some \
+                 {jitter:.2}ms of the range: tighten max_latency or raise min_latency to say \
+                 which, or loosen max_jitter",
                 max - floor
             ),
         ),
@@ -131,6 +138,18 @@ mod tests {
             .collect()
     }
 
+    fn warnings(yaml: &str) -> Vec<String> {
+        let manifest = parse_manifest_str(yaml).unwrap();
+        let graph = DataflowGraph::build(&manifest);
+        let mut ctx = CheckContext::new();
+        JitterRangeRule.check(&manifest, &graph, &mut ctx);
+        ctx.diagnostics
+            .into_iter()
+            .filter(|d| d.severity == crate::Severity::Warning)
+            .map(|d| d.message)
+            .collect()
+    }
+
     fn infos(yaml: &str) -> Vec<String> {
         let manifest = parse_manifest_str(yaml).unwrap();
         let graph = DataflowGraph::build(&manifest);
@@ -154,13 +173,19 @@ mod tests {
         assert!(infos[0].contains("cannot be verified"), "{infos:?}");
     }
 
-    /// A declared floor makes it checkable, and here it fails.
+    /// A declared range wider than the jitter bound is a warning, not a
+    /// refusal (proof-plan.md C3): a run with every latency in 15..20ms
+    /// meets `min_latency`, `max_latency` and `max_jitter` together.
     #[test]
-    fn a_declared_range_wider_than_the_jitter_bound_is_an_error() {
+    fn a_declared_range_wider_than_the_jitter_bound_is_a_warning() {
         let yaml = "version: 1\nnodes:\n  n:\n    pub:\n      o: {}\n    paths:\n      p:\n        output: [o]\n        max_latency: 20ms\n        min_latency: 4ms\n        max_jitter: 5ms\n";
-        let errs = errors(yaml);
-        assert_eq!(errs.len(), 1, "{errs:?}");
-        assert!(errs[0].contains("4.00..20.00ms spans 16.00ms"), "{errs:?}");
+        assert!(errors(yaml).is_empty(), "{:?}", errors(yaml));
+        let warns = warnings(yaml);
+        assert_eq!(warns.len(), 1, "{warns:?}");
+        assert!(
+            warns[0].contains("4.00..20.00ms spans 16.00ms"),
+            "{warns:?}"
+        );
     }
 
     /// And a floor close enough to the ceiling passes.
@@ -184,15 +209,16 @@ mod tests {
         let yaml = "version: 1\nnodes:\n  n:\n    pub:\n      o: {}\n    paths:\n      p:\n        output: [o]\n        max_latency: 10ms\n        min_latency: 12ms\n";
         let errs = errors(yaml);
         assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].starts_with("infeasible: "), "{errs:?}");
         assert!(errs[0].contains("contradiction"), "{errs:?}");
     }
 
     #[test]
     fn scope_paths_are_checked_too() {
         let yaml = "version: 1\nevent_chains:\n  e2e:\n    trigger: { input: [/a] }\n    output: [/b]\n    max_latency: 80ms\n    min_latency: 20ms\n    max_jitter: 10ms\n";
-        let errs = errors(yaml);
-        assert_eq!(errs.len(), 1, "{errs:?}");
-        assert!(errs[0].starts_with("event chain 'e2e'"), "{errs:?}");
+        let warns = warnings(yaml);
+        assert_eq!(warns.len(), 1, "{warns:?}");
+        assert!(warns[0].starts_with("event chain 'e2e'"), "{warns:?}");
     }
 
     #[test]

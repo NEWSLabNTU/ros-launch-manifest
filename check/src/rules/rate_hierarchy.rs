@@ -2,6 +2,12 @@
 //!
 //! Lower bounds: `pub.min_rate_hz >= topic.rate_hz >= max(sub.min_rate_hz)`.
 //!
+//! Kinds (proof-plan.md C3): a publisher promising less than the topic's
+//! rate, and a rate held against aperiodic publishers, are design misfits
+//! (the publisher at its stated limit misses the rate); a subscriber's
+//! `min_rate` or any `max_rate` against the topic's exact rate is
+//! infeasible.
+//!
 //! Upper bounds (phase 70): `pub.max_rate_hz >= topic.rate_hz` and
 //! `topic.rate_hz <= min(sub.max_rate_hz)`. `max_rate_hz` was parsed and
 //! lowered for its whole life and read by no rule — which is backwards for
@@ -20,7 +26,7 @@
 //! read a derived rate.
 
 use super::ValidationRule;
-use crate::{CheckContext, graph::DataflowGraph};
+use crate::{CheckContext, check::Refusal, graph::DataflowGraph};
 use ros_launch_manifest_types::{Manifest, OptBound};
 
 pub struct RateHierarchyRule;
@@ -53,8 +59,9 @@ impl ValidationRule for RateHierarchyRule {
                 if let Some(rate) = resolve_pub_min_rate(pub_ref, manifest)
                     && rate < topic_rate
                 {
-                    ctx.error(
+                    ctx.refuse(
                             self.id(),
+                            Refusal::DesignMisfit,
                             &format!("topics.{topic_name}"),
                             format!(
                                 "publisher '{pub_ref}' min_rate ({rate} Hz) < topic rate ({topic_rate} Hz)"
@@ -75,8 +82,9 @@ impl ValidationRule for RateHierarchyRule {
             if let Some((sub_rate, sub_ref)) = max_sub_rate
                 && topic_rate < sub_rate
             {
-                ctx.error(
+                ctx.refuse(
                         self.id(),
+                        Refusal::Infeasible,
                         &format!("topics.{topic_name}"),
                         format!(
                             "topic rate ({topic_rate} Hz) < subscriber '{sub_ref}' min_rate ({sub_rate} Hz)"
@@ -109,8 +117,9 @@ fn check_upper_bounds(
             resolve_endpoint(pub_ref, manifest, |n| &n.publishers).and_then(|p| p.max_rate_hz.hz())
             && topic_rate > max
         {
-            ctx.error(
+            ctx.refuse(
                 rule_id,
+                Refusal::Infeasible,
                 &format!("topics.{topic_name}"),
                 format!("topic rate ({topic_rate} Hz) > publisher '{pub_ref}' max_rate ({max} Hz)"),
             );
@@ -121,8 +130,9 @@ fn check_upper_bounds(
             resolve_endpoint(sub_ref, manifest, |n| &n.subscribers).and_then(|p| p.max_rate_hz.hz())
             && topic_rate > max
         {
-            ctx.error(
+            ctx.refuse(
                 rule_id,
+                Refusal::Infeasible,
                 &format!("topics.{topic_name}"),
                 format!(
                     "topic rate ({topic_rate} Hz) > subscriber '{sub_ref}' max_rate \
@@ -180,8 +190,9 @@ fn check_on_demand(
         return;
     };
     if let Some(rate) = topic.rate_hz {
-        ctx.error(
+        ctx.refuse(
             id,
+            Refusal::DesignMisfit,
             &format!("topics.{topic_name}"),
             format!(
                 "topic rate ({rate} Hz) beside aperiodic publisher '{first}', which promises no \
@@ -200,8 +211,9 @@ fn check_on_demand(
             continue;
         }
         if let Some(rate) = sub.min_rate_hz.hz() {
-            ctx.error(
+            ctx.refuse(
                 id,
+                Refusal::DesignMisfit,
                 &format!("topics.{topic_name}"),
                 format!(
                     "subscriber '{sub_ref}' requires min_rate ({rate} Hz), but every publisher of \
