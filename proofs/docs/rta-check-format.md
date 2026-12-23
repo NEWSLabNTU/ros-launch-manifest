@@ -2,8 +2,8 @@
 
 **Status: draft of version 1.** Reviewed by nano-ros's rlm maintainer;
 waiting on the `Check.answer` Rust port's review (it and #6657's export read
-this format, as does play_launch #34). No executable reads this format yet.
-`lake exe rta-check` is meant to follow it once the format is agreed.
+this format, as does play_launch #34). `lake exe rta-check` (`RtaCheck.lean`)
+reads it.
 
 `rta-check` checks response-time claims with `RlmProofs.Check.answer` and
 `answerAll` (`Check/Response.lean`). It adds no logic of its own: it decodes a

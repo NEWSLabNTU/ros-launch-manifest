@@ -38,6 +38,7 @@ as predicates over σ.
 | `RlmProofs/Rta/{Counting,Busy,Demand}.lean` | busy intervals: at most one blocking job, and a bound on the length |
 | `RlmProofs/Rta/Response.lean` | the response-time bound of nano-ros's analysis, from the actual and from the nominal release |
 | `RlmProofs/Check/Response.lean` | the checker of a response-time bound: it tests an analysis's numbers, or names the premise that leaves a callback unanalysable |
+| `RtaCheck.lean` | `lake exe rta-check`: reads cases in the format of `docs/rta-check-format.md` and prints `Check.answer`'s answer per claim; no logic of its own |
 | `simulate_rta.py` | random cores run by the same rules, each response compared with that bound; not part of CI |
 
 Build and check (the toolchain version is pinned in `lean-toolchain`):
@@ -48,6 +49,7 @@ lake build
 lake env lean AxiomCheck.lean   # fails if a file under RlmProofs/ is not imported, or a declaration uses an axiom beyond the standard three
 lake build AxiomProbes && lake env lean AxiomProbe.lean   # the check's negative control
 lake env lean LeanDecls.lean     # lists every declaration, for the guarantees ledger check
+lake build rta-check && .lake/build/bin/rta-check < cases.jsonl   # check response-time claims
 ```
 
 `AxiomAudit.lean` allows only `propext`, `Quot.sound` and `Classical.choice`.

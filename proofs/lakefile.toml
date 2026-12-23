@@ -12,3 +12,8 @@ name = "AxiomAudit"
 # AxiomProbes`): it holds a `sorry` on purpose.
 [[lean_lib]]
 name = "AxiomProbes"
+
+# Checks response-time claims (docs/rta-check-format.md) with Check.answer.
+[[lean_exe]]
+name = "rta-check"
+root = "RtaCheck"
