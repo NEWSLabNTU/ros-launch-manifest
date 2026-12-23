@@ -345,20 +345,21 @@ pub enum MapWarning {
         sampling_cost_ms: f64,
         budget_ms: f64,
     },
-    /// Two or more nodes ended at the same real-time priority — band
-    /// compression collapses adjacent ranks, so this is a state the mapper
-    /// itself produces — and `SCHED_RR` could not be derived to time-slice
-    /// between them.
+    /// Two or more nodes ended at the same real-time priority. Band
+    /// compression collapses adjacent ranks, and an exact tie of the ranking
+    /// fact is kept as one rank, so this is a state the mapper itself
+    /// produces.
     ///
-    /// Under `SCHED_FIFO` a tie means one node can starve the others; `SCHED_RR`
-    /// would rotate them. But Linux's RR slice is a **global** sysctl, and at
-    /// its 100 ms default a slice can be as long as a tied node's entire
-    /// period, at which point RR degenerates to FIFO while *looking* like it
-    /// fixed starvation. Deriving it there would be a cosmetic change presented
-    /// as a real one, so it is declined and reported instead.
+    /// The tie runs under `SCHED_FIFO`: a started job runs to completion
+    /// against its equals, which is what the response-time proof models (one
+    /// level, one slot per node). A tied node whose job never finishes holds
+    /// its equals off, so the tie is reported. `SCHED_RR` is never derived,
+    /// because its slice expiry preempts a job in favour of an equal, which
+    /// the proof does not model (`proofs/docs/premises.md`).
     ///
-    /// an absent `rr_timeslice` means the platform file did not state the
-    /// host's slice — unknown, not "assume the default".
+    /// `rr_timeslice_us` (the host's slice; absent means the platform file did
+    /// not state it, not "assume the default") and `shortest_period_us` are
+    /// information for the reader and decide nothing.
     UnmitigatedPriorityTie {
         priority: i64,
         nodes: Vec<String>,
