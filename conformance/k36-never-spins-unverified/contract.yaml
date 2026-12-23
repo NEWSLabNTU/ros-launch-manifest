@@ -1,0 +1,4 @@
+# Register K36: a node that never spins leaves an `init` count unverified,
+# never held.
+nodes:
+  s: { sub: { in: { count: 2 } } }

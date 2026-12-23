@@ -1,0 +1,3 @@
+# Register K36: `created: deferred` is still at most `count`.
+nodes:
+  s: { sub: { in: { count: 2, created: deferred } } }

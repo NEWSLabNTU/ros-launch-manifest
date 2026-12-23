@@ -335,6 +335,17 @@ struct TraceSpec {
     /// `max_outage`, `availability`).
     #[serde(default)]
     end_ms: Option<u64>,
+    /// Judge the `count` and `created` of this endpoint, `<node>/<endpoint>`
+    /// (a publisher or a subscriber), on its creations (since v0.3.66,
+    /// register K36).
+    #[serde(default)]
+    creations: Option<String>,
+    /// `creations`: when the node created each instance, ms.
+    #[serde(default)]
+    created_at_ms: Vec<u64>,
+    /// `creations`: the node's first spin, ms; absent when it never spins.
+    #[serde(default)]
+    first_spin_ms: Option<u64>,
 }
 
 /// A subscriber's trace, with its bounds resolved: publish i (from 1) is at
@@ -428,6 +439,19 @@ pub enum TraceCheck {
         tolerance_ms: Option<f64>,
         take_at_ms: Vec<u64>,
         end_ms: u64,
+    },
+    /// `count` / `created` on an endpoint (since v0.3.48, register K36): the
+    /// node's code creates it `count` times. `created: init` (the default):
+    /// exactly `count` exist at the node's first spin, an instance created at
+    /// the spin's own instant counting as before it; `created: deferred`: at
+    /// most `count` in all. A node that never spins leaves an `init` count
+    /// unverified. More than `count` is a violation either way.
+    Creations {
+        endpoint: String,
+        count: u32,
+        deferred: bool,
+        created_at_ms: Vec<u64>,
+        first_spin_ms: Option<u64>,
     },
     /// `event_chains.<c>.miss`: the weakly-hard window definition over the chain's
     /// activations, an activation missing when no output carrying its stamp
@@ -654,11 +678,34 @@ fn trace_case_from(
                 end_ms,
             }
         }
+        (None, None) if spec.creations.is_some() => {
+            let ep_ref = spec.creations.clone().unwrap();
+            let (node, ep) = ep_ref
+                .rsplit_once('/')
+                .ok_or_else(|| format!("[{reg}] `creations` names <node>/<endpoint>"))?;
+            let decl = manifest
+                .nodes
+                .get(node)
+                .ok_or_else(|| format!("[{reg}] no node {node}"))?;
+            let (count, created) = decl
+                .publishers
+                .get(ep)
+                .or_else(|| decl.subscribers.get(ep))
+                .map(|p| (p.count, p.created))
+                .ok_or_else(|| format!("[{reg}] no publisher or subscriber {ep_ref}"))?;
+            TraceCheck::Creations {
+                endpoint: ep_ref.clone(),
+                count: count.unwrap_or(1),
+                deferred: created == Some(ros_launch_manifest_types::Created::Deferred),
+                created_at_ms: spec.created_at_ms,
+                first_spin_ms: spec.first_spin_ms,
+            }
+        }
         _ => {
             return Err(format!(
                 "[{reg}] a trace names exactly one of `max_outage`, `availability`, `outages`, \
                  `lossless`, \
-                 `min_rate`, `sub_min_rate`, `miss`"
+                 `min_rate`, `sub_min_rate`, `miss`, `creations`"
             ));
         }
     };
@@ -789,6 +836,29 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
                 times.push(*end_ms);
             }
             if times.windows(2).any(|g| (g[1] - g[0]) as f64 > bound) {
+                Verdict::Violated
+            } else {
+                Verdict::Holds
+            }
+        }
+        TraceCheck::Creations {
+            count,
+            deferred,
+            created_at_ms,
+            first_spin_ms,
+            ..
+        } => {
+            if created_at_ms.len() as u32 > *count {
+                return Verdict::Violated;
+            }
+            if *deferred {
+                return Verdict::Holds;
+            }
+            let Some(spin) = first_spin_ms else {
+                return Verdict::Unverified;
+            };
+            let by_spin = created_at_ms.iter().filter(|&&t| t <= *spin).count() as u32;
+            if by_spin < *count || created_at_ms.iter().any(|&t| t > *spin) {
                 Verdict::Violated
             } else {
                 Verdict::Holds

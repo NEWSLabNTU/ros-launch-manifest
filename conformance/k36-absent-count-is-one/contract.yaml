@@ -1,0 +1,4 @@
+# Register K36: an endpoint with no `count` is created once; the code
+# creating it from two helpers is an over-count.
+nodes:
+  p: { pub: { out: {} } }

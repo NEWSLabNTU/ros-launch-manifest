@@ -1,0 +1,3 @@
+{ "register": "K36",
+  "trace": {"creations": "p/out", "created_at_ms": [0, 1], "first_spin_ms": 2},
+  "verdict": "violated" }
