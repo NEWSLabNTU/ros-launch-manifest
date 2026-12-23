@@ -190,6 +190,43 @@ impl Model {
         self
     }
 
+    /// `structure.services.<name>`: server and client endpoint refs.
+    fn service(mut self, name: &str, servers: &[&str], clients: &[&str]) -> Self {
+        self.0.structure.services.insert(
+            s(name),
+            ros_launch_manifest_model::ServiceWiring {
+                srv_type: s("t"),
+                server: servers.iter().map(|e| s(e)).collect(),
+                client: clients.iter().map(|e| s(e)).collect(),
+            },
+        );
+        self
+    }
+
+    /// `reads:` on a node path, written (even empty).
+    fn reads(mut self, node: &str, path: &str, eps: &[&str]) -> Self {
+        let pc = self
+            .0
+            .contracts
+            .node_paths
+            .get_mut(&format!("{node}/{path}"))
+            .expect("the path exists");
+        pc.reads = refs(node, eps);
+        pc.reads_stated = true;
+        self
+    }
+
+    /// `route:` on an event chain.
+    fn route(mut self, key: &str, route: ChainRoute) -> Self {
+        self.0
+            .contracts
+            .event_chains
+            .get_mut(key)
+            .expect("the chain exists")
+            .route = Some(route);
+        self
+    }
+
     fn done(self) -> SystemModel {
         self.0
     }
@@ -2120,4 +2157,161 @@ fn an_input_published_in_the_scope_is_charged_its_link_on_either_route() {
         assert_eq!(ms, 12.0, "{route:?}");
         assert_eq!(paths, ["/p/src/tick", "/p/sink/fwd"], "{route:?}");
     }
+}
+
+/// Register K51 (autoware-contract #144): the shape of Autoware's MRM. A
+/// fault reaches a handler, which calls the operator's `operate` service; the
+/// operator acts on the request and publishes the command. Each variant
+/// differs only in how the operator takes the request.
+fn mrm_shape(operator: impl FnOnce(Model) -> Model) -> SystemModel {
+    let m = Model::new(&[("/", None)])
+        .node("/sensor", "/", None)
+        .node("/handler", "/", None)
+        .node("/operator", "/", None)
+        .timer("/sensor", "tick", 10.0, &["fault"], Some(1.0))
+        .input("/handler", "decide", &["fault"], &["operate"], Some(40.0))
+        .topic("/fault", &["/sensor/fault"], &["/handler/fault"])
+        .topic("/cmd", &["/operator/cmd"], &[])
+        .service("/operate", &["/operator/operate"], &["/handler/operate"])
+        .scope_path("/", "stop", &["/fault"], &["/cmd"], Some(200.0));
+    operator(m).done()
+}
+
+/// A request that triggers a handler path is a triggering hop: the route is
+/// the sensor's stimulus, then one segment through the handler and the
+/// operator's handler, and on an earliest route it beats a slower sampled
+/// route to the same output.
+#[test]
+fn an_earliest_route_crosses_a_request_to_its_handler() {
+    let model = mrm_shape(|m| {
+        m.input("/operator", "serve", &["operate"], &["cmd"], Some(5.0))
+            // A slow alternative: a 1 Hz timer that reads a cached fault.
+            .timer("/operator", "slow", 1.0, &["cmd"], Some(5.0))
+            .state_sub("/operator/fault_cache")
+            .topic(
+                "/fault",
+                &["/sensor/fault"],
+                &["/handler/fault", "/operator/fault_cache"],
+            )
+            .route("//stop", ChainRoute::Earliest)
+    });
+    let (input, report) = mapper_input_from_model(&model, &DeriveFacts::default());
+    assert!(
+        report.chains_skipped.is_empty(),
+        "{:?}",
+        report.chains_skipped
+    );
+    assert_eq!(
+        input.chains[0].elements,
+        vec![
+            ChainElement::Boundary {
+                node: s("/sensor"),
+                path: s("tick"),
+                period_ms: 100.0,
+                exec_ms: None,
+                role: Some(ElementRole::Stimulus),
+            },
+            segment(&[("/handler", "decide"), ("/operator", "serve")]),
+        ]
+    );
+}
+
+/// A latched request (no path of the operator is triggered by it) is read
+/// like a sampled subscription: by default the operator's timer path that
+/// states no `reads:`, a boundary charged its period; and the same when the
+/// path names the server in `reads:`. Both attributions give one route.
+#[test]
+fn a_latched_request_is_read_by_default_and_by_reads() {
+    let expected = vec![
+        ChainElement::Boundary {
+            node: s("/sensor"),
+            path: s("tick"),
+            period_ms: 100.0,
+            exec_ms: None,
+            role: Some(ElementRole::Stimulus),
+        },
+        segment(&[("/handler", "decide")]),
+        ChainElement::Boundary {
+            node: s("/operator"),
+            path: s("on_timer"),
+            period_ms: 1000.0 / 30.0,
+            exec_ms: None,
+            role: None,
+        },
+    ];
+    let by_default = mrm_shape(|m| m.timer("/operator", "on_timer", 30.0, &["cmd"], Some(5.0)));
+    let stated = mrm_shape(|m| {
+        m.timer("/operator", "on_timer", 30.0, &["cmd"], Some(5.0))
+            .reads("/operator", "on_timer", &["operate"])
+    });
+    for model in [by_default, stated] {
+        let (input, report) = mapper_input_from_model(&model, &DeriveFacts::default());
+        assert!(
+            report.chains_skipped.is_empty(),
+            "{:?}",
+            report.chains_skipped
+        );
+        assert_eq!(input.chains[0].elements, expected);
+    }
+}
+
+/// A latched request no path reads (the operator's only timer path states
+/// `reads: []`) is no hop: the chain has no route, never a guessed one.
+#[test]
+fn a_latched_request_no_path_reads_is_no_route() {
+    let model = mrm_shape(|m| {
+        m.timer("/operator", "on_timer", 30.0, &["cmd"], Some(5.0))
+            .reads("/operator", "on_timer", &[])
+    });
+    let (input, report) = mapper_input_from_model(&model, &DeriveFacts::default());
+    assert!(input.chains.is_empty());
+    assert_eq!(report.chains_skipped.len(), 1);
+    assert_eq!(report.chains_skipped[0].reason, ChainSkip::NoRoute);
+}
+
+/// The response returns to the client only where a path of the client is
+/// triggered by it: with such a callback, a chain to what it publishes
+/// routes through the handler and back; without one, it has no route.
+#[test]
+fn a_response_returns_only_to_a_waiting_callback() {
+    let model = |waits: bool| {
+        let m = mrm_shape(|m| {
+            let m = m
+                .input("/operator", "serve", &["operate"], &["cmd"], Some(5.0))
+                .topic("/ack", &["/handler/ack"], &[]);
+            if waits {
+                m.input("/handler", "done", &["operate"], &["ack"], Some(1.0))
+            } else {
+                m.timer("/handler", "done", 1.0, &["ack"], Some(1.0))
+                    .reads("/handler", "done", &[])
+            }
+        });
+        let mut m = m;
+        m.contracts.event_chains.insert(
+            s("//acked"),
+            PathContract {
+                input: vec![s("/fault")],
+                output: vec![s("/ack")],
+                max_latency_ms: Some(200.0),
+                ..Default::default()
+            },
+        );
+        m
+    };
+    let (input, report) = mapper_input_from_model(&model(true), &DeriveFacts::default());
+    assert!(
+        input.chains.iter().any(|c| c.name.ends_with("acked")),
+        "{:?} {:?}",
+        input.chains,
+        report.chains_skipped
+    );
+    let (_, report) = mapper_input_from_model(&model(false), &DeriveFacts::default());
+    assert!(
+        report
+            .chains_skipped
+            .iter()
+            .any(|c| c.scope_path.ends_with("acked") && c.reason == ChainSkip::NoRoute),
+        "{:?}",
+        report.chains_skipped
+    );
 }

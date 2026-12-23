@@ -6,6 +6,28 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## Next (after v0.3.66, unreleased)
+
+- **A route crosses a service call** (K51, autoware-contract #144).
+  **Semantics change.** derive's route search adds the hops of a service
+  call, from one shared definition, `types::services::service_hops`, which
+  a consumer's searches call too. A client endpoint named in a path's
+  `output` reaches the path the request triggers; where the request
+  triggers none it is latched, and the server's readers act on it as on a
+  sampled subscription (`reads:` may now name such a server; else the
+  node's timer paths that state no `reads:`), a polled hop charged one
+  period. A response returns only to a client path triggered by it. With
+  more hops an earliest route can only get earlier and a latest route only
+  later: a `route: latest` chain that crosses a service may newly fail.
+  Autoware's MRM operator is attributed by the default (its timer states no
+  `reads:`).
+- **`reads-unknown`** accepts a server of the node whose request triggers no
+  path, and refuses one whose request triggers a path.
+- **Conformance:** two cases on the grammar; four derive tests on the route
+  (an earliest route through a request, a response with and without a
+  waiting callback, a latched request read by default and by `reads:`, and
+  one no path reads).
+
 ## v0.3.66 (unreleased)
 
 The tag after the 2027-01-05 cut.

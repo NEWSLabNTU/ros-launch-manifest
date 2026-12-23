@@ -115,7 +115,7 @@ in `default_rules()`.
 | 23 | `lossless-unbounded-link` | Error | A `lossless` topic's subscriber on no link, or on a link with no `loss` bound (v0.3.48) |
 | 24 | `depends-on-unknown`, `depends-on-cycle` | Error | A `depends_on` naming no topic, or leading back to its own (v0.3.48) |
 | 25 | `availability-unproven` | Info | An `availability`: monitored at run time, not proven (v0.3.48) |
-| 26 | `reads-unknown`, `reads-queue-shared` | Error | A `reads:` naming no sampled subscriber of the node; a queue read by two paths (v0.3.50) |
+| 26 | `reads-unknown`, `reads-queue-shared` | Error | A `reads:` naming no sampled subscriber of the node, nor a server of it whose request triggers no path (K51, after v0.3.66); a queue read by two paths (v0.3.50) |
 | 27 | `sampled-triggering`, `sampled-unread` | Warning | A sampled subscription that also triggers a path (the triggered path is a triggering hop, its cache's readers sampled hops); one no path reads, on a node with no timer path (v0.3.50) |
 | 28 | `loop-ends` | Error | An event chain whose input and output topics overlap without being one and the same topic, the only form of a feedback loop (v0.3.52) |
 | 29 | `publish-age-unbounded`, `publish-age-exceeds` | Warning | A subscriber's `max_publish_age`, composed upstream from where each sample's stamp starts over the stated budgets: a fact it needs is not stated, each named by its contract path (unbounded); the composed bound is past the requirement, equal meeting it (exceeds). A publisher declared in another manifest leaves it to the launch tree: the same walk (`types::publish_age`) runs on the resolved `SystemModel` through `derive::publish_ages`, which a consumer calls and reports under the same rule ids (v0.3.55) |

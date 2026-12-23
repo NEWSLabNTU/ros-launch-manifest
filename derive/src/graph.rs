@@ -38,6 +38,10 @@ pub(crate) struct Edge {
     /// The subscriber is `state: true`: polled, not causal. A state edge
     /// carries no latency and never closes a cycle.
     pub is_state: bool,
+    /// A service hop (register K51): its path pairs, already attributed by
+    /// [`ros_launch_manifest_types::services::service_hops`], each marked
+    /// whether it is a latched request's read. `None` for a topic edge.
+    pub service: Option<Vec<(String, String, bool)>>,
 }
 
 /// The global dataflow graph over every node in the model.
@@ -94,7 +98,65 @@ pub(crate) fn build_global_graph(view: &ModelView) -> Graph<'_> {
                     sub_ep: sub_ep.to_string(),
                     max_transport_ms: topic.transport_ms(sub_ep),
                     is_state: view.state_subs.contains(*sub_ep),
+                    service: None,
                 });
+            }
+        }
+    }
+    // Register K51: a service call is a hop of the route too, request and,
+    // where a callback waits on it, response. The path pairs come from the
+    // one shared definition, `types::services::service_hops`.
+    for (name, (servers, clients)) in &view.services {
+        for cli in clients {
+            let Some((cn, _)) = split_endpoint_ref(cli) else {
+                continue;
+            };
+            let Some(client) = view.node(cn) else {
+                continue;
+            };
+            for srv in servers {
+                let Some((sn, _)) = split_endpoint_ref(srv) else {
+                    continue;
+                };
+                let Some(server) = view.node(sn) else {
+                    continue;
+                };
+                let handlers = server.paths_consuming(srv);
+                let hops = ros_launch_manifest_types::services::service_hops(
+                    &client.paths_producing(cli),
+                    &client.paths_consuming(cli),
+                    &handlers,
+                    &server.paths_reading(srv),
+                );
+                if !hops.request.is_empty() {
+                    graph.edges.push(Edge {
+                        from: cn.to_string(),
+                        to: sn.to_string(),
+                        topic: name.clone(),
+                        pub_ep: cli.clone(),
+                        sub_ep: srv.clone(),
+                        max_transport_ms: None,
+                        is_state: handlers.is_empty(),
+                        service: Some(hops.request),
+                    });
+                }
+                if !hops.response.is_empty() {
+                    graph.edges.push(Edge {
+                        from: sn.to_string(),
+                        to: cn.to_string(),
+                        topic: name.clone(),
+                        pub_ep: srv.clone(),
+                        sub_ep: cli.clone(),
+                        max_transport_ms: None,
+                        is_state: false,
+                        service: Some(
+                            hops.response
+                                .into_iter()
+                                .map(|(a, b)| (a, b, false))
+                                .collect(),
+                        ),
+                    });
+                }
             }
         }
     }
@@ -365,6 +427,21 @@ fn build_path_graph_with(
         let (Some(from), Some(to)) = (sg.node(&edge.from), sg.node(&edge.to)) else {
             continue;
         };
+        // A service hop (K51): its pairs are attributed already. A latched
+        // request's read is a sampled hop, searched only with the reads.
+        if let Some(pairs) = &edge.service {
+            for (p, c, read) in pairs {
+                if *read && !reads {
+                    continue;
+                }
+                let a = (edge.from.clone(), Some(p.clone()));
+                let b = (edge.to.clone(), Some(c.clone()));
+                vset.insert(a.clone());
+                vset.insert(b.clone());
+                raw.push((a, b, 0.0, read.then(|| edge.sub_ep.clone())));
+            }
+            continue;
+        }
         let producers = attributed(from.paths_producing(&edge.pub_ep));
         let transport = edge.max_transport_ms.unwrap_or(0.0);
         if reads && edge.is_state {
