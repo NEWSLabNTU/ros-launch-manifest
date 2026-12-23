@@ -1,0 +1,13 @@
+# Register K51 (proposed): a server whose request triggers no path keeps the
+# request (latched); a path that reads it acts on it as on a sampled cache.
+# `reads:` may name it. Autoware's MRM operator is this shape.
+nodes:
+  operator:
+    srv: { operate: {} }
+    pub: { cmd: {} }
+    paths:
+      on_timer: { trigger: { timer: { rate: 30Hz } }, reads: [operate], output: [cmd], max_latency: 5ms }
+topics:
+  /cmd: { type: std_msgs/msg/Header, pub: [operator/cmd], external: sub }
+services:
+  /operate: { type: std_srvs/srv/Trigger, server: [operator/operate], external: client }

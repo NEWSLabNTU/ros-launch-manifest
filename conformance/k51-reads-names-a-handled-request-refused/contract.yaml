@@ -1,0 +1,13 @@
+# Register K51 (proposed): a server whose request triggers a path routes into
+# that path; it is not latched, so no path reads it (`reads-unknown`).
+nodes:
+  operator:
+    srv: { operate: {} }
+    pub: { cmd: {} }
+    paths:
+      serve: { trigger: { input: [operate] }, output: [cmd], max_latency: 5ms }
+      on_timer: { trigger: { timer: { rate: 30Hz } }, reads: [operate], output: [cmd], max_latency: 5ms }
+topics:
+  /cmd: { type: std_msgs/msg/Header, pub: [operator/cmd], external: sub }
+services:
+  /operate: { type: std_srvs/srv/Trigger, server: [operator/operate], external: client }

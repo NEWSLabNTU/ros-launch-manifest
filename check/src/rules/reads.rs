@@ -4,7 +4,11 @@
 //! those paths ([`NodeDecl::paths_reading`]).
 //!
 //! - `reads-unknown` (error): a `reads:` name that is not a `sampled: true`
-//!   subscriber of the same node.
+//!   subscriber of the same node, nor (register K51, since v0.3.67) a
+//!   server of it whose request triggers no path: such a request is
+//!   latched, and the paths that read it act on it as on a sampled cache.
+//!   A server whose request does trigger a path routes into that path and
+//!   is not read.
 //! - `reads-queue-shared` (error): a `buffer: queue` subscription read by
 //!   two paths. A sampled read drains the whole queue, so the first reader
 //!   takes everything and the second sees nothing.
@@ -40,6 +44,24 @@ impl ValidationRule for ReadsUnknownRule {
                         .subscribers
                         .get(r)
                         .is_some_and(|s| s.state == Some(true));
+                    let handled = node.paths.values().any(|p| {
+                        matches!(p.effective_trigger(), EffectiveTrigger::Input(ref ins) if ins.iter().any(|i| i == r))
+                    });
+                    if node.srv.contains_key(r) {
+                        if handled {
+                            ctx.error(
+                                self.id(),
+                                &format!("nodes.{nname}.paths.{pname}.reads"),
+                                format!(
+                                    "path '{pname}' of node '{nname}' reads '{r}', a server whose \
+                                     request triggers a path of the node: that request routes \
+                                     into the path it triggers, and only a request no path is \
+                                     triggered by is latched and read"
+                                ),
+                            );
+                        }
+                        continue;
+                    }
                     if !sampled {
                         let what = if node.subscribers.contains_key(r) {
                             "a subscriber of the node that is not `sampled: true`"
@@ -51,8 +73,9 @@ impl ValidationRule for ReadsUnknownRule {
                             &format!("nodes.{nname}.paths.{pname}.reads"),
                             format!(
                                 "path '{pname}' of node '{nname}' reads '{r}', which is {what}: \
-                                 `reads:` names a sampled subscription of the same node (a path \
-                                 released by an input names it in `trigger: {{ input }}`)"
+                                 `reads:` names a sampled subscription of the same node, or a \
+                                 server of it whose request triggers no path (a path released \
+                                 by an input names it in `trigger: {{ input }}`)"
                             ),
                         );
                     }
@@ -202,6 +225,28 @@ mod tests {
         assert_eq!(
             run(&gate("reads: [nope],", "q: {}"), &super::ReadsUnknownRule).len(),
             1
+        );
+    }
+
+    /// Register K51: `reads:` may name a server of the node whose request
+    /// triggers no path (a latched request), and not one whose request does.
+    #[test]
+    fn a_read_names_a_latched_request() {
+        let op = |handler: &str, reads: &str| {
+            format!(
+                "nodes:\n  op:\n    srv:\n      operate: {{}}\n    pub:\n      cmd: {{}}\n    paths:\n{handler}      tick: {{ trigger: {{ timer: {{ rate: 30Hz }} }}, reads: {reads}, output: [cmd] }}\n"
+            )
+        };
+        assert!(run(&op("", "[operate]"), &super::ReadsUnknownRule).is_empty());
+        assert_eq!(
+            run(
+                &op(
+                    "      serve: { trigger: { input: [operate] }, output: [cmd] }\n",
+                    "[operate]"
+                ),
+                &super::ReadsUnknownRule
+            ),
+            [("reads-unknown".into(), "nodes.op.paths.tick.reads".into())]
         );
     }
 

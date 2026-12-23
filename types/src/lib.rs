@@ -19,6 +19,7 @@ pub mod publish_age;
 pub mod qos;
 pub mod realization;
 pub mod rule_names;
+pub mod services;
 pub mod span;
 pub mod subst;
 pub mod transport;

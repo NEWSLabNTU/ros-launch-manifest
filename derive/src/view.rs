@@ -267,6 +267,9 @@ pub(crate) struct ModelView {
     pub scope_parent: BTreeMap<String, Option<String>>,
     /// In model key order.
     pub event_chains: Vec<EventChainView>,
+    /// Service FQN -> (server endpoint refs, client endpoint refs), from
+    /// `structure.services` (register K51).
+    pub services: BTreeMap<String, (Vec<String>, Vec<String>)>,
 }
 
 impl ModelView {
@@ -370,12 +373,20 @@ impl ModelView {
             })
             .collect();
 
+        let services = model
+            .structure
+            .services
+            .iter()
+            .map(|(name, w)| (name.clone(), (w.server.clone(), w.client.clone())))
+            .collect();
+
         ModelView {
             nodes,
             topics,
             state_subs,
             scope_parent,
             event_chains,
+            services,
         }
     }
 }
