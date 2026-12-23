@@ -345,6 +345,7 @@ pub fn parse_manifest_str_with_values(
         .filter(|s| seen_at.insert(s.at.clone()))
         .collect();
     crate::transport::apply_links(&mut m, &BTreeMap::new())?;
+    refuse_undeclared_condition_args(&m, &std::collections::BTreeSet::new(), "")?;
     let mut seen = std::collections::BTreeSet::new();
     m.value_refs = pass
         .refs
@@ -352,6 +353,41 @@ pub fn parse_manifest_str_with_values(
         .filter(|r| seen.insert(r.path.clone()))
         .collect();
     Ok(m)
+}
+
+/// Refuse an `if:` or `unless:` that reads a launch argument the contract
+/// does not declare under `args:` (since v0.3.66). Such a condition can only
+/// be judged with a value nothing states, and a realizer that substitutes
+/// only declared arguments would read `$(var main)` as a bare word and drop
+/// the entity in silence. An inline include (`<group>`) reads the arguments
+/// of the scopes around it, and its own.
+fn refuse_undeclared_condition_args(
+    m: &Manifest,
+    outer: &std::collections::BTreeSet<String>,
+    prefix: &str,
+) -> Result<(), ParseError> {
+    let mut declared = outer.clone();
+    declared.extend(m.args.keys().cloned());
+    for (path, text) in crate::cond::scope_conditions(m) {
+        if let Some(name) = crate::cond::read_args(&text)
+            .into_iter()
+            .find(|n| !declared.contains(*n))
+        {
+            return Err(ParseError::Field {
+                path: format!("{prefix}{path}"),
+                message: format!(
+                    "`{text}` reads launch argument `{name}`, which the contract does not \
+                     declare under `args:`; declare it (`args: {{ {name}: {{}} }}`) so every \
+                     launch of this contract must state it"
+                ),
+            });
+        }
+    }
+    for (k, inc) in &m.includes {
+        let crate::types::IncludeKind::Inline(inner) = &inc.kind;
+        refuse_undeclared_condition_args(inner, &declared, &format!("{prefix}includes.{k}."))?;
+    }
+    Ok(())
 }
 
 /// A release spelled `0.1.49`, `v0.1.49`, `>=0.1.49` or `>= v0.1.49`, as

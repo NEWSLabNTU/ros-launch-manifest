@@ -377,6 +377,18 @@ pub fn substitute_manifest(
         h.reaction = substitute_opt(&h.reaction, args)?;
     }
 
+    // Includes (since v0.3.66): an include's own condition, and an inline
+    // include's body, which is a nested scope (`<group>`) reading the same
+    // launch configurations. Both were left unsubstituted, so a
+    // `$(var x)` there evaluated as the bare word, never `true`, and
+    // `filter_manifest` dropped what it guarded in silence.
+    for inc in m.includes.values_mut() {
+        inc.if_condition = substitute_opt(&inc.if_condition, args)?;
+        inc.unless_condition = substitute_opt(&inc.unless_condition, args)?;
+        let crate::types::IncludeKind::Inline(inner) = &mut inc.kind;
+        **inner = substitute_manifest(inner, args)?;
+    }
+
     Ok(m)
 }
 

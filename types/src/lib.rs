@@ -29,7 +29,7 @@ pub use bound::{
     BOUND_KEYS, Bound, BoundKey, BoundKind, Form, Limit, OptBound, ParamBinding, Quantity,
     bound_key, spelled,
 };
-pub use cond::{evaluate as evaluate_condition, filter_manifest};
+pub use cond::{CondError, evaluate as evaluate_condition, filter_manifest};
 pub use parse::{
     ParseResult, parse_manifest, parse_manifest_str, parse_manifest_str_with_spans,
     parse_manifest_with_spans,

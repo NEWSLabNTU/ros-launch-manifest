@@ -10,6 +10,17 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 The tag after the 2027-01-05 cut.
 
+- **A condition reads only declared arguments, and is never read as false
+  while it holds a substitution** (K47; play_launch #114). The parser
+  refuses an `if:`/`unless:` that reads a launch argument `args:` does not
+  declare, naming it; an inline include reads the arguments of the scopes
+  around it too. `cond::evaluate` (`evaluate_condition`), `should_include`
+  and `filter_manifest` now return `Result`, with
+  `CondError::Unsubstituted` for a condition still holding `$(`: before, a
+  leftover `$(var main)` evaluated false and dropped its entity in silence.
+  `substitute_manifest` now substitutes an include's own condition and an
+  inline include's body, which it skipped.
+
 - **A global parameter is its own kind in the model** (SystemModel schema
   7). `SetParameter` / `<set_parameter>` is `ParamSource::Global { name,
   value }`, no longer `ParamSource::Inline`, so a reader can tell a broadcast

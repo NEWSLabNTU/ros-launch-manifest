@@ -887,7 +887,7 @@ fn conditions() {
         '(', ')', '\'', '"', '=', '!', ' ', 'a', 'n', 'd', 'o', 'r', 't', 'u', 'e', '-', '.',
         '\u{a0}', '_',
     ];
-    let run = |s: &str| match guarded(|| evaluate_condition(s)) {
+    let run = |s: &str| match guarded(|| evaluate_condition(s).expect("the alphabet has no `$`")) {
         Ok(v) => Got::Accepted(v),
         Err(p) => Got::Panicked(p),
     };
@@ -1609,7 +1609,7 @@ fn conditions_before_substitution() {
             let before = c.eval(&|n| args.get(n).cloned());
             assert_eq!(
                 before,
-                Some(evaluate_condition(&substituted)),
+                Some(evaluate_condition(&substituted).expect("substituted")),
                 "{s:?} with a={a}, b={b}: {substituted:?}"
             );
             cases += 1;

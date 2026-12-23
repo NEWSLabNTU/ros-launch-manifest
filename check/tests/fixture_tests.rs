@@ -403,7 +403,7 @@ fn fixture_conditions_filter_with_scope_args() {
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     m = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut m);
+    filter_manifest(&mut m).unwrap();
 
     // use_feature_a=true → feature_a_node present, legacy_node excluded
     assert!(m.nodes.contains_key("feature_a_node"));
@@ -444,7 +444,7 @@ fn fixture_control_conditional_all_enabled() {
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     let mut filtered = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut filtered);
+    filter_manifest(&mut filtered).unwrap();
 
     assert_eq!(
         filtered.nodes.len(),
@@ -474,7 +474,7 @@ fn fixture_control_conditional_all_disabled() {
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     let mut filtered = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut filtered);
+    filter_manifest(&mut filtered).unwrap();
 
     // Only controller remains
     assert_eq!(filtered.nodes.len(), 1);
@@ -508,7 +508,7 @@ fn fixture_control_conditional_partial_enable() {
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     let mut filtered = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut filtered);
+    filter_manifest(&mut filtered).unwrap();
 
     assert_eq!(
         filtered.nodes.len(),
@@ -704,7 +704,7 @@ fn fixture_satisfiability_ndt_filter() {
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     let mut filtered = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut filtered);
+    filter_manifest(&mut filtered).unwrap();
 
     assert!(filtered.nodes.contains_key("ndt_node"));
     assert!(!filtered.nodes.contains_key("eagleye_node"));
@@ -737,7 +737,7 @@ fn fixture_satisfiability_eagleye_with_twist() {
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     let mut filtered = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut filtered);
+    filter_manifest(&mut filtered).unwrap();
 
     assert!(filtered.nodes.contains_key("eagleye_node"));
     assert!(filtered.nodes.contains_key("twist_estimator"));
@@ -766,7 +766,7 @@ fn fixture_satisfiability_gnss_minimal() {
     ]);
     let args = resolve_args(&m.args, &scope_args).unwrap();
     let mut filtered = substitute_manifest(&m, &args).unwrap();
-    filter_manifest(&mut filtered);
+    filter_manifest(&mut filtered).unwrap();
 
     // Minimal config: gnss_node + ekf only
     assert_eq!(
