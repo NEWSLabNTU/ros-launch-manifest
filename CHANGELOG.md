@@ -10,6 +10,18 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 The tag after the 2027-01-05 cut.
 
+- **A hazard may name a reaction chain of an enclosing scope; an event
+  chain routes within its scope's subtree** (K48, K49; autoware-contract
+  #144). A reaction route that leaves the hazard's scope (an emergency stop
+  ending at the control command) is declared at the scope holding its whole
+  route, where the scheduling derivation ranks it, and the hazard names it
+  from its own scope, found nearest first. A chain that shadows an enclosing
+  one of the same name is reported (`reaction-chain-shadowed`, info). The
+  subtree reach the derivation already implements is the definition, so a
+  realizer's `chain-latency` routes within it too, and a chain needing a node
+  outside it has no route. Definition only in rlm: the lookup and the routing
+  are the realizers'.
+
 - **A condition reads only declared arguments, and is never read as false
   while it holds a substitution** (K47; play_launch #114). The parser
   refuses an `if:`/`unless:` that reads a launch argument `args:` does not
