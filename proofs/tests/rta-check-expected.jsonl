@@ -3,3 +3,4 @@
 {"answer":{"unanalysable":"budget"},"id":"bud","task":1}
 {"error":"claims[0].task: 3 is not < 2","id":"bad"}
 {"answer":{"unanalysable":"queue"},"id":"noslot","task":1}
+{"error":"claims[2].task: task 1 already has a claim","id":"dup"}
