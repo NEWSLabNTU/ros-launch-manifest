@@ -1238,13 +1238,9 @@ fn a_path_the_input_does_not_trigger_does_not_start_the_route() {
     assert_eq!(route.vertices, vec![(s("/p/fuse"), Some(s("on_a")))]);
 }
 
-/// `manifest_multi_scope`: a scope path sees only its subtree. The
-/// perception path stops at perception's border; the root path spans
-/// both children; a path whose output is only published outside its
-/// subtree has no sink.
-#[test]
-fn a_scope_path_is_confined_to_its_subtree() {
-    let model = Model::new(&[
+/// The model of [`a_scope_path_is_confined_to_its_subtree`].
+fn multi_scope() -> SystemModel {
+    Model::new(&[
         ("/", None),
         ("/perception", Some("/")),
         ("/planning", Some("/")),
@@ -1323,8 +1319,47 @@ fn a_scope_path_is_confined_to_its_subtree() {
         &["/planning/trajectory"],
         None,
     )
-    .done();
-    let (input, report) = mapper_input_from_model(&model, &DeriveFacts::default());
+    .done()
+}
+
+/// K49's shared case: [`multi_scope`] is checked in as
+/// `tests/fixtures/chain_reach_subtree.system_model.yaml`, which play_launch's
+/// `chain-latency` loads, so both consumers are held to one model. Rewrite
+/// it with `UPDATE_CHAIN_REACH_FIXTURE=1`.
+#[test]
+fn the_chain_reach_fixture_is_this_model() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/chain_reach_subtree.system_model.yaml");
+    let header = "# K49 (autoware-contract #144): an event chain routes within its scope's\n\
+                  # subtree. `/perception/overreach` needs the planner, outside\n\
+                  # `/perception`, so it has no route (NoEndpoints); `//end_to_end` spans\n\
+                  # both children. derive's `a_scope_path_is_confined_to_its_subtree` and\n\
+                  # play_launch's chain-latency judge this one model. Generated from\n\
+                  # `multi_scope()` in derive/src/tests.rs: rewrite with\n\
+                  # UPDATE_CHAIN_REACH_FIXTURE=1 cargo test -p ros-launch-manifest-derive.\n";
+    // A versioned model, so a reader that refuses an unversioned one loads it.
+    let mut model = multi_scope();
+    model.meta.version = ros_launch_manifest_model::SCHEMA_VERSION;
+    let yaml = model.to_yaml_string().unwrap();
+    if std::env::var_os("UPDATE_CHAIN_REACH_FIXTURE").is_some() {
+        std::fs::write(&path, format!("{header}{yaml}")).unwrap();
+    }
+    let on_disk = std::fs::read_to_string(&path).expect("the fixture");
+    assert_eq!(
+        SystemModel::from_yaml_str(&on_disk).unwrap(),
+        model,
+        "{} is stale: rewrite it with UPDATE_CHAIN_REACH_FIXTURE=1",
+        path.display()
+    );
+}
+
+/// `manifest_multi_scope`: a scope path sees only its subtree. The
+/// perception path stops at perception's border; the root path spans
+/// both children; a path whose output is only published outside its
+/// subtree has no sink.
+#[test]
+fn a_scope_path_is_confined_to_its_subtree() {
+    let (input, report) = mapper_input_from_model(&multi_scope(), &DeriveFacts::default());
     assert_eq!(
         report.chains_resolved,
         vec!["//end_to_end", "/perception/detect"]
