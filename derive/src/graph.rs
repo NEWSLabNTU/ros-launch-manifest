@@ -565,11 +565,10 @@ fn fewest_reads(
         .collect()
 }
 
-/// The edges between a start and an end, with any cycle left among them cut
-/// at the edges a depth-first walk from the starts (in index order) meets
-/// as back edges. The rule of play_launch's `between_ends`. Takes and returns
-/// indices into `edges`.
-fn between_ends(
+/// The edges of `among` that lie on some walk from a start to an end: a
+/// cycle off every such walk (a diagnostics round, a mode manager's state
+/// loop elsewhere in the scope) is left out, and one on a walk is kept.
+fn on_routes(
     n: usize,
     edges: &[(usize, usize, f64)],
     among: &[usize],
@@ -596,14 +595,28 @@ fn between_ends(
     };
     let fwd = reach(starts, &out);
     let bwd = reach(ends, &inc);
-    let kept: Vec<usize> = among
+    among
         .iter()
         .copied()
         .filter(|&e| {
             let (a, b, _) = edges[e];
             fwd[a] && bwd[a] && fwd[b] && bwd[b]
         })
-        .collect();
+        .collect()
+}
+
+/// The edges between a start and an end, with any cycle left among them cut
+/// at the edges a depth-first walk from the starts (in index order) meets
+/// as back edges. The rule of play_launch's `between_ends`. Takes and returns
+/// indices into `edges`.
+fn between_ends(
+    n: usize,
+    edges: &[(usize, usize, f64)],
+    among: &[usize],
+    starts: &[usize],
+    ends: &[usize],
+) -> Vec<usize> {
+    let kept = on_routes(n, edges, among, starts, ends);
     let mut adj: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
     for (i, &e) in kept.iter().enumerate() {
         let (a, b, _) = edges[e];
@@ -979,19 +992,25 @@ fn route_search(
     let ends: Vec<usize> = (0..vertices.len())
         .filter(|&v| sg.sink_paths.contains(&vertices[v]))
         .collect();
-    let (edges, caches): (Vec<WeightedEdge>, Vec<Option<String>>) = if reads {
-        let starts: Vec<usize> = (0..vertices.len())
-            .filter(|&v| start[v].is_some())
-            .collect();
-        let n = vertices.len();
-        let kept = fewest_reads(n, &all_edges, &marks, &starts, &ends);
-        let kept = between_ends(n, &all_edges, &kept, &starts, &ends);
-        kept.iter()
-            .map(|&e| (all_edges[e], marks[e].clone()))
-            .unzip()
+    let starts: Vec<usize> = (0..vertices.len())
+        .filter(|&v| start[v].is_some())
+        .collect();
+    let n = vertices.len();
+    // Only the edges on some walk from a start to an end (play_launch's
+    // `between_ends`, autoware-contract #46/#47): a cycle elsewhere in the
+    // scope says nothing about this chain. A cycle on the route is kept on
+    // the triggering search, where it is an algebraic loop and `Cycle`; on
+    // the read search it is cut where a walk from the starts meets it.
+    let kept = if reads {
+        let fewest = fewest_reads(n, &all_edges, &marks, &starts, &ends);
+        between_ends(n, &all_edges, &fewest, &starts, &ends)
     } else {
-        let caches = vec![None; all_edges.len()];
-        (all_edges, caches)
+        let all: Vec<usize> = (0..all_edges.len()).collect();
+        on_routes(n, &all_edges, &all, &starts, &ends)
     };
+    let (edges, caches): (Vec<WeightedEdge>, Vec<Option<String>>) = kept
+        .iter()
+        .map(|&e| (all_edges[e], marks[e].clone()))
+        .unzip();
     longest_or_first(sg, route, &vertices, &edges, &caches, &start, &fixed, &ends)
 }

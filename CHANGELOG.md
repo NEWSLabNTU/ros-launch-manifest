@@ -20,6 +20,10 @@ The tag after the 2027-01-05 cut.
   and each crossed timer is a boundary of the chain, charged its period as
   the definition says. A chain that was `NoRoute` this way now resolves, and
   may then be reported infeasible instead.
+  A triggering cycle off the chain's route (a diagnostics round elsewhere
+  in the scope) no longer makes the chain `Cycle`: only the edges on some
+  walk from a start to an end are searched, as play_launch's `between_ends`
+  does (autoware-contract #46/#47); a cycle on the route is still `Cycle`.
 - **A hazard may name a reaction chain of an enclosing scope; an event
   chain routes within its scope's subtree** (K48, K49; autoware-contract
   #144). A reaction route that leaves the hazard's scope (an emergency stop

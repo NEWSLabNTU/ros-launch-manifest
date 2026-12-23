@@ -944,6 +944,49 @@ fn a_state_only_topology_routes_through_its_reads() {
     );
 }
 
+/// A triggering cycle elsewhere in the scope (a diagnostics round between
+/// two nodes the chain never passes) does not stop the chain's route: only a
+/// cycle on it does (play_launch's `between_ends`, autoware-contract #46/#47,
+/// its fixture `contract_chain_cycle_elsewhere`). Before, derive gave up on
+/// any cycle in the scope's graph (`Cycle`).
+#[test]
+fn a_cycle_off_the_route_does_not_stop_the_chain() {
+    let model = Model::new(&[("/", None)])
+        .node("/src", "/", None)
+        .node("/mid", "/", None)
+        .node("/diag_a", "/", None)
+        .node("/diag_b", "/", None)
+        .timer("/src", "tick", 10.0, &["a"], Some(1.0))
+        .input("/mid", "main", &["a"], &["b"], Some(2.0))
+        .input("/diag_a", "ping", &["pong"], &["ping"], Some(1.0))
+        .input("/diag_b", "pong", &["ping"], &["pong"], Some(1.0))
+        .topic("/a", &["/src/a"], &["/mid/a"])
+        .topic("/b", &["/mid/b"], &[])
+        .topic("/ping", &["/diag_a/ping"], &["/diag_b/ping"])
+        .topic("/pong", &["/diag_b/pong"], &["/diag_a/pong"])
+        .scope_path("/", "a_to_b", &["/a"], &["/b"], Some(50.0))
+        .done();
+    let (input, report) = mapper_input_from_model(&model, &DeriveFacts::default());
+    assert!(
+        report.chains_skipped.is_empty(),
+        "{:?}",
+        report.chains_skipped
+    );
+    assert_eq!(
+        input.chains[0].elements,
+        vec![
+            ChainElement::Boundary {
+                node: s("/src"),
+                path: s("tick"),
+                period_ms: 100.0,
+                exec_ms: None,
+                role: Some(ElementRole::Stimulus),
+            },
+            segment(&[("/mid", "main")]),
+        ]
+    );
+}
+
 /// autoware-contract #144, the tracker shape: the detections reach the
 /// tracker through a sampled subscription its 10 Hz publish timer reads,
 /// mid-route. The chain from the points to the tracked objects is the
