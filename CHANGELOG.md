@@ -91,6 +91,12 @@ The tag after the 2027-01-05 cut.
   knowing, the realizer's formula per rule id, host terms from
   `measured.<target>`) and `R` (to the report). API: `TraceCase` gains
   `breach_ms`.
+- **No breach instant across an unsynced link** (nros 241, review of #110).
+  A loss's instant is on the far end's clock; across a link with neither
+  shared clocks nor a stated ε, `breach()` gives `None`, so an adapter cannot
+  fail a realizer on clock skew. Case `k35-lossless-unsynced-no-breach-instant`;
+  the conformance test checks that every violated case states its instant
+  exactly where `breach()` has one.
 
 ## v0.3.65 - 2026-12-22
 

@@ -1007,7 +1007,10 @@ pub struct Breach {
 }
 
 /// The first breach instant of a violated trace (play_launch #32), `None`
-/// when [`judge_trace`] does not give `Violated`. A take whose being on time
+/// when [`judge_trace`] does not give `Violated`, or when the instant is on
+/// a far end's clock with an unknown offset (a loss across a link with
+/// neither shared clocks nor a stated ε): then no realizer's instant can be
+/// compared with it. A take whose being on time
 /// cannot be decided (rlm #108) is counted as on time, so the instant is one
 /// the trace decides whatever the undecided takes were.
 pub fn breach(check: &TraceCheck) -> Option<Breach> {
@@ -1043,6 +1046,15 @@ pub fn breach(check: &TraceCheck) -> Option<Breach> {
         }
         TraceCheck::Lossless(t) => {
             let max = t.max_latency_ms?;
+            // The instant is the far end's publish plus `max_latency`, on the
+            // far end's clock. Across a link whose ends share no clock and
+            // whose target states no ε, its offset is unknown: there is no
+            // instant a realizer could be compared with.
+            let within_ms = match (t.clock_offset_ms, t.synced) {
+                (Some(e), _) => e,
+                (None, true) => 0.0,
+                (None, false) => return None,
+            };
             let allowance = t.allowance_ms.unwrap_or(0.0);
             let first = t
                 .publish_at_ms
@@ -1053,7 +1065,7 @@ pub fn breach(check: &TraceCheck) -> Option<Breach> {
                 .fold(f64::INFINITY, f64::min);
             first.is_finite().then_some(Breach {
                 at_ms: first,
-                within_ms: t.clock_offset_ms.unwrap_or(0.0),
+                within_ms,
             })
         }
         TraceCheck::Miss {
