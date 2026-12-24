@@ -596,8 +596,10 @@ pub fn call_static_bound_ms(timeout_ms: f64, attempts: u32, backoff_ms: f64, rou
 }
 
 /// K52's verdict on one call, with the first breach instant when violated.
+/// The one definition: a realizer's monitor judging real calls calls this,
+/// as it does `types::services::service_hops`, rather than a copy.
 #[allow(clippy::too_many_arguments)]
-fn call_timeout_verdict(
+pub fn call_timeout_verdict(
     timeout_ms: f64,
     attempts: u32,
     backoff_ms: f64,
@@ -634,6 +636,11 @@ fn call_timeout_verdict(
             return (Verdict::Unverified, None);
         };
         let t = t as f64;
+        // A correct client cannot time out before its timeout passed: such
+        // a record is a clock or trace fault, not to be trusted.
+        if t < deadline {
+            return (Verdict::Unverified, None);
+        }
         if k + 1 < attempts as usize {
             let lo = t + backoff_ms;
             match (sends_ms.get(k + 1), epsilon_ms) {
