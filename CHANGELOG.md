@@ -6,7 +6,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.67 (unreleased)
+## v0.3.67 - 2026-12-24
+
+GRAMMAR_VERSION moves to 0.3.67 and the workspace version to 0.40.0, for the
+API breaks below (`LinkContract` gains `clock_offset_ms`; `TraceCheck` gains
+`CallTimeout`).
 
 - **The response check judges a core whose passes do work after their
   callbacks, when that work's cost is stated** (rlm #123). `answerTail` and
