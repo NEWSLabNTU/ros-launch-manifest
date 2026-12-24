@@ -82,6 +82,25 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   derive's `NodeView::paths_reading_content`.
 - **Conformance:** cases `k56-*`.
 
+- **The response check judges a core whose tasks share a lock under a
+  ceiling protocol** (rlm #124). A job is blocked at most once: by a job
+  behind it whose task blocks by its threshold, for its cost, or else for one
+  critical section on a lock whose ceiling is the job's level or more urgent.
+  The model gains the level a job holds inside a section (`CoreRun.elevated`,
+  `held`) and two rules, `Obeys.frozen` (the held level changes only while the
+  job runs) and `Obeys.sections` (a stretch at a raised level is one section,
+  at most `Core.critical`); `one_early_behind` is re-proved over them and
+  `Busy.early_behind_count` replaces `early_behind_blocks`. A run with no lock
+  meets both rules, so every earlier result stands. The blocking term is
+  `Blocking c i B`.
+- **`rta-check` format 3**: `facts.lock_facts` (protocol, ceiling, each
+  taker's section) and `facts.nested`. `locks: true` is judged when every lock
+  is under a ceiling protocol with a ceiling at least as urgent as its takers,
+  every section is stated and none nests; priority inheritance and plain
+  locks stay `unanalysable lock` for now. Formats 1 and 2 answer as before and
+  refuse the new keys. Eleven golden cases, including nros wtf's d5 written
+  with its executor lock: bounded, where it was refused.
+
 ## v0.3.67 - 2026-12-24
 
 GRAMMAR_VERSION moves to 0.3.67 and the workspace version to 0.40.0, for the

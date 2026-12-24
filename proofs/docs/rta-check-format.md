@@ -56,6 +56,23 @@ tasks (`Check/Tail.lean`); with `tail: true` and no cost it answers
 is a decode error, so a format 1 reader can never misread a format 2 case as
 one without a tail. Every format 1 case has the same answer under format 2.
 
+**Format 3** (rlm #124) is format 2 with `facts.lock_facts` and
+`facts.nested`: each lock the core's tasks share, with its protocol, its
+ceiling and each taker's longest section, and whether a section ever nests
+inside another. With `locks: true`, the check judges the core when every lock
+is under a ceiling protocol (`"ceiling"`) with a ceiling at least as urgent as
+every taker, every taker's section is stated and `nested` is `false`; the
+blocking a claim states must then also cover the longest section, on a lock
+whose ceiling is the claim's level or more urgent, of each task behind it.
+Otherwise `locks: true` stays `unanalysable lock`, as in formats 1 and 2:
+for priority inheritance (`"inherit"`) and plain locks (`"plain"`) too, for
+now. A format 1 or 2 case that names `lock_facts` or `nested` is a decode
+error. Every format 1 and 2 case has the same answer under format 3.
+
+A section is the longest the task holds the lock in any run, stated, kernel
+overheads included. The largest hold time seen in runs is evidence about
+the lock, not a bound on it, and is not a section.
+
 `format` is required on every case. An executable refuses a case whose
 format it does not know, with an `error` line, so a later extension (for
 example a field for `answerAll`'s burst path) cannot be read wrongly by an
@@ -78,7 +95,9 @@ unit-free. A negative or fractional number is a decode error.
 | `facts.locks`, `facts.tail` | `CoreFacts.locks`, `tail` | `bool` or absent |
 | `facts.tail_cost` | `tc : Nat → Nat` of `answerTail` / `answerAllTail` (`Check/Tail.lean`) | format 2 only; a list of `{ "level", "cost" }`, one entry per level at most; a level it does not list costs 0; absent means no cost is stated |
 | `facts.slot` | `CoreFacts.slot` | list of `n` naturals, or absent |
-| `format` | none | `1` or `2`; required |
+| `facts.lock_facts[k].protocol`, `ceiling`, `takers` | `CoreFacts.lockFacts : List LockFacts` | format 3 only; `protocol` is `"ceiling"`, `"inherit"` or `"plain"`; `takers` a list of `{ "task", "section" }`, `section` a natural or absent / `null` (not stated); absent means no lock facts |
+| `facts.nested` | `CoreFacts.nested` | format 3 only; `bool` or absent |
+| `format` | none | `1`, `2` or `3`; required |
 | `id` | none | a join key, unique per producer run |
 | `producer.name`, `producer.version` | none | provenance, never parsed out of `id` |
 | `origin` | `Origin` | `"nominal"` or `"actual"` |

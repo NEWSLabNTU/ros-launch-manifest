@@ -19,8 +19,14 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
 
 **Named premises of what is built on this**
 * Every cost includes the kernel's overheads.
-* No server, no self-suspension, no lock inside the RMW library, and no work
-  after a pass. A checker refuses a core that has one.
+* No server, no self-suspension, and no work after a pass. A checker refuses
+  a core that has one.
+* **A shared lock is under a ceiling protocol** (rlm #124): a job inside a
+  critical section holds the lock's ceiling (`CoreRun.elevated`, `held`),
+  changes the level it holds only while it runs (`Obeys.frozen`), and runs at
+  most its stated section at a stretch at that level (`Obeys.sections`). A run
+  with no lock meets both. Priority inheritance breaks `frozen`: a waiting job
+  raises the holder's level while the holder does not run.
 * **No callback of the level waits one more pass of it** (`InRankOrder`).
   That breaks rule 5 inside the level: less urgent jobs start while it waits.
   It happens to a timer that comes due during a pass, and to any callback

@@ -27,8 +27,10 @@ urgent, and rank 0 inside a level. A run obeys rules 1 to 6, the fields of
 | 1 | `cost_le`, `only_pending` | no job costs more than its task's cost; only released, unfinished jobs run | assumed |
 | 2 | `never_idle` | the CPU is never idle while a job waits | assumed |
 | 5 | `start` | a job starts only when no job of a more urgent level waits | assumed |
-| 3 | `preempt` | a started job is preempted at once by a level more urgent than its threshold | assumed |
-| 3, 4 | `hold` | and by no other: while it is unfinished, only jobs of a level more urgent than its threshold run | assumed |
+| 3 | `preempt` | a started job is preempted at once by a level more urgent than the level it holds: its threshold, or the ceiling of a lock it holds (`held`) | assumed |
+| 3, 4 | `hold` | and by no other: while it is unfinished, only jobs of a level more urgent than the level it holds run | assumed |
+| locks | `frozen` | the ceiling protocol: the level a job holds changes only while it runs, as it takes or lets go of a lock (priority inheritance breaks this) | host |
+| locks | `sections` | a stretch at a held level more urgent than its threshold is one critical section, no longer than the stated one (`Core.critical`); sections taken back to back count as one | host |
 
 `hold` with `threshold ≤ level` means **a job runs to completion against the
 jobs of its own level**. A scheduler that can preempt a started job in favour
@@ -49,7 +51,7 @@ Every field is a premise. A field that is `none` counts as broken.
 | `task` | core | (wrong answer, not a refusal) | **everything that runs on the core**: callbacks, the RMW backend's tasks, interrupt handlers, the kernel tick, the session drain. The check cannot see a missing task, and without it `bounded` can be false |
 | `budgeted` | core | `budget` | a budget (a server, or real-time throttling) holds a task back |
 | `suspends` | core | `suspension` | a job waits mid-run |
-| `locks` | core | `lock` | tasks share a lock the levels do not account for |
+| `locks` | core | `lock` | tasks share a lock. With `lockFacts` (format 3's `lock_facts`) and `nested = some false`, judged when every lock is under a ceiling protocol with a ceiling at least as urgent as every taker and every taker's section is stated; the blocking must then cover the longest lower section on a lock with a ceiling at the callback's level or more urgent. Priority inheritance and plain locks are still refused |
 | `tail` | core | `tail` | a pass does work of its own after its callbacks. With each level's tail cost stated (`answerTail`, format 2's `tail_cost`), the tail is charged to every job of its level instead, and the core is judged; a level where a task's threshold is above its level is still refused |
 | `slot` | level | `queue` | which tasks share a queue; unstated, a level with two or more tasks is refused |
 | `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period |
@@ -104,3 +106,6 @@ theorem about Linux.
 | `SCHED_RR`, several threads at one priority | not covered: slice expiry breaks `hold`. Standard analysis only |
 | `SCHED_DEADLINE` | not covered: a budget (`budgeted`) |
 | `SCHED_OTHER` | not analysed (`Priority::Default`) |
+| a mutex shared between threads, `PTHREAD_PRIO_PROTECT`, ceiling set to the most urgent taker's priority | `answer_sound` with `lockFacts`, protocol `ceiling`: the holder runs at the ceiling (`held`), and changes it only while it runs (`frozen`) |
+| a mutex shared between threads, `PTHREAD_PRIO_INHERIT` | not covered yet: a waiting thread raises the holder's priority while it does not run, which breaks `frozen` |
+| a mutex shared between threads, `PTHREAD_PRIO_NONE` | not covered: unbounded priority inversion |
