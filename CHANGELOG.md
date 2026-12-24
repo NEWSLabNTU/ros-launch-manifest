@@ -134,8 +134,9 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   the hazards whose walk crosses the client). With it a realizer's
   `on-timeout-runtime` can report a reaction violated on a real run, which
   `call_timeout_verdict` already defines given R; absent means unknown and
-  keeps the verdict unverified. Additive: a model written before reads, with
-  no route.
+  keeps the verdict unverified. Additive for the serialized model only: a
+  model written before reads, with no route. In Rust it is an API break,
+  because a new pub field breaks struct literals of `OnTimeoutContract`.
 
 ## v0.3.67 - 2026-12-24
 
