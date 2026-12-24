@@ -1,0 +1,5 @@
+# Register K52: the last attempt timed out and no output of the reaction came within R.
+nodes:
+  c:
+    cli:
+      lookup: { timeout: 10ms, on_timeout: { reaction: stop } }

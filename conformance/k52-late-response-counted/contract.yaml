@@ -1,0 +1,5 @@
+# Register K52: a response taken after the last attempt's timeout is not judged.
+nodes:
+  c:
+    cli:
+      lookup: { timeout: 10ms, on_timeout: { reaction: stop } }
