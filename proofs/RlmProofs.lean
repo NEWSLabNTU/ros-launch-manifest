@@ -43,3 +43,4 @@ import RlmProofs.Rta.OptionCExample
 import RlmProofs.Rta.SharedSlotExample
 import RlmProofs.Rta.BurstExample
 import RlmProofs.Check.Response
+import RlmProofs.Check.Tail

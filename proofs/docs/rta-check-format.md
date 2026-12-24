@@ -48,6 +48,14 @@ reading; on the wire each case is one line.
 }
 ```
 
+**Format 2** (rlm #123) is format 1 with `facts.tail_cost`: the cost of the
+work a level's pass does after its callbacks. With `tail: true` and a tail
+cost, the check charges each level's tail to the cost of each of that level's
+tasks (`Check/Tail.lean`); with `tail: true` and no cost it answers
+`unanalysable tail`, as format 1 does. A format 1 case that names `tail_cost`
+is a decode error, so a format 1 reader can never misread a format 2 case as
+one without a tail. Every format 1 case has the same answer under format 2.
+
 `format` is required on every case. An executable refuses a case whose
 format it does not know, with an `error` line, so a later extension (for
 example a field for `answerAll`'s burst path) cannot be read wrongly by an
@@ -68,8 +76,9 @@ unit-free. A negative or fractional number is a decode error.
 | `facts.tasks[m].level`, `rank`, `threshold`, `cost`, `period`, `jitter` | `CoreFacts.task m : Task` | all required |
 | `facts.tasks[m].budgeted`, `suspends`, `waits`, `bursts` | `CoreFacts.budgeted m` etc. | `bool` or absent |
 | `facts.locks`, `facts.tail` | `CoreFacts.locks`, `tail` | `bool` or absent |
+| `facts.tail_cost` | `tc : Nat → Nat` of `answerTail` / `answerAllTail` (`Check/Tail.lean`) | format 2 only; a list of `{ "level", "cost" }`, one entry per level at most; a level it does not list costs 0; absent means no cost is stated |
 | `facts.slot` | `CoreFacts.slot` | list of `n` naturals, or absent |
-| `format` | none | `1`; required |
+| `format` | none | `1` or `2`; required |
 | `id` | none | a join key, unique per producer run |
 | `producer.name`, `producer.version` | none | provenance, never parsed out of `id` |
 | `origin` | `Origin` | `"nominal"` or `"actual"` |
