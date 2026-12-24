@@ -21,8 +21,8 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 
 **What makes a callback unanalysable**
 * anywhere on its core: a budget (a server), a callback that waits mid-run, a
-  shared lock that is not under a ceiling protocol with its sections stated
-  (`locksJudged`, rlm #124), work after a pass (unless its cost is stated:
+  shared lock that is not under a ceiling protocol or priority inheritance
+  with its sections stated and none nested (`locksJudged`, rlm #124), work after a pass (unless its cost is stated:
   `Check/Tail.lean` charges it to the jobs before it);
 * on its own level only: tasks that may share a queue, where which do is not
   stated (`CoreFacts.slot`, nano-ros #7564), or tasks stated to share one that
@@ -61,7 +61,8 @@ inductive Protocol where
   ceiling set to the most urgent taker's priority). -/
   | ceiling
   /-- Priority inheritance: a holder runs at the level of the most urgent job
-  it keeps waiting (`PTHREAD_PRIO_INHERIT`). Not judged yet. -/
+  it keeps waiting (`PTHREAD_PRIO_INHERIT`). Its ceiling, as stated, is the
+  most urgent level of any taker. -/
   | inherit
   /-- A plain lock: a holder keeps its own level, so a job of a middle level
   can keep a more urgent one waiting without bound. -/
@@ -199,11 +200,11 @@ def orderly (f : CoreFacts n) (l : Nat) : Bool :=
   noneOn f.task f.bursts l && calm f l
 
 /-- The locks are judged (rlm #124): stated, none nested, each under a ceiling
-protocol with a ceiling at least as urgent as every taker, and every taker's
-section stated. -/
+protocol or priority inheritance with a ceiling at least as urgent as every
+taker, and every taker's section stated. -/
 def locksJudged (f : CoreFacts n) : Bool :=
   decide (f.locks = some true) && !f.lockFacts.isEmpty && decide (f.nested = some false) &&
-    f.lockFacts.all fun L => decide (L.protocol = .ceiling) &&
+    f.lockFacts.all fun L => decide (L.protocol = .ceiling ∨ L.protocol = .inherit) &&
       L.takers.all fun p => p.2.isSome && decide (L.ceiling ≤ (f.task p.1).level)
 
 /-- No lock, or locks the check judges. -/
@@ -214,6 +215,9 @@ more urgent (`Core.critical`). -/
 def criticalOf (f : CoreFacts n) (m : Fin n) (l : Nat) : Nat :=
   ((f.lockFacts.filter fun L => decide (L.ceiling ≤ l)).flatMap fun L =>
     (L.takers.filter fun p => decide (p.1 = m)).map fun p => p.2.getD 0).foldl max 0
+
+/-- Some lock is priority-inheriting (`Core.inherit`). -/
+def inheritOf (f : CoreFacts n) : Bool := f.lockFacts.any fun L => decide (L.protocol = .inherit)
 
 /-- Why task `i` cannot be judged. -/
 def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
@@ -229,7 +233,7 @@ def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
 /-- The core, when its numbers make one. -/
 def CoreFacts.core? (f : CoreFacts n) : Option (Core n) :=
   if h : (∀ m, 0 < (f.task m).period) ∧ ∀ m, (f.task m).threshold ≤ (f.task m).level then
-    some ⟨f.task, h.1, h.2, criticalOf f⟩
+    some ⟨f.task, h.1, h.2, criticalOf f, inheritOf f⟩
   else none
 
 /-- What starts behind task `i` in its busy interval: nothing on an `orderly`
@@ -249,6 +253,7 @@ def solves (c : Core n) (i : Fin n) (X : Fin n → Nat) (w : Found) (o : Origin)
   (List.finRange n).all (fun m => !(decide (t.level < (c.task m).threshold ∧
     (t.level < (c.task m).level ∨ t.level = (c.task m).level ∧ t.rank < (c.task m).rank))) ||
     decide (c.critical m t.level ≤ w.blocking)) &&
+  (!c.inherit || decide (sumOver n (behindTask c i) (share c i) ≤ w.blocking)) &&
   decide (w.blocking + total X + sumOver n (competes c i) (fun m => demand c m w.length) ≤ w.length) &&
   (List.range (eta t.period t.jitter w.length)).all fun q =>
     decide (w.blocking + total X + q * t.cost + sumOver n (before c i) (fun m => demand c m (s q + 1)) ≤ s q) &&
@@ -263,9 +268,10 @@ theorem solves_iff {c : Core n} {i : Fin n} {X : Fin n → Nat} {w : Found} {o :
       covers o (c.task i) R q (w.ends.getD q 0) := by
   simp only [solves, Bool.and_eq_true, List.all_eq_true, List.mem_range, List.mem_finRange,
     forall_const, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at h
-  obtain ⟨⟨⟨⟨h₁, h₂⟩, h₂'⟩, h₃⟩, h₄⟩ := h
+  obtain ⟨⟨⟨⟨⟨h₁, h₂⟩, h₂'⟩, h₂''⟩, h₃⟩, h₄⟩ := h
   exact ⟨⟨⟨fun m hm => (h₂ m).resolve_left fun hn => hn hm,
-    fun m hm => (h₂' m).resolve_left fun hn => hn hm⟩, h₁, h₃,
+    fun m hm => (h₂' m).resolve_left fun hn => hn hm,
+    fun hc => h₂''.resolve_left fun hn => by rw [hc] at hn; exact absurd hn (by decide)⟩, h₁, h₃,
     fun q hq => (h₄ q hq).1.1, fun q hq => (h₄ q hq).1.2⟩, fun q hq => (h₄ q hq).2⟩
 
 /-- **The check** of the claim that `R` bounds task `i`'s response from the

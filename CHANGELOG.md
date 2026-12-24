@@ -103,6 +103,23 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   callback in progress through its whole tail (20 + 50), the urgent callback
   is bounded at 80, as nano-ros charges; held for one tail piece at a time
   (50), at 60.
+- **Priority inheritance is judged too** (rlm #124). With an inheriting lock
+  (`Core.inherit`), several jobs behind can block, one per task
+  (`Busy.one_early_of_task`), each for its task's `share`: its cost if it
+  blocks by its threshold, else its longest section on a lock whose ceiling
+  (the most urgent taker's level) is the job's level or more urgent
+  (`Busy.early_behind_share`). The blocking term covers the sum over tasks
+  (`Blocking`'s third part); the tighter per-lock sum is not proved.
+  `Obeys.frozen` is asked only of a core with no inheriting lock, and
+  `Busy.one_early_behind` takes `c.inherit = false`. rta-check format 3's
+  `"inherit"` is answered instead of refused; nested sections stay refused.
+  New golden cases: chained blocking through two locks bounded at the sum
+  and not shown at one section, the same locks under a ceiling protocol
+  bounded at one section, inheritance with nesting refused, and d5 under
+  inheritance (nano-ros's POSIX executor lock), bounded at 80.
+- **The lock premises are not vacuous**: `Check.LockExample` is a run in
+  which a callback waits for another's section, meeting `Obeys` with its lock
+  rules and `Runs` for the core the check builds.
 
 ## v0.3.67 - 2026-12-24
 

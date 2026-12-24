@@ -528,7 +528,7 @@ def core : Core 3 where
 by 5 and is done by 7. Lateness can bring its second job into the same busy
 period of 10: that one starts by 7, is preempted once, and is done by 10. -/
 theorem solved : Solves core 1 3 10 (fun q => if q = 0 then 5 else 7) (fun q => if q = 0 then 7 else 10) where
-  blocking := ⟨by unfold blocks; decide, fun _ _ => Nat.zero_le _⟩
+  blocking := ⟨by unfold blocks; decide, fun _ _ => Nat.zero_le _, fun h => absurd h (by decide)⟩
   length_pos := by decide
   length := by decide
   start := by decide

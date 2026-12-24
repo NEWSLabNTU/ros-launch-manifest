@@ -64,9 +64,12 @@ is under a ceiling protocol (`"ceiling"`) with a ceiling at least as urgent as
 every taker, every taker's section is stated and `nested` is `false`; the
 blocking a claim states must then also cover the longest section, on a lock
 whose ceiling is the claim's level or more urgent, of each task behind it.
-Otherwise `locks: true` stays `unanalysable lock`, as in formats 1 and 2:
-for priority inheritance (`"inherit"`) and plain locks (`"plain"`) too, for
-now. A format 1 or 2 case that names `lock_facts` or `nested` is a decode
+Priority inheritance (`"inherit"`, the ceiling stated as the most urgent
+taker's level) is judged the same way, and where any lock inherits, the
+blocking must also cover the sum over every task behind the claim of its
+cost, if it blocks by its threshold, or else its longest such section.
+Otherwise `locks: true` stays `unanalysable lock`, as in formats 1 and 2,
+and so do plain locks (`"plain"`). A format 1 or 2 case that names `lock_facts` or `nested` is a decode
 error. Every format 1 and 2 case has the same answer under format 3.
 
 A section is the longest the task holds the lock in any run, stated, kernel

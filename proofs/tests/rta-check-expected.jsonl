@@ -17,7 +17,7 @@
 {"answer":"bounded","id":"lock-ceiling-two-levels-bounded","task":0}
 {"answer":"not_shown","id":"lock-ceiling-blocking-below-lower-section","task":0}
 {"answer":{"unanalysable":"lock"},"id":"lock-plain-refused","task":0}
-{"answer":{"unanalysable":"lock"},"id":"lock-inherit-refused","task":0}
+{"answer":"bounded","id":"lock-inherit-two-levels-bounded","task":0}
 {"answer":{"unanalysable":"lock"},"id":"lock-section-unstated-refused","task":0}
 {"answer":{"unanalysable":"lock"},"id":"lock-nested-refused","task":0}
 {"answer":{"unanalysable":"lock"},"id":"lock-ceiling-below-a-taker-refused","task":0}
@@ -29,3 +29,9 @@
 {"answer":"bounded","id":"d5-lower-tail-executor-lock-one-piece-only","task":1}
 {"answer":"bounded","id":"d5-lower-tail-executor-lock-per-piece","task":0}
 {"answer":"bounded","id":"d5-lower-tail-executor-lock-per-piece","task":1}
+{"answer":"bounded","id":"lock-inherit-chained-bounded","task":0}
+{"answer":"not_shown","id":"lock-inherit-chained-one-section-not-shown","task":0}
+{"answer":"bounded","id":"lock-ceiling-same-locks-one-section","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock-inherit-nested-refused","task":0}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock-inherit","task":0}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock-inherit","task":1}

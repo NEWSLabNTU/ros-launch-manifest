@@ -210,7 +210,7 @@ theorem obeys : Obeys core run where
       · rw [runs1] at h
         exact absurd (by rw [Job.mk.injEq]; omega) hne
   frozen := by
-    rintro ⟨i, k⟩ t h
+    rintro _ ⟨i, k⟩ t h
     simp only [run]
     rcases fin2 i with rfl | rfl
     · simp

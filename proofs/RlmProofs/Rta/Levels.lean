@@ -25,8 +25,10 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
   critical section holds the lock's ceiling (`CoreRun.elevated`, `held`),
   changes the level it holds only while it runs (`Obeys.frozen`), and runs at
   most its stated section at a stretch at that level (`Obeys.sections`). A run
-  with no lock meets both. Priority inheritance breaks `frozen`: a waiting job
-  raises the holder's level while the holder does not run.
+  with no lock meets both. Priority inheritance breaks `frozen`, a waiting job
+  raising the holder's level while the holder does not run, so a core with an
+  inheriting lock (`Core.inherit`) is not asked it; several jobs behind can
+  then block, one per task, and the blocking covers their sum.
 * **No callback of the level waits one more pass of it** (`InRankOrder`).
   That breaks rule 5 inside the level: less urgent jobs start while it waits.
   It happens to a timer that comes due during a pass, and to any callback
@@ -74,6 +76,10 @@ structure Core (n : Nat) where
   instant run at its own threshold between them, are one. 0 for a task that
   takes no lock. -/
   critical : Fin n → Nat → Nat := fun _ _ => 0
+  /-- **Some lock is priority-inheriting** (rlm #124): a holder runs at the
+  level of the most urgent job it keeps waiting, which may rise while it does
+  not run. `false`: every lock is under a ceiling protocol. -/
+  inherit : Bool := false
 
 /-- Job `k` of task `i`, counted in the order of release. -/
 structure Job (n : Nat) where
@@ -170,12 +176,17 @@ structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
     (c.task j'.task).level < held c r j t
   /-- **The ceiling protocol** (rlm #124). A job takes or lets go of a lock
   only while it runs, so the level it holds changes only then. Priority
-  inheritance breaks this: there a waiting job raises the holder's level. -/
-  frozen : ∀ j t, r.runs t ≠ some j → r.elevated j (t + 1) = r.elevated j t
+  inheritance breaks this, a waiting job raising the holder's level, so it is
+  asked only of a core with no inheriting lock. -/
+  frozen : c.inherit = false → ∀ j t, r.runs t ≠ some j → r.elevated j (t + 1) = r.elevated j t
   /-- **Sections are as stated** (rlm #124): a job that, at every instant it
   runs in `[u, v)`, holds level `l` or a more urgent one, `l` more urgent than
   its threshold, is inside one critical section on a lock with a ceiling of
-  `l` or more urgent, and runs at most `Core.critical` in it. -/
+  `l` or more urgent, and runs at most `Core.critical` in it. Under priority
+  inheritance the ceiling is the most urgent level of any taker, and this
+  holds when sections do not nest, a holder's level rises only while it holds
+  a lock, and it lets a lock go only while it runs: once out of its section it
+  holds its threshold, and takes the next lock only by running at it. -/
   sections : ∀ (x : Job n) (l u v : Nat), l < (c.task x.task).threshold →
     (∀ t, u ≤ t → t < v → r.runs t = some x → held c r x t ≤ l) →
     r.schedule.service x v ≤ r.schedule.service x u + c.critical x.task l
@@ -211,13 +222,6 @@ def lockBlocks {n : Nat} (c : Core n) (i b : Fin n) : Prop :=
   (c.task i).level < (c.task b).threshold ∧
     ((c.task i).level < (c.task b).level ∨
       (c.task i).level = (c.task b).level ∧ (c.task i).rank < (c.task b).rank)
-
-/-- **What a blocking term `B` covers** for task `i`: the cost of a task that
-blocks, and the longest section, on a lock whose ceiling is `i`'s level or
-more urgent, of a task that blocks only from inside one. -/
-def Blocking {n : Nat} (c : Core n) (i : Fin n) (B : Nat) : Prop :=
-  (∀ m, blocks c i m → (c.task m).cost ≤ B) ∧
-    ∀ m, lockBlocks c i m → c.critical m (c.task i).level ≤ B
 
 /-- **At most one job blocks.** Two started, unfinished jobs that both hold a
 level at least as urgent as `ℓ` while not being more urgent than `ℓ`

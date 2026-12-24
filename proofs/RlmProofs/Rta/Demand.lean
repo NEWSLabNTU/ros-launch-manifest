@@ -32,6 +32,28 @@ def demand (c : Core n) (m : Fin n) (Δ : Nat) : Nat :=
 theorem demand_mono (m : Fin n) {a b : Nat} (h : a ≤ b) : demand c m a ≤ demand c m b :=
   Nat.mul_le_mul_right _ (eta_mono _ _ h)
 
+/-- **What a job of task `m`, behind `i`'s, can run of `i`'s busy interval**
+having started before it (rlm #124): its cost, if `m` blocks `i` by its
+threshold; else its longest section on a lock whose ceiling is `i`'s level or
+more urgent. -/
+def share (c : Core n) (i m : Fin n) : Nat :=
+  if (c.task m).threshold ≤ (c.task i).level then (c.task m).cost else c.critical m (c.task i).level
+
+/-- Task `m` comes after task `i` by level and rank. -/
+def behindTask (c : Core n) (i m : Fin n) : Bool :=
+  decide ((c.task i).level < (c.task m).level ∨
+    (c.task i).level = (c.task m).level ∧ (c.task i).rank < (c.task m).rank)
+
+/-- **What a blocking term `B` covers** for task `i`: the cost of a task that
+blocks, and the longest section, on a lock whose ceiling is `i`'s level or
+more urgent, of a task that blocks only from inside one. Where a lock is
+priority-inheriting, several jobs behind can block, one per task, so `B`
+covers the sum of every task's `share` (rlm #124). -/
+def Blocking (c : Core n) (i : Fin n) (B : Nat) : Prop :=
+  (∀ m, blocks c i m → (c.task m).cost ≤ B) ∧
+    (∀ m, lockBlocks c i m → c.critical m (c.task i).level ≤ B) ∧
+    (c.inherit = true → sumOver n (behindTask c i) (share c i) ≤ B)
+
 /-- Job `k` is released no earlier than `k`. -/
 theorem index_le_release (h : Obeys c r) (m : Fin n) (k : Nat) : k ≤ r.release m k := by
   have h₁ := (h.releases m).nominal_apart 0 k
@@ -67,24 +89,17 @@ theorem cnt_isRun_add_service (x : Job n) (a Δ : Nat) :
   have : r.schedule.service x (a + Δ) = countTo (isRun r x) (a + Δ) := rfl
   omega
 
-/-- **The one job behind `j` that had started** runs at most the blocking in
-the first `Δ` of the interval: its cost, if its task blocks `j`'s; else it runs
-there only holding `j`'s level or a more urgent one, so inside one critical
-section (rlm #124). -/
-theorem Busy.early_behind_count (h : Obeys c r) {j : Job n} {a b Δ B : Nat} (hb : Busy c r j a b)
-    (hΔ : a + Δ ≤ b) {l : Job n} (hl : Behind c j l) (hs : r.started l a)
-    (hB : Blocking c j.task B) : cnt (isRun r l) a Δ ≤ B := by
-  by_cases hth : (c.task l.task).threshold ≤ (c.task j.task).level
-  · refine Nat.le_trans (cnt_isRun_le_cost h l a Δ) (hB.1 _ ?_)
-    unfold blocks
-    unfold Behind at hl
-    dsimp only at hl
-    omega
-  · have hlb : lockBlocks c j.task l.task := by
-      unfold lockBlocks
-      unfold Behind at hl
-      dsimp only at hl
-      omega
+/-- **A job behind `j` that had started** runs at most its task's `share` in
+the first `Δ` of the interval, under any lock protocol: its cost, if its task
+blocks `j`'s; else it runs there only holding `j`'s level or a more urgent
+one, so inside one critical section (rlm #124). -/
+theorem Busy.early_behind_share (h : Obeys c r) {j : Job n} {a b Δ : Nat} (hb : Busy c r j a b)
+    (hΔ : a + Δ ≤ b) {l : Job n} (_hl : Behind c j l) (hs : r.started l a) :
+    cnt (isRun r l) a Δ ≤ share c j.task l.task := by
+  unfold share
+  split
+  · exact cnt_isRun_le_cost h l a Δ
+  · next hth =>
     have hheld : ∀ t, a ≤ t → t < a + Δ → r.runs t = some l → held c r l t ≤ (c.task j.task).level :=
       fun t h₁ h₂ hr => by
         obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₁ (by omega)
@@ -93,12 +108,20 @@ theorem Busy.early_behind_count (h : Obeys c r) {j : Job n} {a b Δ B : Nat} (hb
         omega
     have hsec := h.sections l (c.task j.task).level a (a + Δ) (by omega) hheld
     have := cnt_isRun_add_service (r := r) l a Δ
-    have := hB.2 _ hlb
     omega
 
-/-- Instants at which jobs of task `m` with an index in `K` run: at most the
-cost for each such index. And less, when one of them does not run for the
-whole cost. -/
+/-- Under the ceiling protocol that is at most the blocking. -/
+theorem Busy.early_behind_count (h : Obeys c r) {j : Job n} {a b Δ B : Nat} (hb : Busy c r j a b)
+    (hΔ : a + Δ ≤ b) {l : Job n} (hl : Behind c j l) (hs : r.started l a)
+    (hB : Blocking c j.task B) : cnt (isRun r l) a Δ ≤ B := by
+  refine Nat.le_trans (hb.early_behind_share h hΔ hl hs) ?_
+  unfold share
+  unfold Behind at hl
+  dsimp only at hl
+  split
+  · exact hB.1 _ ⟨by omega, by omega⟩
+  · exact hB.2.1 _ ⟨by omega, by omega⟩
+
 theorem task_count (h : Obeys c r) (m : Fin n) (K : Nat → Bool) (N : Nat) {p : Nat → Bool} {a Δ : Nat}
     (hp : ∀ e < Δ, p (a + e) = true → ∃ k < N, K k = true ∧ r.runs (a + e) = some ⟨m, k⟩) :
     cnt p a Δ ≤ countTo K N * (c.task m).cost ∧
@@ -223,12 +246,48 @@ theorem behind_count (h : Obeys c r) {j : Job n} {L T : Nat} {X : Fin n → Nat}
       simp [this]
   have hor := cnt_or early late a Δ
   have hearly : cnt early a Δ ≤ B := by
+    cases hc : c.inherit with
+    | true =>
+      -- one job per task, each its task's share (rlm #124)
+      have hcover := cnt_cover (List.finRange n)
+        (fun m => runsSome r fun y => Behind c j y ∧ r.started y a ∧ y.task = m)
+        (p := early) (a := a) Δ fun e _ he => by
+          obtain ⟨y, hr, hy, hs⟩ := runsSome_iff.mp he
+          exact ⟨y.task, List.mem_finRange _, runsSome_of hr ⟨hy, hs, rfl⟩⟩
+      refine Nat.le_trans hcover (Nat.le_trans ?_ (hB.2.2 hc))
+      unfold sumOver
+      refine sum_le _ fun m => ?_
+      by_cases hex : ∃ e, e < Δ ∧
+          (runsSome r fun y => Behind c j y ∧ r.started y a ∧ y.task = m) (a + e) = true
+      · obtain ⟨e, he, hpe⟩ := hex
+        obtain ⟨l, hr, hl, hs, hm⟩ := runsSome_iff.mp hpe
+        have hsame : cnt (runsSome r fun y => Behind c j y ∧ r.started y a ∧ y.task = m) a Δ ≤
+            cnt (isRun r l) a Δ := cnt_mono Δ fun e' he' hpe' => by
+          obtain ⟨l', hr', _, hs', hm'⟩ := runsSome_iff.mp hpe'
+          have := hb.one_early_of_task h (Nat.le_add_right a e) (Nat.le_add_right a e') hr hr'
+            (hm.trans hm'.symm) hs hs'
+          simp [isRun, hr', this]
+        have hbt : behindTask c j.task m = true := by
+          unfold behindTask
+          unfold Behind at hl
+          rw [← hm]
+          simpa using hl
+        rw [ite_eq_left hbt]
+        have hsh := hb.early_behind_share h hΔ hl hs
+        rw [hm] at hsh
+        exact Nat.le_trans hsame hsh
+      · rw [cnt_none Δ fun e he => by
+          cases hpe : (runsSome r fun y => Behind c j y ∧ r.started y a ∧ y.task = m) (a + e) with
+          | false => rfl
+          | true => exact absurd ⟨e, he, hpe⟩ hex]
+        exact Nat.zero_le _
+    | false =>
     by_cases hex : ∃ e, e < Δ ∧ early (a + e) = true
     · obtain ⟨e, he, hpe⟩ := hex
       obtain ⟨l, hr, hl, hs⟩ := runsSome_iff.mp hpe
       have hsame : cnt early a Δ ≤ cnt (isRun r l) a Δ := cnt_mono Δ fun e' he' hpe' => by
         obtain ⟨l', hr', hl', hs'⟩ := runsSome_iff.mp hpe'
-        have := hb.one_early_behind h (Nat.le_add_right a e) (by omega) (Nat.le_add_right a e')
+        have := hb.one_early_behind h hc (Nat.le_add_right a e) (by omega) (Nat.le_add_right a e')
           (by omega) hr hr' hl hl' hs hs'
         simp [isRun, hr', this]
       exact Nat.le_trans hsame (hb.early_behind_count h hΔ hl hs hB)
