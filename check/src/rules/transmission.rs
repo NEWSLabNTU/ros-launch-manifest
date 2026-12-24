@@ -122,7 +122,15 @@ fn publisher_unrated(manifest: &Manifest, pub_ref: &str) -> Option<bool> {
         !producers.is_empty()
             && producers
                 .iter()
-                .all(|t| matches!(t, EffectiveTrigger::Once | EffectiveTrigger::Aperiodic)),
+                // A QoS event path sends only on a fault (register K54).
+                .all(|t| {
+                    matches!(
+                        t,
+                        EffectiveTrigger::Once
+                            | EffectiveTrigger::Aperiodic
+                            | EffectiveTrigger::Event { .. }
+                    )
+                }),
     )
 }
 

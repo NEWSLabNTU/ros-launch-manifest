@@ -1,0 +1,24 @@
+# Register K54 (v0.3.68): a path released by a QoS event of a subscriber,
+# `trigger: { event: { deadline_missed | liveliness_lost: [ep] } }`. The
+# subscriber states the matching QoS key, or the event never fires.
+# The command gate's watchdog stop: released when either command input
+# misses its 100ms deadline, which one states itself and the other inherits
+# from its topic.
+nodes:
+  gate:
+    sub:
+      auto_cmd: { qos: { deadline: 100ms } }
+      external_cmd: {}
+    pub:
+      control_cmd: {}
+    paths:
+      forward:
+        trigger: { input: [auto_cmd] }
+        output: [control_cmd]
+      watchdog_stop:
+        trigger: { event: { deadline_missed: [auto_cmd, external_cmd] } }
+        output: [control_cmd]
+        max_latency: 2ms
+topics:
+  /auto: { type: T, sub: [gate/auto_cmd] }
+  /external: { type: T, sub: [gate/external_cmd], qos: { deadline: 100ms } }

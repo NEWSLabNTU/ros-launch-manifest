@@ -1,0 +1,1 @@
+{ "register": "K54", "rules": ["event-trigger-unknown", "event-trigger-qos-unstated"], "expect": [{"rule": "event-trigger-qos-unstated", "path": "nodes.gate.paths.watchdog_stop.trigger.event.liveliness_lost"}] }

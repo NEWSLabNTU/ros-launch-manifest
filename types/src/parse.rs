@@ -4708,7 +4708,7 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
                 "trigger",
                 &format!(
                     "invalid trigger '{other}', expected 'once', 'aperiodic', \
-                     or a mapping with 'timer' or 'input'"
+                     or a mapping with 'timer', 'input' or 'event'"
                 ),
             )),
         };
@@ -4717,14 +4717,14 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
         field_err(
             ctx,
             "trigger",
-            "expected 'once', 'aperiodic', or a mapping with 'timer' or 'input'",
+            "expected 'once', 'aperiodic', or a mapping with 'timer', 'input' or 'event'",
         )
     })?;
     if hash.len() != 1 {
         return Err(field_err(
             ctx,
             "trigger",
-            "expected exactly one of 'timer' or 'input'",
+            "expected exactly one of 'timer', 'input' or 'event'",
         ));
     }
     let (k, v) = hash.iter().next().expect("len == 1");
@@ -4795,12 +4795,52 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
             let endpoints = yaml_direct_string_list(v, "input", ctx)?;
             Ok(Some(Trigger::Input(endpoints)))
         }
+        "event" => parse_event_trigger(v, ctx).map(Some),
         other => Err(field_err(
             ctx,
             "trigger",
-            &format!("invalid trigger key '{other}', expected 'timer' or 'input'"),
+            &format!("invalid trigger key '{other}', expected 'timer', 'input' or 'event'"),
         )),
     }
+}
+
+/// `trigger: { event: { deadline_missed | liveliness_lost: [ep, ...] } }`
+/// (since v0.3.68, register K54): exactly one event kind, a non-empty list
+/// of the node's subscribers. Whether each names a subscriber and states the
+/// matching QoS key is the checker's (`event-trigger-unknown`,
+/// `event-trigger-qos-unstated`), where the node's endpoints are known.
+fn parse_event_trigger(v: &Yaml, ctx: &str) -> Result<Trigger, ParseError> {
+    let ectx = format_path(ctx, "trigger.event");
+    const EXPECTED: &str = "exactly one of `deadline_missed` or `liveliness_lost`, a list of \
+                            this node's subscribers (`event: { deadline_missed: [cmd] }`)";
+    let hash = v
+        .as_hash()
+        .ok_or_else(|| field_err(ctx, "trigger.event", EXPECTED))?;
+    if hash.len() != 1 {
+        return Err(field_err(ctx, "trigger.event", EXPECTED));
+    }
+    let (k, _) = hash.iter().next().expect("len == 1");
+    let key = yaml_str_owned(k);
+    let kind = match key.as_str() {
+        "deadline_missed" => QosEvent::DeadlineMissed,
+        "liveliness_lost" => QosEvent::LivelinessLost,
+        other => {
+            return Err(field_err(
+                ctx,
+                "trigger.event",
+                &format!("`{other}` is not a QoS event: expected {EXPECTED}"),
+            ));
+        }
+    };
+    let endpoints = yaml_direct_string_list(&v[key.as_str()], &key, &ectx)?;
+    if endpoints.is_empty() {
+        return Err(field_err(
+            &ectx,
+            &key,
+            "names at least one subscriber of this node",
+        ));
+    }
+    Ok(Trigger::Event { kind, endpoints })
 }
 
 /// A timer's rate (phase 93): the value, or the map form `{ value, source }`
@@ -7737,6 +7777,43 @@ nodes:
             Some(2)
         );
         assert_eq!(n.nodes["n"].paths["p"].trigger, Some(Trigger::Aperiodic));
+    }
+
+    /// Register K54 (v0.3.68): `trigger: { event: { <kind>: [ep] } }`, one
+    /// kind, a non-empty list; anything else is refused naming the forms.
+    #[test]
+    fn an_event_trigger_names_one_qos_event_and_its_subscribers() {
+        let doc = |event: &str| {
+            format!(
+                "nodes:\n  g:\n    sub:\n      a: {{}}\n      b: {{}}\n    pub:\n      s: {{}}\n    \
+                 paths:\n      w: {{ trigger: {{ event: {event} }}, output: [s] }}\n"
+            )
+        };
+        let m = parse_manifest_str(&doc("{ deadline_missed: [a, b] }")).unwrap();
+        assert_eq!(
+            m.nodes["g"].paths["w"].trigger,
+            Some(Trigger::Event {
+                kind: QosEvent::DeadlineMissed,
+                endpoints: vec!["a".to_string(), "b".to_string()],
+            })
+        );
+        let m = parse_manifest_str(&doc("{ liveliness_lost: a }")).unwrap();
+        assert_eq!(
+            m.nodes["g"].paths["w"].effective_trigger(),
+            EffectiveTrigger::Event {
+                kind: QosEvent::LivelinessLost,
+                endpoints: vec!["a".to_string()],
+            }
+        );
+        for bad in [
+            "{ deadline_missed: [a], liveliness_lost: [b] }",
+            "{ incompatible_qos: [a] }",
+            "{ deadline_missed: [] }",
+            "[a]",
+        ] {
+            let err = parse_manifest_str(&doc(bad)).unwrap_err().to_string();
+            assert!(err.contains("trigger.event"), "{bad}: {err}");
+        }
     }
 
     /// Phase 98 N4: each key renamed in v0.3.3 is refused since v0.3.6,

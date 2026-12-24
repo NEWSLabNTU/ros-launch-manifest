@@ -39,6 +39,11 @@ impl ValidationRule for WiringRule {
                 // v0.1.59), so `migrate` changes no verdict.
                 let inputs = match path.effective_trigger() {
                     ros_launch_manifest_types::EffectiveTrigger::Input(v) => v,
+                    // A QoS event's subscription must be wired as well
+                    // (register K54).
+                    ros_launch_manifest_types::EffectiveTrigger::Event { endpoints, .. } => {
+                        endpoints
+                    }
                     _ => Vec::new(),
                 };
                 for input_ep in &inputs {

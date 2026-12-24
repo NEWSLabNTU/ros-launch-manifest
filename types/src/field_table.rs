@@ -64,6 +64,8 @@ pub enum Context {
     Trigger,
     /// The map under `trigger: { timer: ... }`.
     TriggerTimer,
+    /// The map under `trigger: { event: ... }` (since v0.3.68, register K54).
+    TriggerEvent,
     /// The map under `sync:`.
     Sync,
     /// `links.<name>.loss` (since v0.3.48): `{ max, in }`.
@@ -205,6 +207,7 @@ impl Context {
             Context::Path => "paths.<name> / event_chains.<name>",
             Context::Trigger => "trigger",
             Context::TriggerTimer => "trigger.timer",
+            Context::TriggerEvent => "trigger.event",
             Context::Sync => "sync",
             Context::Loss => "links.<name>.loss",
             Context::Availability => "sub.<endpoint>.availability",
@@ -1263,7 +1266,7 @@ pub const FIELDS: &[Field] = &[
         "trigger",
         Context::Path,
         Kind::Fact,
-        "What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `sampled: true` subscriber, a latched service request) is where a reaction waits for a tick.",
+        "What causes this path's output: timer | input | event | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `sampled: true` subscriber, a latched service request) is where a reaction waits for a tick.",
     ),
     live(
         "sync",
@@ -1330,6 +1333,25 @@ pub const FIELDS: &[Field] = &[
         Context::Trigger,
         Kind::Design,
         "Output caused by these input endpoints or topics.",
+    ),
+    live(
+        "event",
+        Context::Trigger,
+        Kind::Design,
+        "Output caused by a QoS event of these subscribers of the same node (since v0.3.68, register K54): `{ deadline_missed: [ep] }` or `{ liveliness_lost: [ep] }`, exactly one. Never released by a take: a job starts at the QoS event callback, and a realizer that cannot observe QoS events reports the path unverified. For data flow it is like `aperiodic` (no route arrives into it, no rate is inherited); a `fault_reaction.reaction` may name it, its hop charged the detection time on top of its `max_latency`. Each subscriber must state the matching QoS key, on itself or its topic (`event-trigger-qos-unstated`), and be a subscriber of the node (`event-trigger-unknown`).",
+    ),
+    // ── trigger.event ──
+    live(
+        "deadline_missed",
+        Context::TriggerEvent,
+        Kind::Design,
+        "The subscribers whose requested `qos.deadline` passing with no sample releases the path, once per missed deadline period. Detection time: the deadline. Starts a fault reaction covering `late` or `omission`.",
+    ),
+    live(
+        "liveliness_lost",
+        Context::TriggerEvent,
+        Kind::Design,
+        "The subscribers whose matched writer losing its liveliness (`qos.lease_duration` expiring) releases the path. Detection time: the lease duration. Starts a fault reaction covering `omission`.",
     ),
     // ── trigger.timer ──
     removed(
@@ -3044,6 +3066,9 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Endpoint, "max_rate", "0.3.21"),
     (Context::Topic, "rate", "0.3.21"),
     (Context::TriggerTimer, "rate", "0.3.21"),
+    (Context::Trigger, "event", "0.3.68"),
+    (Context::TriggerEvent, "deadline_missed", "0.3.68"),
+    (Context::TriggerEvent, "liveliness_lost", "0.3.68"),
     (Context::ArrivalCurve, "rate", "0.3.21"),
     (Context::Manifest, "independence", "0.3.13"),
     (Context::Hazard, "requirement", "0.3.13"),

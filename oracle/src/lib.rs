@@ -196,7 +196,9 @@ pub fn findings(m: &Manifest) -> BTreeSet<(String, String)> {
         for (pn, path) in &decl.paths {
             p.path.push((n.clone(), pn.clone()));
             match path.effective_trigger() {
-                EffectiveTrigger::Input(eps) => {
+                // A QoS event's subscriptions count as the path's inputs for
+                // `wiring` and `state-consistency`, as in the checker (K54).
+                EffectiveTrigger::Input(eps) | EffectiveTrigger::Event { endpoints: eps, .. } => {
                     for e in eps {
                         p.path_input.push((n.clone(), pn.clone(), e));
                     }

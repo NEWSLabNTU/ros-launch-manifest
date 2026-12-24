@@ -27,6 +27,27 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   takes the target's `measured:`.
 - **Conformance:** three cases `k53-*`; the `k9-*`, `k12-*`, `k13-*` and
   `k39-*` cases state the producing path's response.
+- **A path can be released by a QoS event** (K54, rlm #128,
+  autoware-contract GAP-CTL-009). **Grammar addition.**
+  `trigger: { event: { deadline_missed: [ep] } }` and
+  `trigger: { event: { liveliness_lost: [ep] } }`, where `ep` are subscribers
+  of the node: a release is the QoS event callback, never a take, so a
+  watchdog stop is no longer declared as triggered by the data it watches.
+  Each subscriber states the matching QoS key, `qos.deadline` or
+  `qos.lease_duration`, on itself or its topic; otherwise the new errors
+  `event-trigger-qos-unstated` and `event-trigger-unknown` refuse it, since
+  the event could never fire. A `fault_reaction.reaction` may name such a
+  path (`deadline_missed` for `late` and `omission`, `liveliness_lost` for
+  `omission`); its hop is the detection time plus the path's `max_latency`.
+  For rates and data age the path is like `aperiodic`; the scheduling mapper
+  ranks it by its `max_latency`, as an input path. A realizer that cannot
+  observe QoS events reports the path unverified.
+- **API:** `Trigger::Event`, `EffectiveTrigger::Event` (in types and in
+  sched, where the model carries it as `kind: event`), `QosEvent`,
+  `ReactionStart::Event`, `consequence::event_serves`,
+  `NodeDecl::reaction_facts_in`; `ReactionFacts` gains `deadline_ms`,
+  `lease_ms`, `covers_late` and `covers_omission`, and derives `Default`.
+- **Conformance:** cases `k54-*`.
 
 ## v0.3.67 - 2026-12-24
 

@@ -1429,8 +1429,23 @@ impl NodeDecl {
     /// fault reaction of `sub`. `None` when it states none. Call it once the
     /// platform file is applied: the mechanism is the target's.
     pub fn reaction_facts(&self, sub: &str) -> Option<crate::consequence::ReactionFacts> {
+        self.reaction_facts_in(sub, None)
+    }
+
+    /// [`NodeDecl::reaction_facts`] with the QoS of the subscription's topic
+    /// (`topics.<t>.qos`), which the subscriber's own `qos:` overrides field
+    /// by field ([`QosDecl::effective`]): the detection time of a QoS event
+    /// trigger is the effective deadline or lease (register K54).
+    pub fn reaction_facts_in(
+        &self,
+        sub: &str,
+        topic_qos: Option<&QosDecl>,
+    ) -> Option<crate::consequence::ReactionFacts> {
         let props = self.subscribers.get(sub)?;
         let ov = props.on_violation.as_ref()?;
+        let effective = QosDecl::effective(topic_qos, props.qos.as_ref());
+        let qos = Some(&effective);
+        let covers = |k: FaultKind| ov.on.is_empty() || ov.on.contains(&k);
         Some(crate::consequence::ReactionFacts {
             polls: self.timer_polls(&ov.reaction, sub),
             silent: crate::consequence::silence_is_noticed_by_the_node(
@@ -1438,6 +1453,12 @@ impl NodeDecl {
                 ov.mechanism,
                 props.max_outage.is_some(),
             ),
+            deadline_ms: qos.and_then(|q| q.deadline).map(|d| d.as_millis_f64()),
+            lease_ms: qos
+                .and_then(|q| q.lease_duration)
+                .map(|d| d.as_millis_f64()),
+            covers_late: covers(FaultKind::Late),
+            covers_omission: covers(FaultKind::Omission),
         })
     }
 }
@@ -2458,6 +2479,10 @@ impl PathDecl {
                 Trigger::Input(endpoints) => EffectiveTrigger::Input(endpoints.clone()),
                 Trigger::Once => EffectiveTrigger::Once,
                 Trigger::Aperiodic => EffectiveTrigger::Aperiodic,
+                Trigger::Event { kind, endpoints } => EffectiveTrigger::Event {
+                    kind: *kind,
+                    endpoints: endpoints.clone(),
+                },
             };
         }
         EffectiveTrigger::Unclassified
@@ -2502,6 +2527,57 @@ pub enum Trigger {
     /// Caused outside the graph (operator, network, hardware); event-like,
     /// no upstream inheritance.
     Aperiodic,
+    /// A QoS event of these subscribers of the same node (since v0.3.68,
+    /// register K54): `{ event: { deadline_missed: [ep] } }` fires once per
+    /// missed deadline period of `ep` (its `qos.deadline`),
+    /// `{ event: { liveliness_lost: [ep] } }` when `ep`'s writer loses its
+    /// liveliness (`qos.lease_duration`). Never released by a take: a job
+    /// starts at the QoS event callback. For data flow it is like
+    /// `aperiodic`, with no incoming data hop and no inherited rate; a fault
+    /// reaction route enters it from the subscription's silence.
+    Event {
+        kind: QosEvent,
+        endpoints: Vec<String>,
+    },
+}
+
+/// The QoS event an [`Trigger::Event`] path is released by (register K54).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QosEvent {
+    /// The subscription's requested `qos.deadline` passed with no sample.
+    DeadlineMissed,
+    /// The matched writer's liveliness lease (`qos.lease_duration`) expired.
+    LivelinessLost,
+}
+
+impl QosEvent {
+    /// The key as written under `trigger.event`.
+    pub fn key(self) -> &'static str {
+        match self {
+            QosEvent::DeadlineMissed => "deadline_missed",
+            QosEvent::LivelinessLost => "liveliness_lost",
+        }
+    }
+
+    /// The subscriber QoS key whose value is the detection time, and
+    /// without which the event can never fire.
+    pub fn qos_key(self) -> &'static str {
+        match self {
+            QosEvent::DeadlineMissed => "deadline",
+            QosEvent::LivelinessLost => "lease_duration",
+        }
+    }
+
+    /// The detection time in ms from an endpoint's effective QoS: the
+    /// deadline, or the lease duration. `None` when not stated.
+    pub fn detection_ms(self, qos: &QosDecl) -> Option<f64> {
+        match self {
+            QosEvent::DeadlineMissed => qos.deadline,
+            QosEvent::LivelinessLost => qos.lease_duration,
+        }
+        .map(|d| d.as_millis_f64())
+    }
 }
 
 /// The trigger actually in effect for a path — either the explicit
@@ -2515,6 +2591,11 @@ pub enum EffectiveTrigger {
     Input(Vec<String>),
     Once,
     Aperiodic,
+    /// A QoS event of these subscribers ([`Trigger::Event`], K54).
+    Event {
+        kind: QosEvent,
+        endpoints: Vec<String>,
+    },
     /// No explicit `trigger:` and no (non-empty) legacy `input:` list —
     /// trigger facts are not derivable. Never silently assumed to be a
     /// timer.

@@ -194,7 +194,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `tolerance` |  | core | **removed** | Removed in v0.3.16 — the stamp spread a fan-in path accepts is `sync.max_interval`, one quantity under one key. With a `sync:` block, write it there; without one no synchroniser waits, so the key bounded nothing: add `sync: { policy: approximate, max_interval: <d> }` if the path does synchronise (its derived output rate becomes the MIN of its inputs, not their sum), else delete it. `migrate` folds it into an existing `sync:`. |
 | `tolerance_ms` |  | core | **removed** | Removed in phase 70; its successor `tolerance` was removed in v0.3.16 — write `sync: { max_interval: <n>ms }`. |
 | `drop` |  | core | **removed** | Refused on an event chain since v0.3.48 (on a node path since v0.1.60): a chain's end-to-end loss is stated in time, as `max_outage` (and `availability`) on its last subscriber, and the outages of the hops must fit within it (`outage-tightness`). `play_launch migrate <contract> --write` deletes it, naming the chain's last subscribers. |
-| `trigger` | fact | core |  | What causes this path's output: timer | input | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `sampled: true` subscriber, a latched service request) is where a reaction waits for a tick. |
+| `trigger` | fact | core |  | What causes this path's output: timer | input | event | once | aperiodic. A timer path is a node path whose `input` is empty and whose trigger carries the rate; a downstream node's timer that reads a message (a `sampled: true` subscriber, a latched service request) is where a reaction waits for a tick. |
 | `sync` | fact | core |  | Fan-in synchronization policy for an input trigger with two or more endpoints. |
 | `reads` | fact | core | since v0.3.50 | Node paths: the sampled (`sampled: true`) subscriptions of the same node this path reads without being triggered by them (since v0.3.50, design issue 65). A route from a sampled input lands on the paths that read it and waits for the reader's next release: one period plus jitter for a timer path, the triggering input's worst gap for an input-triggered one (its `max_outage`, else its derived period plus jitter). A sampled subscription no path names is read by the node's timer paths that write no `reads:`; a timer path that writes one, even `reads: []`, reads only what it lists (since v0.3.63, rlm #46). It may also name a server (`srv:`) of the node whose request triggers no path: that request is latched and read the same way, a polled hop charged as a sampled read (register K51, since v0.3.67); a server whose request triggers a path routes into that path and is not read. A name that is neither is `reads-unknown`; a `buffer: queue` subscription named by two paths is `reads-queue-shared`. Refused on an event chain. |
 | `max_jitter` | requirement | core |  | Permitted variation in this path's latency. |
@@ -211,6 +211,14 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 |---|---|---|---|---|
 | `timer` | design | core |  | Periodic self-clocked callback. |
 | `input` | design | core |  | Output caused by these input endpoints or topics. |
+| `event` | design | core | since v0.3.68 | Output caused by a QoS event of these subscribers of the same node (since v0.3.68, register K54): `{ deadline_missed: [ep] }` or `{ liveliness_lost: [ep] }`, exactly one. Never released by a take: a job starts at the QoS event callback, and a realizer that cannot observe QoS events reports the path unverified. For data flow it is like `aperiodic` (no route arrives into it, no rate is inherited); a `fault_reaction.reaction` may name it, its hop charged the detection time on top of its `max_latency`. Each subscriber must state the matching QoS key, on itself or its topic (`event-trigger-qos-unstated`), and be a subscriber of the node (`event-trigger-unknown`). |
+
+## `trigger.event`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `deadline_missed` | design | core | since v0.3.68 | The subscribers whose requested `qos.deadline` passing with no sample releases the path, once per missed deadline period. Detection time: the deadline. Starts a fault reaction covering `late` or `omission`. |
+| `liveliness_lost` | design | core | since v0.3.68 | The subscribers whose matched writer losing its liveliness (`qos.lease_duration` expiring) releases the path. Detection time: the lease duration. Starts a fault reaction covering `omission`. |
 
 ## `trigger.timer`
 

@@ -130,7 +130,10 @@ pub fn publish_age_graph(model: &SystemModel) -> Graph {
                 producing: match pc.trigger.clone().unwrap_or(EffectiveTrigger::Unclassified) {
                     EffectiveTrigger::Timer { .. } => Producing::Timer,
                     EffectiveTrigger::Once => Producing::Once,
-                    EffectiveTrigger::Aperiodic => Producing::Aperiodic,
+                    // A QoS event path stamps its own output (register K54).
+                    EffectiveTrigger::Aperiodic | EffectiveTrigger::Event { .. } => {
+                        Producing::Aperiodic
+                    }
                     EffectiveTrigger::Unclassified => Producing::Unclassified,
                     EffectiveTrigger::Input(eps) => Producing::Input(
                         eps.iter()

@@ -56,6 +56,14 @@ pub enum EffectiveTrigger {
     /// that name too.
     #[serde(alias = "spontaneous")] // terms: allow (schema 3 on read)
     Aperiodic,
+    /// Fires on a QoS event of these subscribers (since v0.3.68, register
+    /// K54): `kind: event`, `value: { kind: deadline_missed, endpoints: [a]
+    /// }`. Never released by a take; at most once per detection time (the
+    /// deadline, or the lease duration).
+    Event {
+        kind: ros_launch_manifest_types::QosEvent,
+        endpoints: Vec<String>,
+    },
     /// No trigger fact could be derived (no explicit `trigger:`, no legacy
     /// `input:`).
     Unclassified,
@@ -423,6 +431,10 @@ mod tests {
             EffectiveTrigger::Input(vec!["a".into(), "b".into()]),
             EffectiveTrigger::Once,
             EffectiveTrigger::Aperiodic,
+            EffectiveTrigger::Event {
+                kind: ros_launch_manifest_types::QosEvent::DeadlineMissed,
+                endpoints: vec!["cmd".into()],
+            },
             EffectiveTrigger::Unclassified,
         ] {
             assert_eq!(roundtrip(&v), v);

@@ -44,7 +44,9 @@ fn producing(
     match trigger {
         EffectiveTrigger::Timer { .. } => Producing::Timer,
         EffectiveTrigger::Once => Producing::Once,
-        EffectiveTrigger::Aperiodic => Producing::Aperiodic,
+        // A QoS event path stamps its own output, at times nothing bounds
+        // (register K54).
+        EffectiveTrigger::Aperiodic | EffectiveTrigger::Event { .. } => Producing::Aperiodic,
         EffectiveTrigger::Unclassified => Producing::Unclassified,
         EffectiveTrigger::Input(eps) => Producing::Input(
             eps.iter()

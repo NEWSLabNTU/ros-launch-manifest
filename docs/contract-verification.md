@@ -126,6 +126,7 @@ in `default_rules()`.
 | 34 | `outage-zero` | Error | A `max_outage` of zero, on a subscription created before the node's first spin, where this contract has no `modes:` and one of its publishers (or a stated rate) says the topic is sent: no run can meet it (v0.3.65) |
 | 35 | `outage-below-take-period` | Error | A `max_outage` on a `sampled: true` subscription, in a contract with no `modes:`, on a topic the contract says is sent, where every path that takes the cache is a timer reader (`reads:`, else the node's timer paths) and none is triggered by it: the takes leave some gap of at least 1 / Σ(1/P_i) over the readers' periods, so a shorter `max_outage` is met by no run (*infeasible*). Release jitter is not added. Where the requirement is the data's age at use, it is `max_publish_age` (K50) |
 | 35a | `outage-within-take-jitter` | Warning | The same, with one reader: a `max_outage` at least its period but under its period plus its stated release jitter can be missed (K50) |
+| 36 | `event-trigger-unknown`, `event-trigger-qos-unstated` | Error | A `trigger: { event }` naming an endpoint that is no subscriber of the node, or a subscriber that states no matching QoS key on itself or its topic (`qos.deadline` for `deadline_missed`, `qos.lease_duration` for `liveliness_lost`): the event never fires (K54, v0.3.68) |
 
 Shared helper: `rules/endpoint_topic.rs` resolves `node/endpoint`
 references to their declaring topic (used by `once-durability`,

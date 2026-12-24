@@ -1,0 +1,14 @@
+# Register K54 (v0.3.68): a path released by a QoS event of a subscriber,
+# `trigger: { event: { deadline_missed | liveliness_lost: [ep] } }`. The
+# subscriber states the matching QoS key, or the event never fires.
+# A lost liveliness needs a lease: this subscriber states only a deadline.
+nodes:
+  gate:
+    sub:
+      cmd: { qos: { deadline: 100ms } }
+    pub:
+      stop: {}
+    paths:
+      watchdog_stop:
+        trigger: { event: { liveliness_lost: [cmd] } }
+        output: [stop]

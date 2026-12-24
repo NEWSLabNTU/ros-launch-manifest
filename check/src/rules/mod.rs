@@ -5,6 +5,7 @@ mod dangling_entity;
 mod e2e;
 mod endpoint_topic;
 mod endpoint_unique;
+mod event_trigger;
 mod explicit_trigger;
 mod jitter_range;
 pub mod links;
@@ -116,6 +117,9 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(reads::ReadsQueueSharedRule),
         Box::new(reads::SampledTriggeringRule),
         Box::new(reads::SampledUnreadRule),
+        // v0.3.68 (rlm #128, K54): a path released by a QoS event.
+        Box::new(event_trigger::EventTriggerUnknownRule),
+        Box::new(event_trigger::EventTriggerQosUnstatedRule),
         // v0.3.55 (rlm #23): a subscriber's publish age, composed upstream
         // from where each sample's stamp starts.
         Box::new(publish_age::PublishAgeUnboundedRule),

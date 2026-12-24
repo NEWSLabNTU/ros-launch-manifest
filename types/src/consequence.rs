@@ -158,6 +158,9 @@ fn path_rate(
         EffectiveTrigger::Aperiodic => {
             DerivedRate::Unknown("an `aperiodic` trigger — the contract says nothing about when")
         }
+        EffectiveTrigger::Event { .. } => DerivedRate::Unknown(
+            "an `event` trigger — it fires on a QoS event, which a healthy run never raises",
+        ),
         EffectiveTrigger::Unclassified => DerivedRate::Unknown("a path with no declared trigger"),
     }
 }
@@ -249,9 +252,8 @@ pub fn path_response_spread_ms(
     measured: Option<(&crate::measured::Measured, &str)>,
     path_name: &str,
 ) -> Option<f64> {
-    let obs = measured.and_then(|(m, fqn)| {
-        crate::measured::Measured::lookup(&m.paths, fqn, path_name)
-    });
+    let obs =
+        measured.and_then(|(m, fqn)| crate::measured::Measured::lookup(&m.paths, fqn, path_name));
     let max = obs
         .map(|o| o.max.as_millis_f64())
         .or_else(|| crate::bound::OptBound::ms(&path.max_latency));
@@ -422,6 +424,13 @@ pub enum ReactionStart {
     /// its period plus jitter). That wait is the consumer's to compute, from
     /// the topics' rates, and goes to [`reaction_hop_reading_ms`].
     Read,
+    /// A path released by a QoS event of the subscription (`trigger: {
+    /// event }`, since v0.3.68, register K54): the event fires when the
+    /// subscription has been silent for its detection time, the requested
+    /// `qos.deadline` (`deadline_missed`, for `late` and `omission`) or the
+    /// writer's `qos.lease_duration` (`liveliness_lost`, for `omission`). The
+    /// hop costs `detection_ms` on top of the path's `max_latency`.
+    Event { detection_ms: f64 },
     /// None of these: the violation would never start it
     /// (`reaction-unreachable`). A path with no trigger in effect
     /// (`Unclassified`) is one, as are `once` and `aperiodic` paths, a timer
@@ -479,7 +488,7 @@ pub const SILENT_INPUT_HELP: &str = "the path is released by the input it reacts
      one that `reads:` the input";
 
 /// What [`reaction_start`] needs to know beside the path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ReactionFacts {
     /// [`timer_polls`] for the path and the subscription. Decides nothing for
     /// a path that is not a timer's.
@@ -487,6 +496,26 @@ pub struct ReactionFacts {
     /// [`silence_is_noticed_by_the_node`] for the subscription. Decides
     /// nothing for a path the subscription does not trigger.
     pub silent: bool,
+    /// The subscription's requested `qos.deadline` in ms, where stated: the
+    /// detection time of a `deadline_missed` event (register K54).
+    pub deadline_ms: Option<f64>,
+    /// The subscription's `qos.lease_duration` in ms, where stated: the
+    /// detection time of a `liveliness_lost` event.
+    pub lease_ms: Option<f64>,
+    /// The reaction covers `late` (its `on:` names it, or is omitted).
+    pub covers_late: bool,
+    /// The reaction covers `omission` (its `on:` names it, or is omitted).
+    pub covers_omission: bool,
+}
+
+/// Whether a reaction covering these classes is started by `event`
+/// (register K54): a missed deadline reports both a late sample and a
+/// silence; a lost liveliness only a silence.
+pub fn event_serves(event: crate::QosEvent, facts: &ReactionFacts) -> bool {
+    match event {
+        crate::QosEvent::DeadlineMissed => facts.covers_late || facts.covers_omission,
+        crate::QosEvent::LivelinessLost => facts.covers_omission,
+    }
 }
 
 /// How `path`, named by `subscriber`'s `fault_reaction.reaction`, starts.
@@ -517,6 +546,20 @@ pub fn reaction_start(
         }
         EffectiveTrigger::Input(_) if path.reads.iter().any(|r| r == subscriber) => {
             ReactionStart::Read
+        }
+        EffectiveTrigger::Event { kind, endpoints }
+            if endpoints.iter().any(|e| e == subscriber) && event_serves(kind, &facts) =>
+        {
+            let detection = match kind {
+                crate::QosEvent::DeadlineMissed => facts.deadline_ms,
+                crate::QosEvent::LivelinessLost => facts.lease_ms,
+            };
+            match detection {
+                Some(detection_ms) => ReactionStart::Event { detection_ms },
+                // No detection time: the event never fires
+                // (`event-trigger-qos-unstated`).
+                None => ReactionStart::Unreachable,
+            }
         }
         _ => ReactionStart::Unreachable,
     }
@@ -555,6 +598,7 @@ pub fn reaction_hop_reading_ms(
         ReactionStart::Triggered => Some(latency),
         ReactionStart::Polled { sampling_ms } => Some(latency + sampling_ms),
         ReactionStart::Read => read_wait_ms.map(|w| latency + w),
+        ReactionStart::Event { detection_ms } => Some(latency + detection_ms),
         ReactionStart::Unreachable => None,
     }
 }
@@ -589,7 +633,10 @@ mod tests {
             jitter_ms: Some(5.0),
             spread_ms: s,
         };
-        assert_eq!(outage_nominal_gap_ms(&[spread(Some(3.0))], Some(10.0)), Some(118.0));
+        assert_eq!(
+            outage_nominal_gap_ms(&[spread(Some(3.0))], Some(10.0)),
+            Some(118.0)
+        );
         assert_eq!(outage_nominal_gap_ms(&[spread(None)], Some(10.0)), None);
     }
 
@@ -607,6 +654,10 @@ mod tests {
     const POLLS: ReactionFacts = ReactionFacts {
         polls: true,
         silent: false,
+        deadline_ms: None,
+        lease_ms: None,
+        covers_late: false,
+        covers_omission: true,
     };
 
     /// K34: a timer path is a reaction a subscription starts by being
@@ -640,6 +691,68 @@ mod tests {
             ReactionStart::Unreachable
         );
         assert_eq!(reaction_hop_ms(&p["fwd"], "hb", POLLS), None);
+    }
+
+    /// Register K54 (v0.3.68): a path released by a QoS event of the
+    /// subscription is a reaction to its silence, charged the detection time
+    /// (the deadline, or the lease) on top of its `max_latency`; only for the
+    /// classes the event reports, and never without the QoS key.
+    #[test]
+    fn a_qos_event_path_is_a_reaction_charged_its_detection_time() {
+        let m = crate::parse_manifest_str(
+            "nodes:\n  gate:\n    sub:\n      cmd:\n        qos: { deadline: 100ms, lease_duration: 1s }\n        \
+             fault_reaction: { on: late, reaction: stop, within: 200ms }\n    \
+             pub:\n      out: {}\n    paths:\n      stop:\n        \
+             trigger: { event: { deadline_missed: [cmd] } }\n        output: [out]\n        \
+             max_latency: 2ms\n      lost:\n        \
+             trigger: { event: { liveliness_lost: [cmd] } }\n        output: [out]\n        \
+             max_latency: 3ms\n",
+        )
+        .unwrap();
+        let node = &m.nodes["gate"];
+        let late = node.reaction_facts("cmd").unwrap();
+        assert_eq!(
+            reaction_start(&node.paths["stop"], "cmd", late),
+            ReactionStart::Event {
+                detection_ms: 100.0
+            }
+        );
+        assert_eq!(
+            reaction_hop_ms(&node.paths["stop"], "cmd", late),
+            Some(102.0)
+        );
+        // A lost liveliness reports no late sample.
+        assert_eq!(
+            reaction_start(&node.paths["lost"], "cmd", late),
+            ReactionStart::Unreachable
+        );
+        let omission = ReactionFacts {
+            covers_late: false,
+            covers_omission: true,
+            ..late
+        };
+        assert_eq!(
+            reaction_hop_ms(&node.paths["lost"], "cmd", omission),
+            Some(1003.0)
+        );
+        assert_eq!(
+            reaction_hop_ms(&node.paths["stop"], "cmd", omission),
+            Some(102.0)
+        );
+        // No QoS key: the event never fires.
+        let unstated = ReactionFacts {
+            deadline_ms: None,
+            ..late
+        };
+        assert_eq!(
+            reaction_start(&node.paths["stop"], "cmd", unstated),
+            ReactionStart::Unreachable
+        );
+        // Another subscription's event is no reaction to this one.
+        assert_eq!(
+            reaction_start(&node.paths["stop"], "other", late),
+            ReactionStart::Unreachable
+        );
     }
 
     /// autoware-contract #123 (v0.3.61): an input-triggered path that reads

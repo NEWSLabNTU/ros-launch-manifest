@@ -67,7 +67,10 @@ impl ValidationRule for StateConsistencyRule {
                 .paths
                 .values()
                 .filter_map(|path| match path.effective_trigger() {
-                    EffectiveTrigger::Input(eps) => Some(eps),
+                    // A subscription watched by a QoS event trigger is used
+                    // too (register K54).
+                    EffectiveTrigger::Input(eps)
+                    | EffectiveTrigger::Event { endpoints: eps, .. } => Some(eps),
                     _ => None,
                 })
                 .flatten()

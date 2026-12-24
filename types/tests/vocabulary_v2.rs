@@ -410,7 +410,7 @@ nodes:
     let err = parse_manifest_str(yaml).unwrap_err();
     assert!(
         err.to_string()
-            .contains("exactly one of 'timer' or 'input'"),
+            .contains("exactly one of 'timer', 'input' or 'event'"),
         "got: {err}"
     );
 }
