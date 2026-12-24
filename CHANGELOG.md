@@ -6,6 +6,23 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## Next (after v0.3.66, unreleased)
+
+- **What a client's timeout means at run time** (K52, play_launch #139;
+  nros 241's ruling). `cli.<e>.timeout` and `on_timeout` gain a run-time
+  definition in contract-semantics.md 4.3, and a trace kind,
+  `call_timeout` (`TraceCheck::CallTimeout`), for a realizer's monitor to
+  run. Each attempt's timeout is an observed `CallTimeout` at `send +
+  timeout`; a response within it ends the call, one after it is counted,
+  not judged. A retry is the next send in `[T_k + backoff, T_k + backoff +
+  ε]` (ε the client path's stated release jitter, else unverified); earlier
+  or later is violated. After the last attempt, `{ reaction: <chain> }`
+  holds when an output of the chain within `[T_last, T_last + R]` is linked
+  back to that timeout, is violated when none comes, and is unverified when
+  outputs come with no such link. `{ enters: <mode> }` is unverified.
+  `call_static_bound_ms` gives the static bound, reported beside a verdict.
+  Nine cases `k52-*`. K number assigned at merge.
+
 ## v0.3.66 (unreleased)
 
 The tag after the 2027-01-05 cut.

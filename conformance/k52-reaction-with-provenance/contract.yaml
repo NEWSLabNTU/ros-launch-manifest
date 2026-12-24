@@ -1,0 +1,5 @@
+# Register K52: an output of the reaction came within R, linked to the timeout.
+nodes:
+  c:
+    cli:
+      lookup: { timeout: 10ms, on_timeout: { reaction: stop } }

@@ -1,0 +1,1 @@
+{"register": "K52", "trace": {"call_timeout": "c/lookup", "sends_ms": [0, 16], "timeouts_ms": [10], "responses_ms": [20]}, "verdict": "unverified"}

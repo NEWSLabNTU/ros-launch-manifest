@@ -374,6 +374,35 @@ struct TraceSpec {
     /// across the two clocks, or `null` for a sample with no stamp.
     #[serde(default)]
     stamp_age_ms: Vec<Option<u64>>,
+    /// Judge the `timeout` / `on_timeout` of this client,
+    /// `<node>/<endpoint>`, on one call (register K52).
+    #[serde(default)]
+    call_timeout: Option<String>,
+    /// `call_timeout`: each attempt's request send, ms.
+    #[serde(default)]
+    sends_ms: Vec<u64>,
+    /// `call_timeout`: the client's response takes, ms.
+    #[serde(default)]
+    responses_ms: Vec<u64>,
+    /// `call_timeout`: each attempt's observed timeout (a `CallTimeout`
+    /// event), ms, in attempt order.
+    #[serde(default)]
+    timeouts_ms: Vec<u64>,
+    /// `call_timeout`: publishes of the reaction chain's output, ms.
+    #[serde(default)]
+    reaction_outputs_ms: Vec<u64>,
+    /// `call_timeout`: those of them the trace links back to the last
+    /// attempt's `CallTimeout` through the reaction's route, ms.
+    #[serde(default)]
+    reaction_traced_ms: Vec<u64>,
+    /// `call_timeout`: R, the route the static walk charged the reaction,
+    /// ms, as the consumer resolves it.
+    #[serde(default)]
+    reaction_route_ms: Option<f64>,
+    /// `call_timeout`: ε, the client path's stated release jitter, ms;
+    /// absent when none is stated.
+    #[serde(default)]
+    release_jitter_ms: Option<f64>,
 }
 
 /// A subscriber's trace, with its bounds resolved: publish i (from 1) is at
@@ -504,6 +533,33 @@ pub enum TraceCheck {
         clock_offset_ms: Option<f64>,
         stamp_age_ms: Vec<Option<u64>>,
     },
+    /// `cli.<e>.timeout` / `on_timeout` on one call (register K52; the
+    /// definition is contract-semantics.md 4.3). Attempt k's timeout is
+    /// the observed `CallTimeout` at `send_k + timeout`; a response taken
+    /// within it ends the call. A retry is the next send within `[T_k +
+    /// backoff, T_k + backoff + ε]`; earlier or later is violated, and with
+    /// no ε stated the retry is unverified. After the last attempt times
+    /// out with no response since the first send, the reaction is due:
+    /// `{ reaction: <chain> }` holds when an output of the chain in `[T_last,
+    /// T_last + R]` is linked back to that timeout, is violated when no
+    /// output comes in the window, and is unverified when outputs come
+    /// with no such link; `{ enters: <mode> }` is unverified. A response
+    /// taken after its attempt's timeout is counted, not judged.
+    CallTimeout {
+        endpoint: String,
+        timeout_ms: f64,
+        attempts: u32,
+        backoff_ms: f64,
+        reaction: CallReaction,
+        sends_ms: Vec<u64>,
+        responses_ms: Vec<u64>,
+        timeouts_ms: Vec<u64>,
+        outputs_ms: Vec<u64>,
+        traced_ms: Vec<u64>,
+        route_ms: Option<f64>,
+        epsilon_ms: Option<f64>,
+        end_ms: u64,
+    },
     /// `event_chains.<c>.miss`: the weakly-hard window definition over the chain's
     /// activations, an activation missing when no output carrying its stamp
     /// comes within `max_latency`. Activation i (from 1) is an input publish
@@ -516,6 +572,116 @@ pub enum TraceCheck {
         max_consecutive: Option<u32>,
         latency_ms: Vec<Option<u64>>,
     },
+}
+
+/// What a client does once its last attempt times out (`on_timeout`, or
+/// its `then:` after the retries).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallReaction {
+    /// No `on_timeout`: nothing is required.
+    None,
+    /// `{ reaction: <event chain> }`.
+    Chain(String),
+    /// `{ enters: <mode> }`.
+    Mode(String),
+}
+
+/// The static bound a route through the call is charged on its failure
+/// branch: `timeout x attempts + backoff x (attempts - 1) + R`. Reported
+/// beside a K52 verdict; the judged window runs from the last attempt's
+/// observed timeout instead, so a late retry cannot eat the reaction's
+/// budget unnoticed.
+pub fn call_static_bound_ms(timeout_ms: f64, attempts: u32, backoff_ms: f64, route_ms: f64) -> f64 {
+    timeout_ms * attempts as f64 + backoff_ms * attempts.saturating_sub(1) as f64 + route_ms
+}
+
+/// K52's verdict on one call, with the first breach instant when violated.
+#[allow(clippy::too_many_arguments)]
+fn call_timeout_verdict(
+    timeout_ms: f64,
+    attempts: u32,
+    backoff_ms: f64,
+    reaction: &CallReaction,
+    sends_ms: &[u64],
+    responses_ms: &[u64],
+    timeouts_ms: &[u64],
+    outputs_ms: &[u64],
+    traced_ms: &[u64],
+    route_ms: Option<f64>,
+    epsilon_ms: Option<f64>,
+    end_ms: u64,
+) -> (Verdict, Option<f64>) {
+    let mut unverified = false;
+    let Some(&first) = sends_ms.first() else {
+        return (Verdict::Unverified, None);
+    };
+    for k in 0..attempts as usize {
+        let Some(&s) = sends_ms.get(k) else {
+            // Judged as a missed retry on the attempt before.
+            return (Verdict::Unverified, None);
+        };
+        let deadline = s as f64 + timeout_ms;
+        // A response within the attempt's timeout ends the call.
+        if responses_ms.iter().any(|&r| r > s && r as f64 <= deadline) {
+            let v = if unverified {
+                Verdict::Unverified
+            } else {
+                Verdict::Holds
+            };
+            return (v, None);
+        }
+        let Some(&t) = timeouts_ms.get(k) else {
+            return (Verdict::Unverified, None);
+        };
+        let t = t as f64;
+        if k + 1 < attempts as usize {
+            let lo = t + backoff_ms;
+            match (sends_ms.get(k + 1), epsilon_ms) {
+                (Some(&n), _) if (n as f64) < lo => return (Verdict::Violated, Some(n as f64)),
+                (Some(&n), Some(e)) if n as f64 > lo + e => {
+                    return (Verdict::Violated, Some(lo + e));
+                }
+                (Some(_), Some(_)) => {}
+                (None, Some(e)) if end_ms as f64 >= lo + e => {
+                    return (Verdict::Violated, Some(lo + e));
+                }
+                // No ε: when a retry is late is not stated.
+                (_, None) => unverified = true,
+                (None, Some(_)) => return (Verdict::Unverified, None),
+            }
+            continue;
+        }
+        // The last attempt timed out. A response taken since the first send
+        // (after its own attempt's timeout) means no reaction is expected.
+        if responses_ms.iter().any(|&r| r > first && (r as f64) < t) {
+            break;
+        }
+        match reaction {
+            CallReaction::None => {}
+            CallReaction::Mode(_) => unverified = true,
+            CallReaction::Chain(_) => {
+                let Some(r) = route_ms else {
+                    return (Verdict::Unverified, None);
+                };
+                let within = |o: &&u64| (**o as f64) >= t && (**o as f64) <= t + r;
+                if !outputs_ms.iter().any(|o| within(&o)) {
+                    if (end_ms as f64) < t + r {
+                        return (Verdict::Unverified, None);
+                    }
+                    return (Verdict::Violated, Some(t + r));
+                }
+                if !traced_ms.iter().any(|o| within(&o)) {
+                    unverified = true;
+                }
+            }
+        }
+    }
+    let v = if unverified {
+        Verdict::Unverified
+    } else {
+        Verdict::Holds
+    };
+    (v, None)
 }
 
 fn trace_case_from(
@@ -797,11 +963,69 @@ fn trace_case_from(
                 stamp_age_ms: spec.stamp_age_ms,
             }
         }
+        (None, None) if spec.call_timeout.is_some() => {
+            let ep_ref = spec.call_timeout.clone().unwrap();
+            let (node, ep) = ep_ref
+                .rsplit_once('/')
+                .ok_or_else(|| format!("[{reg}] `call_timeout` names <node>/<endpoint>"))?;
+            let props = manifest
+                .nodes
+                .get(node)
+                .and_then(|n| n.cli.get(ep))
+                .ok_or_else(|| format!("[{reg}] no client {ep_ref}"))?;
+            let timeout_ms = props
+                .timeout
+                .as_ref()
+                .and_then(|t| t.ms())
+                .ok_or_else(|| format!("[{reg}] {ep_ref} states no `timeout`"))?;
+            let (attempts, backoff_ms, reaction) = match &props.on_timeout {
+                None => (1, 0.0, CallReaction::None),
+                Some(o) => {
+                    let attempts = o
+                        .attempts()
+                        .ok_or_else(|| format!("[{reg}] {ep_ref}'s retry states no `attempts`"))?;
+                    let reaction = match (&o.reaction, o.enters) {
+                        (Some(m), true) => CallReaction::Mode(m.clone()),
+                        (Some(c), false) => CallReaction::Chain(c.clone()),
+                        (None, _) => CallReaction::None,
+                    };
+                    (attempts, o.backoff_ms(), reaction)
+                }
+            };
+            let end_ms = spec.end_ms.unwrap_or_else(|| {
+                [
+                    &spec.sends_ms,
+                    &spec.responses_ms,
+                    &spec.timeouts_ms,
+                    &spec.reaction_outputs_ms,
+                ]
+                .iter()
+                .flat_map(|v| v.iter().copied())
+                .max()
+                .unwrap_or(0)
+            });
+            TraceCheck::CallTimeout {
+                endpoint: ep_ref.clone(),
+                timeout_ms,
+                attempts,
+                backoff_ms,
+                reaction,
+                sends_ms: spec.sends_ms,
+                responses_ms: spec.responses_ms,
+                timeouts_ms: spec.timeouts_ms,
+                outputs_ms: spec.reaction_outputs_ms,
+                traced_ms: spec.reaction_traced_ms,
+                route_ms: spec.reaction_route_ms,
+                epsilon_ms: spec.release_jitter_ms,
+                end_ms,
+            }
+        }
         _ => {
             return Err(format!(
                 "[{reg}] a trace names exactly one of `max_outage`, `availability`, `outages`, \
                  `lossless`, \
-                 `min_rate`, `sub_min_rate`, `miss`, `creations`, `source_latency_external`"
+                 `min_rate`, `sub_min_rate`, `miss`, `creations`, `source_latency_external`, \
+                 `call_timeout`"
             ));
         }
     };
@@ -899,6 +1123,37 @@ pub fn judge_trace(check: &TraceCheck) -> Verdict {
                     Verdict::Holds
                 }
             })
+        }
+        TraceCheck::CallTimeout {
+            timeout_ms,
+            attempts,
+            backoff_ms,
+            reaction,
+            sends_ms,
+            responses_ms,
+            timeouts_ms,
+            outputs_ms,
+            traced_ms,
+            route_ms,
+            epsilon_ms,
+            end_ms,
+            ..
+        } => {
+            call_timeout_verdict(
+                *timeout_ms,
+                *attempts,
+                *backoff_ms,
+                reaction,
+                sends_ms,
+                responses_ms,
+                timeouts_ms,
+                outputs_ms,
+                traced_ms,
+                *route_ms,
+                *epsilon_ms,
+                *end_ms,
+            )
+            .0
         }
         TraceCheck::SourceLatencyExternal {
             source_latency_ms,
@@ -1132,6 +1387,35 @@ pub fn breach(check: &TraceCheck) -> Option<Breach> {
         }
         // Its trace carries no publish instants, only ages.
         TraceCheck::SourceLatencyExternal { .. } => None,
+        TraceCheck::CallTimeout {
+            timeout_ms,
+            attempts,
+            backoff_ms,
+            reaction,
+            sends_ms,
+            responses_ms,
+            timeouts_ms,
+            outputs_ms,
+            traced_ms,
+            route_ms,
+            epsilon_ms,
+            end_ms,
+            ..
+        } => at(call_timeout_verdict(
+            *timeout_ms,
+            *attempts,
+            *backoff_ms,
+            reaction,
+            sends_ms,
+            responses_ms,
+            timeouts_ms,
+            outputs_ms,
+            traced_ms,
+            *route_ms,
+            *epsilon_ms,
+            *end_ms,
+        )
+        .1?),
     }
 }
 
