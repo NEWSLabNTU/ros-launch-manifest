@@ -6,6 +6,25 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.68 (unreleased)
+
+- **A `min_rate` gap bound charges the publishing path's response spread**
+  (K53, rlm #127, play_launch #185). **Semantics change.** Two publishes of a
+  healthy timer are at most `1/f + J + spread` apart: the release jitter J,
+  plus how much the time from release to publish varies. The `min_rate`
+  tolerance (K9, K13) and the outage nominal gap (K39) now add the spread:
+  `measured.paths` max minus min, else the path's `max_latency` over a floor
+  of 0, else the bound is unverified, never judged with a spread of 0. A
+  target that measures its timers but neither its paths nor states their
+  `max_latency` now gets `unverified` where it got a verdict.
+  `measured.timers.<p>.jitter` is the release jitter only.
+- **API:** `consequence::response_spread_ms`, `path_response_spread_ms`,
+  `publisher_timer_producers` and `max_publish_slack_ms`;
+  `TimerProducer::spread_ms` and `publish_slack_ms`; `topic_timer_producers`
+  takes the target's `measured:`.
+- **Conformance:** three cases `k53-*`; the `k9-*`, `k12-*`, `k13-*` and
+  `k39-*` cases state the producing path's response.
+
 ## v0.3.67 - 2026-12-24
 
 GRAMMAR_VERSION moves to 0.3.67 and the workspace version to 0.40.0, for the

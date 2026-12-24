@@ -1,6 +1,8 @@
 # Register K9: `min_rate: 10Hz` is a gap bound, 1 / min_rate plus the producing
 # timer's release jitter on the target, judged on every gap and on silence.
 # The publisher stops: the silence to the end of the trace is a gap too.
+# The producing path's response is measured constant (1ms), so its spread
+# adds nothing to the gap (register K53).
 nodes:
   p:
     pub: { out: { min_rate: 10Hz } }

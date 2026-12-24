@@ -1,0 +1,4 @@
+{ "register": "K53",
+  "target": {"name": "bench", "measured": {"paths": {"p/tick": {"max": "4ms", "min": "1ms"}}, "timers": {"p/tick": {"jitter": "5ms"}}}},
+  "trace": {"min_rate": "p/out", "publish_at_ms": [0, 100, 209, 300]},
+  "verdict": "violated", "breach_ms": 208 }

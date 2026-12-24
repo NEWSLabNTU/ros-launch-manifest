@@ -1,7 +1,8 @@
 # Register K12: a measured timer jitter is a fact of the target it was measured
 # on. The target's `measured.timers` is folded over the contract's own.
 # The contract says 1ms (deprecated); this target measured 5ms, so a 104 ms
-# gap holds here.
+# gap holds here. Its response is measured constant, so the spread adds
+# nothing (register K53).
 version: 1
 nodes:
   p:

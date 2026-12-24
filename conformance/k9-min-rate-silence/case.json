@@ -1,4 +1,4 @@
 { "register": "K9",
-  "target": {"name": "bench", "measured": {"timers": {"p/tick": {"jitter": "5ms", "n": 9000}}}},
+  "target": {"name": "bench", "measured": {"paths": {"p/tick": {"max": "1ms", "min": "1ms"}}, "timers": {"p/tick": {"jitter": "5ms", "n": 9000}}}},
   "trace": {"min_rate": "p/out", "publish_at_ms": [0, 100, 200], "end_ms": 500},
   "verdict": "violated", "breach_ms": 305 }

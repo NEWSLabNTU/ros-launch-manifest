@@ -225,7 +225,7 @@ impl Measured {
 }
 
 /// A node's fully qualified name in namespace `ns`.
-fn qualify(ns: &str, name: &str) -> String {
+pub(crate) fn qualify(ns: &str, name: &str) -> String {
     if name.starts_with('/') {
         return name.to_string();
     }

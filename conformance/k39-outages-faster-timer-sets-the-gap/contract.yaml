@@ -3,6 +3,8 @@
 # only q's 250ms gaps arrive: episodes start at 361 and 611, two in one 1s
 # window, past `max: 1`. Read from the slower timer (260ms) they would be no
 # outage at all.
+# The producing path's response is measured constant (1ms), so its spread
+# adds nothing to the gap (register K53).
 nodes:
   p:
     pub: { out: {} }

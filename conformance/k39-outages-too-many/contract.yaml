@@ -1,6 +1,8 @@
 # Register K39, run time: three lost samples open three episodes, starting at
 # 311, 611 and 911, inside one 1s window: past `max: 2`. Each gap alone is
 # short; their frequency is what `outages` bounds.
+# The producing path's response is measured constant (1ms), so its spread
+# adds nothing to the gap (register K53).
 nodes:
   p:
     pub: { out: {} }

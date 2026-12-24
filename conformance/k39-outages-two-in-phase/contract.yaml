@@ -3,6 +3,8 @@
 # timer's period plus its jitter plus `max_latency` (110ms), never the
 # inverse of the summed rates (50ms), which would count every healthy gap
 # as an outage episode.
+# The producing path's response is measured constant (1ms), so its spread
+# adds nothing to the gap (register K53).
 nodes:
   p:
     pub: { out: {} }

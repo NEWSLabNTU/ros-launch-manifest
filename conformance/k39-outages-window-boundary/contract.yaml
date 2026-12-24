@@ -1,6 +1,8 @@
 # Register K39, run time: episodes start at 311, 811 and 1311. The first and
 # third are exactly 1s apart, so no window [s, s + 1s) holds all three: the
 # window is half-open.
+# The producing path's response is measured constant (1ms), so its spread
+# adds nothing to the gap (register K53).
 nodes:
   p:
     pub: { out: {} }

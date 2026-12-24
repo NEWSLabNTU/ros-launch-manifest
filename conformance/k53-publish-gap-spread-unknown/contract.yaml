@@ -1,0 +1,11 @@
+# Register K53: a `min_rate` gap bound judges the gap between publishes, so
+# it charges the publishing path's response spread as well as the release
+# jitter: 1 / min_rate + J + (max - min) of the time from release to publish.
+# Jitter 5ms measured, but nothing bounds the response: no measured path
+# and no `max_latency`. The bound is unverified, never judged with a spread
+# of 0.
+nodes:
+  p:
+    pub: { out: { min_rate: 10Hz } }
+    paths:
+      tick: { trigger: { timer: { rate: 10Hz } }, output: [out] }

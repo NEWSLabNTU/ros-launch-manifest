@@ -2,6 +2,8 @@
 # 10ms `max_latency`, so the nominal gap is 100 + 0 + 10 = 110ms.
 # Samples 300 and 600 are lost, each gap 200ms long: two outage episodes
 # (starting at 311 and 611), within `max: 2` in any 1s window.
+# The producing path's response is measured constant (1ms), so its spread
+# adds nothing to the gap (register K53).
 nodes:
   p:
     pub: { out: {} }

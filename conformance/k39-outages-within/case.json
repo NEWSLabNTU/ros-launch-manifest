@@ -1,4 +1,4 @@
 { "register": "K39",
-  "target": {"name": "bench", "measured": {"timers": {"p/tick": {"jitter": "0ms"}}}},
+  "target": {"name": "bench", "measured": {"paths": {"p/tick": {"max": "1ms", "min": "1ms"}}, "timers": {"p/tick": {"jitter": "0ms"}}}},
   "trace": {"outages": "s/in", "publish_at_ms": [0, 100, 200, 300, 400, 500, 600, 700, 800, 900], "latency_ms": [1, 1, 1, null, 1, 1, null, 1, 1, 1], "end_ms": 951},
   "verdict": "holds" }

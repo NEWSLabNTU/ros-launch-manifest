@@ -226,35 +226,81 @@ pub fn read_wait_ms(reader: ReaderRelease) -> Option<f64> {
     }
 }
 
+/// How much a path's time from release to publish varies (register K53): its
+/// largest minus its smallest. `max_ms` is the target's measured maximum
+/// where measured, else the path's `max_latency` (a healthy run meets it);
+/// `min_ms` the measured minimum, else the contract's `min_latency`, else 0,
+/// which a response is never below. `None` when no maximum is known: an
+/// unknown spread is unverified, never 0 (2.3 rule 3). A spread measured from
+/// release also holds the start delay that the release jitter already
+/// charges; counting it twice is loose, never unsound.
+pub fn response_spread_ms(max_ms: Option<f64>, min_ms: Option<f64>) -> Option<f64> {
+    let max = max_ms?;
+    Some((max - min_ms.unwrap_or(0.0)).max(0.0))
+}
+
+/// [`response_spread_ms`] of one path of node `node_fqn`, from the target's
+/// measured `paths` entry where there is one, else from the contract.
+pub fn path_response_spread_ms(
+    path: &crate::PathDecl,
+    measured: Option<(&crate::measured::Measured, &str)>,
+    path_name: &str,
+) -> Option<f64> {
+    let obs = measured.and_then(|(m, fqn)| {
+        crate::measured::Measured::lookup(&m.paths, fqn, path_name)
+    });
+    let max = obs
+        .map(|o| o.max.as_millis_f64())
+        .or_else(|| crate::bound::OptBound::ms(&path.max_latency));
+    let min = obs
+        .and_then(|o| o.min.map(|d| d.as_millis_f64()))
+        .or_else(|| crate::bound::OptBound::ms(&path.min_latency));
+    response_spread_ms(max, min)
+}
+
 /// The tolerance a subscriber's `min_rate` is judged with at the take
-/// (contract-semantics.md 4.3, dynamic.md, register K13): the producing
-/// timers' release jitter, the largest over the topic's publishers, plus the
-/// link's transport variation. A target states transport only as its
+/// (contract-semantics.md 4.3, dynamic.md, registers K13 and K53): the
+/// producing timers' publish slack ([`TimerProducer::publish_slack_ms`]: the
+/// release jitter plus the publishing path's response spread), the largest
+/// over the topic's publishers, plus the link's transport variation. A target states transport only as its
 /// measured maximum, and transport is never negative, so that maximum bounds
 /// the variation: the bound is sound, and looser than the true one by the
 /// link's minimum transport. Any missing fact leaves the bound unverified
 /// (`None`), never filled with a default (2.3 rule 3).
 pub fn sub_rate_tolerance_ms(
-    publisher_jitter_ms: &[Option<f64>],
+    publisher_slack_ms: &[Option<f64>],
     link_measured_max_ms: Option<f64>,
 ) -> Option<f64> {
-    if publisher_jitter_ms.is_empty() {
+    if publisher_slack_ms.is_empty() {
         return None;
     }
     let mut jitter = 0.0_f64;
-    for j in publisher_jitter_ms {
+    for j in publisher_slack_ms {
         jitter = jitter.max((*j)?);
     }
     Some(jitter + link_measured_max_ms?)
 }
 
 /// One producing timer of a topic, as [`outage_nominal_gap_ms`] reads it:
-/// its rate and its release jitter on the target, `None` where no fact
-/// states one.
+/// its rate, its release jitter on the target and the publishing path's
+/// response spread ([`response_spread_ms`], register K53), `None` where no
+/// fact states one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimerProducer {
     pub rate_hz: f64,
     pub jitter_ms: Option<f64>,
+    pub spread_ms: Option<f64>,
+}
+
+impl TimerProducer {
+    /// How much later than one period after the last publish a healthy
+    /// timer may publish next (register K53): the next release may start up
+    /// to its jitter late, and the time from release to publish may differ
+    /// between the two by the response spread. So two publishes are at most
+    /// `T + J + spread` apart. `None` when either is unknown.
+    pub fn publish_slack_ms(&self) -> Option<f64> {
+        Some(self.jitter_ms? + self.spread_ms?)
+    }
 }
 
 /// The timers producing `topic` in `manifest`: every timer path, on a node
@@ -262,42 +308,75 @@ pub struct TimerProducer {
 /// the path's release jitter (a target's `measured.timers` are folded in
 /// first, register K12). Input-triggered and aperiodic producers are not
 /// listed: they only add publishes, so they never lengthen a healthy gap.
+/// `measured` is the target's `measured:` with the namespace the contract's
+/// nodes are qualified in, for the paths' measured response spread.
 pub fn topic_timer_producers(
     manifest: &crate::Manifest,
     topic: &crate::TopicDecl,
+    measured: Option<(&crate::measured::Measured, &str)>,
+) -> Vec<TimerProducer> {
+    topic
+        .publishers
+        .iter()
+        .flat_map(|p| publisher_timer_producers(manifest, p, measured))
+        .collect()
+}
+
+/// The timer paths producing one publisher, `<node>/<endpoint>`, as
+/// [`topic_timer_producers`] lists them.
+pub fn publisher_timer_producers(
+    manifest: &crate::Manifest,
+    publisher: &str,
+    measured: Option<(&crate::measured::Measured, &str)>,
 ) -> Vec<TimerProducer> {
     let mut out = Vec::new();
-    for p in &topic.publishers {
-        let Some((node, ep)) = p.rsplit_once('/') else {
+    let Some((node, ep)) = publisher.rsplit_once('/') else {
+        return out;
+    };
+    let Some(decl) = manifest.nodes.get(node) else {
+        return out;
+    };
+    let fqn = crate::measured::qualify(measured.map_or("/", |(_, ns)| ns), node);
+    for (path_name, path) in &decl.paths {
+        if !path.output.iter().any(|o| o == ep) {
             continue;
-        };
-        let Some(decl) = manifest.nodes.get(node) else {
-            continue;
-        };
-        for path in decl.paths.values() {
-            if !path.output.iter().any(|o| o == ep) {
-                continue;
-            }
-            if let Some(crate::Trigger::Timer { rate_hz, .. }) = &path.trigger {
-                out.push(TimerProducer {
-                    rate_hz: *rate_hz,
-                    jitter_ms: path.timer_jitter().and_then(|b| b.ms()),
-                });
-            }
+        }
+        if let Some(crate::Trigger::Timer { rate_hz, .. }) = &path.trigger {
+            out.push(TimerProducer {
+                rate_hz: *rate_hz,
+                jitter_ms: path.timer_jitter().and_then(|b| b.ms()),
+                spread_ms: path_response_spread_ms(
+                    path,
+                    measured.map(|(m, _)| (m, fqn.as_str())),
+                    path_name,
+                ),
+            });
         }
     }
     out
 }
 
+/// The largest publish slack ([`TimerProducer::publish_slack_ms`]) over
+/// `producers`: `None` when there is none, or when any one's is unknown.
+pub fn max_publish_slack_ms(producers: &[TimerProducer]) -> Option<f64> {
+    if producers.is_empty() {
+        return None;
+    }
+    producers
+        .iter()
+        .try_fold(0.0_f64, |acc, p| p.publish_slack_ms().map(|s| acc.max(s)))
+}
+
 /// The nominal gap of a subscriber's topic (`sub.outages`, since v0.3.55,
 /// register K39): the longest gap between on-time takes a HEALTHY topic can
 /// show at the receiver. The fastest single timer guarantees a publish
-/// every `T + J` (its period plus its release jitter), and an on-time take
-/// lands within `max_latency` of its publish, so two consecutive on-time
-/// takes are at most `min_i (T_i + J_i) + max_latency` apart. Not the
+/// every `T + J + spread` (its period, its release jitter and its publishing
+/// path's response spread, register K53), and an on-time take lands within
+/// `max_latency` of its publish, so two consecutive on-time takes are at
+/// most `min_i (T_i + J_i + spread_i) + max_latency` apart. Not the
 /// inverse of the summed rates: two timers in phase publish together, and
 /// their healthy gap is one period. `None` when no producing timer is known,
-/// when any producing timer's jitter is unstated, or when the subscriber
+/// when any producing timer's jitter or spread is unknown, or when the subscriber
 /// states no `max_latency`: a missing fact leaves the bound unverified, never
 /// filled with a constant (2.3 rule 3, register K12).
 pub fn outage_nominal_gap_ms(
@@ -310,7 +389,7 @@ pub fn outage_nominal_gap_ms(
         if p.rate_hz <= 0.0 {
             return None;
         }
-        let g = 1000.0 / p.rate_hz + p.jitter_ms?;
+        let g = 1000.0 / p.rate_hz + p.publish_slack_ms()?;
         gap = Some(gap.map_or(g, |cur: f64| cur.min(g)));
     }
     Some(gap? + max_latency)
@@ -481,7 +560,11 @@ pub fn reaction_hop_reading_ms(
 mod tests {
     #[test]
     fn the_nominal_gap_is_the_fastest_timer_plus_its_jitter_plus_the_latency() {
-        let t = |rate_hz, jitter_ms| TimerProducer { rate_hz, jitter_ms };
+        let t = |rate_hz, jitter_ms| TimerProducer {
+            rate_hz,
+            jitter_ms,
+            spread_ms: Some(0.0),
+        };
         // Two 10 Hz timers in phase: 100 ms apart when healthy, not 50.
         assert_eq!(
             outage_nominal_gap_ms(&[t(10.0, Some(0.0)), t(10.0, Some(0.0))], Some(10.0)),
@@ -496,6 +579,23 @@ mod tests {
         assert_eq!(outage_nominal_gap_ms(&[t(10.0, None)], Some(10.0)), None);
         assert_eq!(outage_nominal_gap_ms(&[t(10.0, Some(0.0))], None), None);
         assert_eq!(outage_nominal_gap_ms(&[], Some(10.0)), None);
+        // K53: the publishing path's response spread widens the gap, and an
+        // unknown spread leaves it unverified.
+        let spread = |s| TimerProducer {
+            rate_hz: 10.0,
+            jitter_ms: Some(5.0),
+            spread_ms: s,
+        };
+        assert_eq!(outage_nominal_gap_ms(&[spread(Some(3.0))], Some(10.0)), Some(118.0));
+        assert_eq!(outage_nominal_gap_ms(&[spread(None)], Some(10.0)), None);
+    }
+
+    #[test]
+    fn a_response_spread_is_max_minus_min_and_unknown_without_a_max() {
+        assert_eq!(response_spread_ms(Some(8.0), Some(3.0)), Some(5.0));
+        // No floor known: a response is never below 0.
+        assert_eq!(response_spread_ms(Some(8.0), None), Some(8.0));
+        assert_eq!(response_spread_ms(None, Some(3.0)), None);
     }
 
     use super::*;

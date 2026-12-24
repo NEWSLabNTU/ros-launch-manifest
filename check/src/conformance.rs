@@ -829,8 +829,11 @@ fn trace_case_from(
             use ros_launch_manifest_types::consequence::{
                 outage_nominal_gap_ms, topic_timer_producers,
             };
-            let nominal_gap_ms =
-                outage_nominal_gap_ms(&topic_timer_producers(&manifest, topic), t.max_latency_ms);
+            let measured = case.target.as_ref().map(|t| (&t.measured, "/"));
+            let nominal_gap_ms = outage_nominal_gap_ms(
+                &topic_timer_producers(&manifest, topic, measured),
+                t.max_latency_ms,
+            );
             TraceCheck::Outages {
                 trace: t,
                 max: o.max,
@@ -863,14 +866,16 @@ fn trace_case_from(
                 .get(ep)
                 .and_then(|p| p.min_rate_hz.hz())
                 .ok_or_else(|| format!("[{reg}] {ep_ref} declares no `min_rate`"))?;
-            // The producing timer's jitter: the largest over the timer paths
-            // that output this endpoint.
-            let tolerance_ms = decl
-                .paths
-                .values()
-                .filter(|p| p.output.iter().any(|o| o == ep))
-                .filter_map(|p| p.timer_jitter().and_then(|b| b.ms()))
-                .reduce(f64::max);
+            // The producing timers' publish slack (register K53): the largest,
+            // over the timer paths that output this endpoint, of the release
+            // jitter plus the path's response spread. Unverified when a timer
+            // path lacks either, or none produces it.
+            let measured = case.target.as_ref().map(|t| (&t.measured, "/"));
+            let tolerance_ms = ros_launch_manifest_types::consequence::max_publish_slack_ms(
+                &ros_launch_manifest_types::consequence::publisher_timer_producers(
+                    &manifest, ep_ref, measured,
+                ),
+            );
             let end_ms = spec
                 .end_ms
                 .or(spec.publish_at_ms.last().copied())
@@ -923,19 +928,19 @@ fn trace_case_from(
                 .values()
                 .find(|t| t.subscribers.iter().any(|s| s == &ep_ref))
                 .ok_or_else(|| format!("[{reg}] no topic lists {ep_ref}"))?;
+            // Each publisher's slack (register K53): its timer paths' release
+            // jitter plus response spread, the largest; unknown when any
+            // timer path lacks either.
+            let measured = case.target.as_ref().map(|t| (&t.measured, "/"));
             let jitters: Vec<Option<f64>> = topic
                 .publishers
                 .iter()
                 .map(|p| {
-                    let (pn, pe) = p.rsplit_once('/')?;
-                    manifest
-                        .nodes
-                        .get(pn)?
-                        .paths
-                        .values()
-                        .filter(|path| path.output.iter().any(|o| o == pe))
-                        .filter_map(|path| path.timer_jitter().and_then(|b| b.ms()))
-                        .reduce(f64::max)
+                    ros_launch_manifest_types::consequence::max_publish_slack_ms(
+                        &ros_launch_manifest_types::consequence::publisher_timer_producers(
+                            &manifest, p, measured,
+                        ),
+                    )
                 })
                 .collect();
             let link_ms = props
