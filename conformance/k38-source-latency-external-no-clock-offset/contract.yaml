@@ -1,4 +1,4 @@
-# Register K38, run time (since v0.3.67, rlm #108): the external producer
+# Register K38, run time (since v0.3.66, rlm #108): the external producer
 # states 5ms of source latency, the subscriber 10ms of hop latency over the
 # link `lan`. At each take, take - stamp <= 5ms + 10ms + eps, eps the
 # target's clock_offset for `lan`. The target states no clock_offset for `lan`: the two clocks are not known to agree, so even a take 30ms after its stamp is not judged.

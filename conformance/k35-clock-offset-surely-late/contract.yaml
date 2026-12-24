@@ -1,4 +1,4 @@
-# Register K35, run time (since v0.3.67, rlm #108): `max_latency: 10ms`
+# Register K35, run time (since v0.3.66, rlm #108): `max_latency: 10ms`
 # across the link `lan`, whose ends' clocks the target bounds within 2ms.
 # A take within 8ms of its publish is surely on time, one past 12ms surely
 # late, one between undecided. The second sample is taken 13ms after its publish: surely late, so lost.

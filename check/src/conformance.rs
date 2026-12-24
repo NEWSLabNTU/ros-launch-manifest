@@ -410,7 +410,7 @@ struct TraceSpec {
     #[serde(default)]
     first_spin_ms: Option<u64>,
     /// Judge the `source_latency` of the external producer of the topic this
-    /// subscriber, `<node>/<endpoint>`, takes (since v0.3.67, rlm #108,
+    /// subscriber, `<node>/<endpoint>`, takes (since v0.3.66, rlm #108,
     /// `source-latency-external`).
     #[serde(default)]
     source_latency_external: Option<String>,
@@ -435,7 +435,7 @@ pub struct SubTrace {
     pub allowance_ms: Option<f64>,
     /// The link's ends share a clock; when not, every take is on time.
     pub synced: bool,
-    /// ε, ms (since v0.3.67, rlm #108): the target's stated bound on the
+    /// ε, ms (since v0.3.66, rlm #108): the target's stated bound on the
     /// offset between the subscriber's clock and the far end of the link it
     /// names (`measured.<target>.clock_offset.<link>`). With it a take is
     /// surely on time within `max_latency - ε`, surely late past
@@ -534,7 +534,7 @@ pub enum TraceCheck {
         created_at_ms: Vec<u64>,
         first_spin_ms: Option<u64>,
     },
-    /// `topics.<t>.external.source_latency` at the take (since v0.3.67, rlm
+    /// `topics.<t>.external.source_latency` at the take (since v0.3.66, rlm
     /// #108, `source-latency-external`): every take of the external topic by
     /// the subscriber has `take - stamp <= source_latency + max_latency +
     /// ε`, ε the target's `clock_offset` for the link the subscriber names.

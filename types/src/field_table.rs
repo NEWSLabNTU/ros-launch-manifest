@@ -2482,7 +2482,7 @@ pub const FIELDS: &[Field] = &[
         "clock_offset",
         Context::HostMeasured,
         Kind::Fact,
-        "M.clock_offset (since v0.3.67, rlm #108): `<link>` -> a cost, the most this target's clock and the clock at the far end of the link can differ (ε), measured (`chronyc tracking`, `ptp4l`) or stated. With it, a take across the link is timed against its publish in three bands: surely on time (`take - publish <= max_latency - ε`), surely late (`> max_latency + ε`), undecided between them, which leaves a verdict that depends on it unverified; and an external producer's `source_latency` is judged at the take (`source-latency-external`). Unstated: the clocks are not known to agree, only arrivals are timed. It replaces the contract's deprecated `links.<l>.clock`.",
+        "M.clock_offset (since v0.3.66, rlm #108): `<link>` -> a cost, the most this target's clock and the clock at the far end of the link can differ (ε), measured (`chronyc tracking`, `ptp4l`) or stated. With it, a take across the link is timed against its publish in three bands: surely on time (`take - publish <= max_latency - ε`), surely late (`> max_latency + ε`), undecided between them, which leaves a verdict that depends on it unverified; and an external producer's `source_latency` is judged at the take (`source-latency-external`). Unstated: the clocks are not known to agree, only arrivals are timed. It replaces the contract's deprecated `links.<l>.clock`.",
     ),
     live(
         "supply",
