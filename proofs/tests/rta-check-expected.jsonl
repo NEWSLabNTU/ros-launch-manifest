@@ -25,5 +25,7 @@
 {"error":"facts.lock_facts: formats 1 and 2 have no lock facts; state format 3","id":"lock-facts-in-format-2"}
 {"answer":"bounded","id":"d5-lower-tail-executor-lock","task":0}
 {"answer":"bounded","id":"d5-lower-tail-executor-lock","task":1}
-{"answer":"not_shown","id":"d5-lower-tail-executor-lock-unblocked","task":0}
-{"answer":"bounded","id":"d5-lower-tail-executor-lock-unblocked","task":1}
+{"answer":"not_shown","id":"d5-lower-tail-executor-lock-one-piece-only","task":0}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock-one-piece-only","task":1}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock-per-piece","task":0}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock-per-piece","task":1}

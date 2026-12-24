@@ -98,8 +98,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   is under a ceiling protocol with a ceiling at least as urgent as its takers,
   every section is stated and none nests; priority inheritance and plain
   locks stay `unanalysable lock` for now. Formats 1 and 2 answer as before and
-  refuse the new keys. Eleven golden cases, including nros wtf's d5 written
-  with its executor lock: bounded, where it was refused.
+  refuse the new keys. Twelve golden cases, including nros wtf's d5 written
+  with its executor lock, where it was refused: held from the lower
+  callback in progress through its whole tail (20 + 50), the urgent callback
+  is bounded at 80, as nano-ros charges; held for one tail piece at a time
+  (50), at 60.
 
 ## v0.3.67 - 2026-12-24
 
