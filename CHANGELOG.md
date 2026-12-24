@@ -6,9 +6,51 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.66 (unreleased)
+## v0.3.66 - 2026-12-24
 
-The tag after the 2027-01-05 cut.
+GRAMMAR_VERSION moves to 0.3.66 and the workspace version to 0.39.0, for the
+API breaks below (`cond::evaluate`, `should_include` and
+`filter_manifest` return a `Result`; several public structs gain fields).
+
+- **Each timing error says which kind of refusal it is** (proof plan C3,
+  rlm #92). A run-based error is either *infeasible* (no run meets the
+  requirement) or a *design misfit* (the run with each design at its stated
+  limit misses it). A rule that lacks a fact now reports the requirement
+  *unverified*, a warning, instead of refusing it. Rule ids are unchanged.
+  - Now warnings, not errors: `outage-aperiodic` when an external publisher
+    states no rate; `lossless-unbounded-link`; a `jitter-range` wider than
+    `max_jitter` (a run inside one `max_jitter`-wide window meets all
+    three). A contract refused for one of these alone is now accepted with a
+    warning.
+  - Infeasible: `outage-zero`, a `jitter-range` floor above its ceiling, and
+    a subscriber's `min_rate` or a `max_rate` ceiling against the topic rate.
+    Design misfit: `link-exceeds-latency`, `outage-aperiodic` when every
+    publisher is declared here, and a publisher's `min_rate` below the topic
+    rate.
+  - API: `Refusal` (exported from the crate root),
+    `CheckContext::refuse(kind)` and `CheckContext::unverified`.
+  - Conformance `expect` entries may state `severity` and `kind`, compared
+    only where a case states them (rlm #98); the demoted cases and one
+    refusal of each kind state both.
+  - Proofs: `Refusal.lean` proves the misfit form beside the infeasible
+    one (`Obligations.Misfit`, `Refusal.MisfitRule`), and a misfit of a part
+    carries to the whole contract only when the run respects the contract's
+    own facts. `guarantees.toml` P5c, P8 and P11 say so.
+- **`lake exe rta-check`, the decoder of the response-time case format**
+  (`proofs/docs/rta-check-format.md`, format 1). It reads one case per line,
+  calls the proved checker per claim and prints one answer per claim keyed
+  by `(id, task)`; it adds no logic of its own. A case that does not decode
+  gives an error line, and the exit status is 1 when any case failed to
+  decode. At most one claim per task: a second one is a decode error. CI
+  diffs it against golden cases.
+- **Response-time proofs for the option C executor** (the premises page,
+  `proofs/docs/premises.md`). The checker states each task's queue
+  (`CoreFacts.slot`): unstated, a level where two tasks may share a queue is
+  `unanalysable queue`; stated, tasks of one queue must share a level and a
+  rank, and a shared queue costs a job one more pass. The pass count is
+  tightened by the analysed callback's own level, a task's work in a window
+  is bounded from its own response bound, and an example shows the option C
+  premises can hold. Ledger notes for P1, P1a, P4b, P13 and P21 follow.
 
 - **derive routes an event chain across a sampled read mid-route** (rlm #20
   part 1; autoware-contract #144). `critical_path` searched triggering hops
