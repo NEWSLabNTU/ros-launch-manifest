@@ -218,6 +218,21 @@ impl Model {
         self
     }
 
+    /// `reads: [{ ep, selects }]` on a node path (register K56): `eps` read,
+    /// each a selector.
+    fn selector_reads(mut self, node: &str, path: &str, eps: &[&str]) -> Self {
+        let pc = self
+            .0
+            .contracts
+            .node_paths
+            .get_mut(&format!("{node}/{path}"))
+            .expect("the path exists");
+        pc.reads = refs(node, eps);
+        pc.selector_reads = refs(node, eps);
+        pc.reads_stated = true;
+        self
+    }
+
     /// `route:` on an event chain.
     fn route(mut self, key: &str, route: ChainRoute) -> Self {
         self.0
@@ -2316,4 +2331,83 @@ fn a_response_returns_only_to_a_waiting_callback() {
         "{:?}",
         report.chains_skipped
     );
+}
+
+/// Register K56, Autoware's MRM shape (rlm #130): the handler publishes
+/// `mrm_state`, which the gate's `forward_auto` reads (sampled) only to
+/// choose between the auto command and its stored `emergency_cmd`; the stop
+/// itself comes through the operate request, the operator's timer and the
+/// gate's `forward_emergency`, which `emergency_cmd` triggers. Without
+/// `selects` the earliest route is the false one through `forward_auto`
+/// (a 100 Hz release beats the operator's 30 Hz); with it, that read carries
+/// no content, and the route goes through the operator.
+#[test]
+fn a_selector_read_carries_no_route() {
+    let model = |selector: bool| {
+        let m = Model::new(&[("/", None)])
+            .node("/sensor", "/", None)
+            .node("/handler", "/", None)
+            .node("/operator", "/", None)
+            .node("/planner", "/", None)
+            .node("/gate", "/", None)
+            .timer("/sensor", "tick", 10.0, &["fault"], Some(1.0))
+            .input(
+                "/handler",
+                "decide",
+                &["fault"],
+                &["operate", "mrm_state"],
+                Some(40.0),
+            )
+            .timer("/operator", "on_timer", 30.0, &["emergency_cmd"], Some(5.0))
+            .timer("/planner", "plan", 100.0, &["auto_cmd"], Some(1.0))
+            .input(
+                "/gate",
+                "forward_auto",
+                &["auto_cmd"],
+                &["control_cmd"],
+                Some(1.0),
+            )
+            .input(
+                "/gate",
+                "forward_emergency",
+                &["emergency_cmd"],
+                &["control_cmd"],
+                Some(1.0),
+            )
+            .state_sub("/gate/mrm_state")
+            .topic("/fault", &["/sensor/fault"], &["/handler/fault"])
+            .topic("/mrm_state", &["/handler/mrm_state"], &["/gate/mrm_state"])
+            .topic("/auto", &["/planner/auto_cmd"], &["/gate/auto_cmd"])
+            .topic(
+                "/emergency",
+                &["/operator/emergency_cmd"],
+                &["/gate/emergency_cmd"],
+            )
+            .topic("/control", &["/gate/control_cmd"], &[])
+            .service("/operate", &["/operator/operate"], &["/handler/operate"])
+            .scope_path("/", "stop", &["/fault"], &["/control"], Some(300.0))
+            .route("//stop", ChainRoute::Earliest);
+        let m = if selector {
+            m.selector_reads("/gate", "forward_auto", &["mrm_state"])
+        } else {
+            m.reads("/gate", "forward_auto", &["mrm_state"])
+        };
+        m.done()
+    };
+    let route = |selector: bool| {
+        let (input, report) = mapper_input_from_model(&model(selector), &DeriveFacts::default());
+        assert!(
+            report.chains_skipped.is_empty(),
+            "{:?}",
+            report.chains_skipped
+        );
+        format!("{:?}", input.chains[0].elements)
+    };
+    let false_route = route(false);
+    assert!(false_route.contains("forward_auto"), "{false_route}");
+    assert!(!false_route.contains("on_timer"), "{false_route}");
+    let true_route = route(true);
+    assert!(true_route.contains("on_timer"), "{true_route}");
+    assert!(true_route.contains("forward_emergency"), "{true_route}");
+    assert!(!true_route.contains("forward_auto"), "{true_route}");
 }

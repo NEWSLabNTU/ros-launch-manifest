@@ -403,6 +403,10 @@ pub fn filter_manifest(manifest: &mut crate::Manifest) -> Result<(), CondError> 
         if !mine.is_empty() {
             node.paths.retain(|k, path| {
                 path.reads.retain(|e| !mine.contains(e.as_str()));
+                path.selects.retain(|e, _| !mine.contains(e.as_str()));
+                for sel in path.selects.values_mut() {
+                    sel.retain(|e| !mine.contains(e.as_str()));
+                }
                 path.output.retain(|e| !mine.contains(e.as_str()));
                 let mut keep = true;
                 if let Some(crate::Trigger::Input(eps)) = path.trigger.as_mut() {

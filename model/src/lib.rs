@@ -2570,6 +2570,11 @@ pub struct PathContract {
     /// names is read by its node's timer paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
+    /// The entries of [`Self::reads`] that are selectors (contract `reads: [{
+    /// ep, selects }]`, since v0.3.68, register K56), as endpoint refs: a
+    /// route never passes from a selector to the path's output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selector_reads: Vec<String>,
     /// The contract writes `reads:`, even empty (since v0.3.63, rlm #46):
     /// the path reads exactly [`Self::reads`] and is not a default reader
     /// of a sampled subscription no path names.

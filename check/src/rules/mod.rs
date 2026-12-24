@@ -116,6 +116,7 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(transmission::OutagesUnprovenRule),
         Box::new(reads::ReadsUnknownRule),
         Box::new(reads::ReadsQueueSharedRule),
+        Box::new(reads::ReadsSelectsUnknownRule),
         Box::new(reads::SampledTriggeringRule),
         Box::new(reads::SampledUnreadRule),
         // v0.3.68 (rlm #128, K54): a path released by a QoS event.

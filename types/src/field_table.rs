@@ -66,6 +66,8 @@ pub enum Context {
     TriggerTimer,
     /// The map under `trigger: { event: ... }` (since v0.3.68, register K54).
     TriggerEvent,
+    /// A `reads:` entry written as a map (since v0.3.68, register K56).
+    ReadsEntry,
     /// The map under `sync:`.
     Sync,
     /// `links.<name>.loss` (since v0.3.48): `{ max, in }`.
@@ -212,6 +214,7 @@ impl Context {
             Context::Trigger => "trigger",
             Context::TriggerTimer => "trigger.timer",
             Context::TriggerEvent => "trigger.event",
+            Context::ReadsEntry => "paths.<name>.reads[]",
             Context::Sync => "sync",
             Context::Loss => "links.<name>.loss",
             Context::Availability => "sub.<endpoint>.availability",
@@ -1296,7 +1299,7 @@ pub const FIELDS: &[Field] = &[
         "reads",
         Context::Path,
         Kind::Fact,
-        "Node paths: the sampled (`sampled: true`) subscriptions of the same node this path reads without being triggered by them (since v0.3.50, design issue 65). A route from a sampled input lands on the paths that read it and waits for the reader's next release: one period plus jitter for a timer path, the triggering input's worst gap for an input-triggered one (its `max_outage`, else its derived period plus jitter). A sampled subscription no path names is read by the node's timer paths that write no `reads:`; a timer path that writes one, even `reads: []`, reads only what it lists (since v0.3.63, rlm #46). It may also name a server (`srv:`) of the node whose request triggers no path: that request is latched and read the same way, a polled hop charged as a sampled read (register K51, since v0.3.67); a server whose request triggers a path routes into that path and is not read. A name that is neither is `reads-unknown`; a `buffer: queue` subscription named by two paths is `reads-queue-shared`. Refused on an event chain.",
+        "Node paths: the sampled (`sampled: true`) subscriptions of the same node this path reads without being triggered by them (since v0.3.50, design issue 65). A route from a sampled input lands on the paths that read it and waits for the reader's next release: one period plus jitter for a timer path, the triggering input's worst gap for an input-triggered one (its `max_outage`, else its derived period plus jitter). A sampled subscription no path names is read by the node's timer paths that write no `reads:`; a timer path that writes one, even `reads: []`, reads only what it lists (since v0.3.63, rlm #46). It may also name a server (`srv:`) of the node whose request triggers no path: that request is latched and read the same way, a polled hop charged as a sampled read (register K51, since v0.3.67); a server whose request triggers a path routes into that path and is not read. A name that is neither is `reads-unknown`; a `buffer: queue` subscription named by two paths is `reads-queue-shared`. Refused on an event chain. An entry may be a map, `{ ep, selects }` (since v0.3.68, register K56): a selector read.",
     ),
     live(
         "max_jitter",
@@ -1338,6 +1341,19 @@ pub const FIELDS: &[Field] = &[
         "segments",
         Context::Path,
         "Removed in phase 68 with `chains:` — a written route is a second copy of the graph.",
+    ),
+    // ── paths.<name>.reads[] ──
+    live(
+        "ep",
+        Context::ReadsEntry,
+        Kind::Fact,
+        "The read's name, as a plain `reads:` entry would write it.",
+    ),
+    live(
+        "selects",
+        Context::ReadsEntry,
+        Kind::Fact,
+        "Subscribers of the same node, sampled or not (since v0.3.68, register K56): the read decides which of their stored values the output is computed from, and carries none of its own content to the output. A route never passes from this read to the path's output; it is still read for everything else (which paths read it, the read wait, takes). No hop is added from a selected subscriber into the path: its content reaches the output through the paths it triggers. A name that is no subscriber of the node, or the entry itself, is `reads-selects-unknown`.",
     ),
     // ── trigger ──
     live(
@@ -3132,6 +3148,8 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Trigger, "event", "0.3.68"),
     (Context::TriggerEvent, "deadline_missed", "0.3.68"),
     (Context::TriggerEvent, "liveliness_lost", "0.3.68"),
+    (Context::ReadsEntry, "ep", "0.3.68"),
+    (Context::ReadsEntry, "selects", "0.3.68"),
     (Context::ArrivalCurve, "rate", "0.3.21"),
     (Context::Manifest, "independence", "0.3.13"),
     (Context::Hazard, "requirement", "0.3.13"),

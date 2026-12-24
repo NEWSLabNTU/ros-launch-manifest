@@ -68,6 +68,19 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   `TopicWiring`/`ServiceWiring` gain `visibility` and `closed`, plus
   `Closure`, `Locality`, `Localities` and `locality`.
 - **Conformance:** cases `k55-*`.
+- **A sampled read may select rather than carry** (K56, rlm #130,
+  autoware-contract system.emergency_stop). **Grammar addition; route
+  change.** A `reads:` entry may be `{ ep: <sampled sub>, selects:
+  [<subscriber>...] }`: the read decides which stored value of those
+  subscribers of the node the output is computed from, and carries none of
+  its own content to it. No route, earliest or latest, passes from it to the
+  path's output; it is still read for every other purpose, and no hop is
+  added from a selected subscriber. New rule `reads-selects-unknown` (a name
+  that is no subscriber of the node, or the entry itself). A contract
+  without the map form routes as before.
+- **API:** `PathDecl::selects`; the model's `PathContract::selector_reads`;
+  derive's `NodeView::paths_reading_content`.
+- **Conformance:** cases `k56-*`.
 
 ## v0.3.67 - 2026-12-24
 

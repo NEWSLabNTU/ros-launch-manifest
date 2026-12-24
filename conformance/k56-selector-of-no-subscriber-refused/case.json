@@ -1,0 +1,1 @@
+{ "register": "K56", "rules": ["reads-selects-unknown", "reads-unknown"], "expect": [{"rule": "reads-selects-unknown", "path": "nodes.gate.paths.forward_auto.reads"}] }

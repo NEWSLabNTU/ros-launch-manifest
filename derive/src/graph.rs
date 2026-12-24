@@ -126,7 +126,7 @@ pub(crate) fn build_global_graph(view: &ModelView) -> Graph<'_> {
                     &client.paths_producing(cli),
                     &client.paths_consuming(cli),
                     &handlers,
-                    &server.paths_reading(srv),
+                    &server.paths_reading_content(srv),
                 );
                 if !hops.request.is_empty() {
                     graph.edges.push(Edge {
@@ -317,7 +317,7 @@ pub(crate) fn subgraph_for_scope_path<'a>(
             // read its cache.
             let reading = if cached {
                 let mut r = n.paths_consuming(ep);
-                r.extend(n.paths_reading(ep));
+                r.extend(n.paths_reading_content(ep));
                 r.sort_unstable();
                 r.dedup();
                 r
@@ -447,7 +447,7 @@ fn build_path_graph_with(
         if reads && edge.is_state {
             let triggered = to.paths_consuming(&edge.sub_ep);
             for c in to
-                .paths_reading(&edge.sub_ep)
+                .paths_reading_content(&edge.sub_ep)
                 .into_iter()
                 .filter(|r| !triggered.contains(r))
             {

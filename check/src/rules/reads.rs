@@ -85,6 +85,43 @@ impl ValidationRule for ReadsUnknownRule {
     }
 }
 
+/// Register K56 (v0.3.68): a selector read's `selects` names subscribers of
+/// the same node, sampled or not, and never the entry itself.
+pub struct ReadsSelectsUnknownRule;
+
+impl ValidationRule for ReadsSelectsUnknownRule {
+    fn id(&self) -> &str {
+        "reads-selects-unknown"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (nname, node) in &manifest.nodes {
+            for (pname, path) in &node.paths {
+                for (entry, sel) in &path.selects {
+                    for s in sel {
+                        let why = if s == entry {
+                            "the entry itself: a read cannot select among its own values"
+                        } else if !node.subscribers.contains_key(s) {
+                            "no subscriber of the node"
+                        } else {
+                            continue;
+                        };
+                        ctx.error(
+                            self.id(),
+                            &format!("nodes.{nname}.paths.{pname}.reads"),
+                            format!(
+                                "path '{pname}' of node '{nname}' reads '{entry}' as a selector of \
+                                 '{s}', which is {why}. `selects` names subscribers of the same \
+                                 node whose stored values the read chooses among"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub struct ReadsQueueSharedRule;
 
 impl ValidationRule for ReadsQueueSharedRule {
@@ -248,6 +285,34 @@ mod tests {
             ),
             [("reads-unknown".into(), "nodes.op.paths.tick.reads".into())]
         );
+    }
+
+    /// Register K56: a selector names subscribers of the node, sampled or
+    /// not, never itself; the entry is still a read for `reads-unknown`.
+    #[test]
+    fn a_selector_names_subscribers_of_its_node() {
+        let sel = |what: &str| {
+            gate(
+                &format!("reads: [{{ ep: kin, selects: [{what}] }}],"),
+                "q: {}",
+            )
+        };
+        assert!(run(&sel("cmd"), &super::ReadsSelectsUnknownRule).is_empty());
+        assert!(run(&sel("cmd"), &super::ReadsUnknownRule).is_empty());
+        assert_eq!(
+            run(&sel("nope"), &super::ReadsSelectsUnknownRule),
+            [(
+                "reads-selects-unknown".into(),
+                "nodes.gate.paths.fwd.reads".into()
+            )]
+        );
+        assert_eq!(run(&sel("kin"), &super::ReadsSelectsUnknownRule).len(), 1);
+        let m = parse_manifest_str(&sel("cmd")).unwrap();
+        let fwd = &m.nodes["gate"].paths["fwd"];
+        assert_eq!(fwd.reads, ["kin"]);
+        assert_eq!(fwd.selects["kin"], ["cmd"]);
+        // A map entry needs a non-empty `selects`.
+        assert!(parse_manifest_str(&gate("reads: [{ ep: kin }],", "q: {}")).is_err());
     }
 
     #[test]

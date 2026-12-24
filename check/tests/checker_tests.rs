@@ -2652,8 +2652,8 @@ fn test_registry_has_no_placeholder_rules() {
     // `event-trigger-unknown` and `event-trigger-qos-unstated` (K54), and 44
     // with the five visibility rules: `export-violated`,
     // `external-not-exported`, `visibility-and-exports`, `closure-unknown`
-    // and `export-unused` (K55).
-    assert_eq!(ids.len(), 44, "registered rules: {ids:?}");
+    // and `export-unused` (K55). 45 with `reads-selects-unknown` (K56).
+    assert_eq!(ids.len(), 45, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();

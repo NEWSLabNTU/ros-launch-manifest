@@ -1,0 +1,22 @@
+# Register K56 (v0.3.68): a `reads:` entry may be a selector,
+# `{ ep, selects: [<subscriber>...] }`. The read chooses which stored value of
+# the selected subscribers the output is computed from, and carries none of its
+# own content to the output, so no route passes from it to the output.
+# The selected subscriber is a callback subscription that triggers another path
+# of the node, as Autoware's emergency command does: accepted.
+nodes:
+  gate:
+    sub:
+      auto_cmd: {}
+      emergency_cmd: {}
+      mrm_state: { sampled: true }
+    pub:
+      control_cmd: {}
+    paths:
+      forward_auto:
+        trigger: { input: [auto_cmd] }
+        reads: [{ ep: mrm_state, selects: [emergency_cmd] }]
+        output: [control_cmd]
+      forward_emergency:
+        trigger: { input: [emergency_cmd] }
+        output: [control_cmd]

@@ -3209,6 +3209,7 @@ second table.
 | 27 | `availability-unproven` (v0.3.48) | An `availability`: monitored at run time, not proven without a link loss model | Info |
 | 28 | `reads-unknown` (v0.3.50) | A path's `reads:` names no `sampled: true` subscriber of its node, nor (since v0.3.67, K51) a server of it whose request triggers no path | Error |
 | 29 | `reads-queue-shared` (v0.3.50) | A `buffer: queue` subscription read by two paths: the first read drains it | Error |
+| 29a | `reads-selects-unknown` (v0.3.68, K56) | A `reads: [{ ep, selects }]` entry whose `selects` names no subscriber of the node, or the entry itself | Error |
 | 30 | `sampled-triggering` (v0.3.50) | A `sampled: true` subscription that is also a path's trigger input: the triggered path is an ordinary triggering hop (v0.3.51), the cache's readers are sampled hops, and `sampled` does not break a loop through the triggered path | Warning |
 | 31 | `sampled-unread` (v0.3.50) | A `sampled: true` subscription that no path `reads:`, on a node with paths but no timer path: a route through it reaches no path | Warning |
 | 32 | `outages-unproven` (v0.3.55) | An `outages`: monitored at run time, not proven without a link outage-frequency model | Info |

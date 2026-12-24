@@ -4656,7 +4656,8 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
             _ => None,
         },
         timer_rate_unread,
-        reads: yaml_string_list(yaml, "reads", ctx)?,
+        reads: parse_reads(yaml, ctx)?.0,
+        selects: parse_reads(yaml, ctx)?.1,
         reads_stated: !yaml["reads"].is_badvalue(),
         route: parse_chain_route(yaml, ctx)?,
         in_mode: parse_in_mode(yaml, ctx)?,
@@ -5615,6 +5616,48 @@ fn yaml_scalar_list(arr: &[Yaml], key: &str, ctx: &str) -> Result<Vec<String>, P
         })
         .collect()
 }
+/// `reads:` of a node path: plain names, or (since v0.3.68, register K56) a
+/// map `{ ep: <name>, selects: [<subscriber>, ...] }` naming a selector
+/// read. Returns the names in order, and the selectors with what each
+/// selects among.
+type ReadsDecl = (Vec<String>, BTreeMap<String, Vec<String>>);
+fn parse_reads(doc: &Yaml, ctx: &str) -> Result<ReadsDecl, ParseError> {
+    let arr = match &doc["reads"] {
+        Yaml::Array(arr) if arr.iter().any(|e| e.as_hash().is_some()) => arr,
+        _ => return Ok((yaml_string_list(doc, "reads", ctx)?, BTreeMap::new())),
+    };
+    let mut names = Vec::new();
+    let mut selects = BTreeMap::new();
+    for (i, e) in arr.iter().enumerate() {
+        if e.as_hash().is_none() {
+            names.extend(yaml_scalar_list(std::slice::from_ref(e), "reads", ctx)?);
+            continue;
+        }
+        let at = format_path(ctx, &format!("reads[{i}]"));
+        reject_unknown_keys(e, &at, Context::ReadsEntry)?;
+        let ep = yaml_string(e, "ep", &at)?.ok_or_else(|| {
+            field_err(
+                &at,
+                "ep",
+                "a `reads:` entry written as a map names its sampled input in `ep:`",
+            )
+        })?;
+        let sel = yaml_string_list(e, "selects", &at)?;
+        if sel.is_empty() {
+            return Err(field_err(
+                &at,
+                "selects",
+                "a `reads:` entry written as a map states what the read `selects` among, a \
+                 non-empty list of the node's subscribers; a read that carries its content is \
+                 a plain name",
+            ));
+        }
+        names.push(ep.clone());
+        selects.insert(ep, sel);
+    }
+    Ok((names, selects))
+}
+
 fn yaml_string_list(doc: &Yaml, key: &str, ctx: &str) -> Result<Vec<String>, ParseError> {
     match &doc[key] {
         Yaml::BadValue | Yaml::Null => Ok(vec![]),

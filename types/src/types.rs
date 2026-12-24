@@ -2430,6 +2430,15 @@ pub struct PathDecl {
     /// names is read by the node's timer paths, as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<String>,
+    /// The `reads:` entries that are selectors (since v0.3.68, register
+    /// K56), keyed by the entry, with the subscribers of the node each
+    /// selects among: a selector decides which stored input the output is
+    /// computed from and carries none of its own content to the output, so a
+    /// route never passes from it to the path's output. It is still read for
+    /// every other purpose ([`crate::NodeDecl::paths_reading`], the read
+    /// wait, takes).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub selects: BTreeMap<String, Vec<String>>,
     /// `reads:` is written, even empty (since v0.3.63, rlm #46): the path
     /// reads exactly [`Self::reads`], so a timer path with `reads: []` is
     /// not one of the default readers of an unnamed sampled subscription.

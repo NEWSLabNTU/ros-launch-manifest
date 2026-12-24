@@ -45,6 +45,9 @@ pub(crate) struct PathFacts {
     /// Endpoint refs of the sampled subscriptions the path reads (design
     /// issue 65).
     pub reads: Vec<String>,
+    /// The entries of `reads` that are selectors (register K56): read, but
+    /// carrying no content to the output, so no route passes through them.
+    pub selector_reads: Vec<String>,
     /// `reads:` written, even empty (rlm #46): not a default reader.
     pub reads_stated: bool,
     /// The path states `sync:`: it waits for a matched set of its inputs,
@@ -155,6 +158,21 @@ impl NodeView {
         } else {
             named
         }
+    }
+
+    /// [`Self::paths_reading`] without the paths whose read of `ep_ref` is a
+    /// selector (register K56): the readers a route may pass through, since
+    /// a selector carries none of its own content to the output.
+    pub fn paths_reading_content(&self, ep_ref: &str) -> Vec<&str> {
+        self.paths_reading(ep_ref)
+            .into_iter()
+            .filter(|n| {
+                !self.paths[*n]
+                    .selector_reads
+                    .iter()
+                    .any(|r| endpoint_matches(r, &self.fqn, ep_ref))
+            })
+            .collect()
     }
 
     /// Names of the timer paths: the ones that read an input the node
@@ -402,6 +420,7 @@ fn path_facts(name: &str, pc: &PathContract) -> PathFacts {
         timer_jitter_ms: pc.timer_jitter_ms,
         miss: pc.miss.clone(),
         reads: pc.reads.clone(),
+        selector_reads: pc.selector_reads.clone(),
         reads_stated: pc.reads_stated,
         sync: pc.sync.is_some(),
     }
