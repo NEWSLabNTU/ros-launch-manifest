@@ -145,6 +145,19 @@ scope. Unknown is never treated as closed.
 | `closure-unknown` | warning | a non-public topic's `closed` is unknown; names the nodes that make it so |
 | `export-unused` | info | an exported topic no endpoint outside the scope uses, in any configured root (static graph only; decision 2) |
 
+## One judgment, per file and merged
+
+`types::visibility::findings_merged` is the one judgment of the five rules,
+over a `MergedView`: the scope tree (each scope's include path, namespace,
+`exports:`, unresolved names and nodes with unstated endpoints) and every
+declaration and endpoint with the scope that holds it. The checker builds the
+view from one contract file (`view_of`) and calls it. A realizer that merges
+a launch tree builds the view from the merged tree, where a closed scope in
+one file can have endpoints from other files under it or beside it, and calls
+the same function, and fills the model's `visibility` and `closed` from
+`wiring_facts` over the same view. A realizer never re-implements a rule or
+the closure test (rlm #133).
+
 ## Locality, derived once
 
 This crate provides `locality(model, placement, grouping) -> per topic`, where

@@ -120,6 +120,13 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 - **The lock premises are not vacuous**: `Check.LockExample` is a run in
   which a callback waits for another's section, meeting `Obeys` with its lock
   rules and `Runs` for the core the check builds.
+- **API: visibility over a merged launch tree** (rlm #133).
+  `types::visibility::findings_merged` judges a `MergedView` (`ScopeNode`,
+  `NameDecl`, `NameUse`; a scope may list `unstated_endpoints`), and
+  `findings` is now `findings_merged(&view_of(m))`, with the same answers.
+  `wiring_facts` gives each name's `visibility` and `closed`
+  (`ClosureFact`, which converts into the model's `Closure`), so a realizer
+  merging a tree calls rlm instead of re-implementing the rules.
 
 ## v0.3.67 - 2026-12-24
 

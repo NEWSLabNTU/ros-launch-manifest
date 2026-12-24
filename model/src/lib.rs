@@ -1104,6 +1104,18 @@ impl Closure {
     }
 }
 
+/// A realizer fills `closed` from `types::visibility::wiring_facts` (rlm
+/// #133), never from a closure test of its own.
+impl From<ros_launch_manifest_types::visibility::ClosureFact> for Closure {
+    fn from(f: ros_launch_manifest_types::visibility::ClosureFact) -> Self {
+        use ros_launch_manifest_types::visibility::ClosureFact;
+        match f {
+            ClosureFact::Known(b) => Closure::Known(b),
+            ClosureFact::Unknown(unknown_endpoints) => Closure::Unknown { unknown_endpoints },
+        }
+    }
+}
+
 /// Service/action wiring: type + server/client endpoint refs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ServiceWiring {
