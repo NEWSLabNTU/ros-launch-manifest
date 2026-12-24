@@ -1236,6 +1236,14 @@ pub struct LinkContract {
     /// when the target measured none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured_max_ms: Option<f64>,
+    /// The most the resolve target's clock and the clock at the far end of
+    /// the link can differ, ms (`measured.<target>.clock_offset.<link>` in
+    /// its platform file, rlm #108): ε. With it a take across the link is
+    /// on time within `max_latency - ε`, late past `max_latency + ε`, and
+    /// undecided between. Absent when the target states none: the clocks
+    /// are then not known to agree beyond `synced`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<f64>,
     /// At most `max` lost in any `window` consecutive messages across the
     /// link (contract `links.<l>.loss`, since v0.3.48): a fact a `lossless`
     /// topic is checked against.
@@ -2891,6 +2899,31 @@ mod order_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// play_launch #99: a link's ε rides on the model, and a link without
+    /// one serializes as before.
+    #[test]
+    fn a_link_carries_its_clock_offset() {
+        let with = LinkContract {
+            max_transport_ms: 5.0,
+            synced: true,
+            clock_offset_ms: Some(1.0),
+            ..Default::default()
+        };
+        let text = serde_yaml_ng::to_string(&with).unwrap();
+        assert!(text.contains("clock_offset_ms: 1.0"), "{text}");
+        let back: LinkContract = serde_yaml_ng::from_str(&text).unwrap();
+        assert_eq!(back, with);
+        let without = LinkContract {
+            clock_offset_ms: None,
+            ..with
+        };
+        let text = serde_yaml_ng::to_string(&without).unwrap();
+        assert!(!text.contains("clock_offset"), "{text}");
+        let old: LinkContract =
+            serde_yaml_ng::from_str("max_transport_ms: 5.0\nsynced: true\n").unwrap();
+        assert_eq!(old.clock_offset_ms, None);
+    }
 
     /// Phase 63 W6 (v0.3.0): the tier aliases are gone, and a model saved
     /// before the Duration migration still loads, its legacy keys read as

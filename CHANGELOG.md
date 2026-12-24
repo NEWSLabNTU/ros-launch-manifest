@@ -6,6 +6,15 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## Unreleased
+
+- **The model carries a link's clock offset** (play_launch #99).
+  `LinkContract::clock_offset_ms` is the resolve target's ε for the link
+  (`measured.<target>.clock_offset.<link>`), so a realizer judging
+  `max_latency` from the model alone applies the same three-way reading the
+  conformance traces do. Additive: absent reads as before, and an older
+  reader ignores it.
+
 ## v0.3.66 - 2026-12-24
 
 GRAMMAR_VERSION moves to 0.3.66 and the workspace version to 0.39.0, for the
