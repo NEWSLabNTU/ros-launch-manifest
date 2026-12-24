@@ -82,7 +82,12 @@ pub struct Measured {
     pub links: BTreeMap<String, Observed>,
     /// `<node>/<path>` -> the timer path's release jitter.
     pub timers: BTreeMap<String, ObservedJitter>,
-    /// `<node>/<path>` -> take-to-publish response time.
+    /// `<node>/<path>` -> take-to-publish response time (register K53): from
+    /// the callback's start (a timer path's: the tick's callback starting,
+    /// not its nominal release) to its publish, over the callbacks that
+    /// publish. With several outputs, `max` is the latest publish and `min`
+    /// the earliest, so `max - min` bounds every output's spread. Not the
+    /// callback's whole run time: that is a CPU budget's figure.
     pub paths: BTreeMap<String, Observed>,
     /// `<node>/<subscriber>` -> data age at the take.
     pub ages: BTreeMap<String, Observed>,

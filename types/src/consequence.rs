@@ -226,14 +226,17 @@ pub fn read_wait_ms(reader: ReaderRelease) -> Option<f64> {
     }
 }
 
-/// How much a path's time from release to publish varies (register K53): its
-/// largest minus its smallest. `max_ms` is the target's measured maximum
+/// How much a path's time from its callback's start to its publish varies
+/// (register K53), over the callbacks that publish: its largest minus its
+/// smallest (`measured.paths`, which is defined that way). `max_ms` is the target's measured maximum
 /// where measured, else the path's `max_latency` (a healthy run meets it);
 /// `min_ms` the measured minimum, else the contract's `min_latency`, else 0,
 /// which a response is never below. `None` when no maximum is known: an
 /// unknown spread is unverified, never 0 (2.3 rule 3). A spread measured from
-/// release also holds the start delay that the release jitter already
-/// charges; counting it twice is loose, never unsound.
+/// the nominal release instead also holds the start delay that the release
+/// jitter already charges; counting it twice is loose, never unsound. One
+/// measured over the callback's whole run time is NOT a bound: it can stay 0
+/// while the publish instant moves by the run time.
 pub fn response_spread_ms(max_ms: Option<f64>, min_ms: Option<f64>) -> Option<f64> {
     let max = max_ms?;
     Some((max - min_ms.unwrap_or(0.0)).max(0.0))

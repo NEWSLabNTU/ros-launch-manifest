@@ -11,7 +11,10 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 - **A `min_rate` gap bound charges the publishing path's response spread**
   (K53, rlm #127, play_launch #185). **Semantics change.** Two publishes of a
   healthy timer are at most `1/f + J + spread` apart: the release jitter J,
-  plus how much the time from release to publish varies. The `min_rate`
+  plus how much the time from the callback's start to its publish varies,
+  over the callbacks that publish (`measured.paths` is defined that way:
+  with several outputs, the latest publish for `max` and the earliest for
+  `min`; never the callback's whole run time). The `min_rate`
   tolerance (K9, K13) and the outage nominal gap (K39) now add the spread:
   `measured.paths` max minus min, else the path's `max_latency` over a floor
   of 0, else the bound is unverified, never judged with a spread of 0. A
