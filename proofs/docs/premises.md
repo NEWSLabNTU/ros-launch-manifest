@@ -50,13 +50,24 @@ Every field is a premise. A field that is `none` counts as broken.
 | `budgeted` | core | `budget` | a budget (a server, or real-time throttling) holds a task back |
 | `suspends` | core | `suspension` | a job waits mid-run |
 | `locks` | core | `lock` | tasks share a lock the levels do not account for |
-| `tail` | core | `tail` | a pass does work of its own after its callbacks |
+| `tail` | core | `tail` | a pass does work of its own after its callbacks. With each level's tail cost stated (`answerTail`, format 2's `tail_cost`), the tail is charged to every job of its level instead, and the core is judged; a level where a task's threshold is above its level is still refused |
 | `slot` | level | `queue` | which tasks share a queue; unstated, a level with two or more tasks is refused |
 | `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period |
 | `waits` | level | (switches to the pass count) | a job can wait one more pass of its level; `Rta/Passes.lean` bounds such a level by counting passes |
 
 A period of 0, a threshold less urgent than its level, or tasks of one slot
 that differ in level or rank are refused as `invalid`.
+
+## Premises of a charged tail (`Check/Tail.lean`)
+
+Read only when a tail is stated with its cost. Nothing proves them.
+
+- A tail runs on the worker of its pass, right after that pass's last
+  callback, and the worker takes no job of its own level before it is done.
+- While it runs, the worker holds the level the job before it held.
+- A tail of level `l` costs at most its stated cost, kernel overheads included.
+- A pass that ran no callback has no tail: work the executor does when it wakes
+  with nothing to run is a task of its own.
 
 ## Premises nothing reads
 

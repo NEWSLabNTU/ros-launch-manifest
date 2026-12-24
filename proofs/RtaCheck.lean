@@ -1,12 +1,14 @@
 import Lean.Data.Json
 import RlmProofs.Check.Response
+import RlmProofs.Check.Tail
 
 /-!
 # `lake exe rta-check`
 
-Reads cases in the format of `docs/rta-check-format.md` (version 1), one per
-line on standard input, and prints one line per claim with the answer of
-`RlmProofs.Check.answer` (or `answerAll`). It adds no logic of its own: it
+Reads cases in the format of `docs/rta-check-format.md` (versions 1 and 2), one
+per line on standard input, and prints one line per claim with the answer of
+`RlmProofs.Check.answerTail` (or `answerAllTail`), which are `answer` and
+`answerAll` when no tail cost is stated. It adds no logic of its own: it
 decodes, calls the checker, and prints. A case that does not decode prints one
 `error` line and its claims are not checked. The exit status is 0 when every
 case decoded, whatever the answers, and 1 otherwise.
@@ -86,8 +88,24 @@ def check (line : String) : Decode (Json × Array Json) := do
     | .error e => throw s!"not JSON: {e}"
   let id ← field j "" "id"
   let fmt ← nat j "" "format"
-  unless fmt == 1 do throw s!"format: {fmt} is not a format this checker knows"
+  unless fmt == 1 || fmt == 2 do throw s!"format: {fmt} is not a format this checker knows"
   let facts ← field j "" "facts"
+  -- Format 2 (rlm #123): `facts.tail_cost`, each level's tail cost. A level
+  -- it does not list costs 0. Format 1 has no such field, so one that names
+  -- it is refused rather than read as format 2.
+  let tc ← match facts.getObjVal? "tail_cost" with
+    | .error _ | .ok .null => pure none
+    | .ok v => do
+      unless fmt == 2 do throw "facts.tail_cost: format 1 has no tail cost; state format 2"
+      let .ok a := v.getArr? | throw "facts.tail_cost: not a list"
+      let mut out : Array (Nat × Nat) := #[]
+      for h : x in [0:a.size] do
+        let p := s!"facts.tail_cost[{x}]."
+        let l ← nat a[x] p "level"
+        if out.any (·.1 == l) then throw s!"{p}level: level {l} already has a tail cost"
+        out := out.push (l, ← nat a[x] p "cost")
+      let costs := out
+      pure (some fun (l : Nat) => ((costs.find? (·.1 == l)).map (·.2)).getD 0)
   let .ok ts := (← field facts "facts." "tasks").getArr? | throw "facts.tasks: not a list"
   let mut tasks := #[]
   for h : m in [0:ts.size] do
@@ -133,9 +151,9 @@ def check (line : String) : Decode (Json × Array Json) := do
         throw s!"claims: answerAll needs a claim for every task, and task {m} has none"
     let w (i : Fin n) : Found := ((byTask i).map (·.2.2)).getD ⟨0, 0, [], []⟩
     let r (i : Fin n) : Nat := ((byTask i).map (·.2.1)).getD 0
-    pure (id, claims.map fun (i, _, _) => line i (answerAll f w origin r i))
+    pure (id, claims.map fun (i, _, _) => line i (answerAllTail f tc w origin r i))
   else
-    pure (id, claims.map fun (i, r, w) => line i (answer f i w origin r))
+    pure (id, claims.map fun (i, r, w) => line i (answerTail f tc i w origin r))
 
 end RtaCheck
 

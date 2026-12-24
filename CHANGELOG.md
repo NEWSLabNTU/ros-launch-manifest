@@ -8,6 +8,20 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.67 (unreleased)
 
+- **The response check judges a core whose passes do work after their
+  callbacks, when that work's cost is stated** (rlm #123). `answerTail` and
+  `answerAllTail` (`Check/Tail.lean`) charge each level's tail cost to every
+  job of the level and check the charged core; `answerTail_sound` and
+  `answerAllTail_sound` say what `bounded` then means. The new premises: a tail
+  runs on its pass's worker right after the pass's last callback, at the level
+  that job held, within its stated cost, and a pass that ran no callback has
+  none. A tail with no stated cost, or on a level where a task's threshold is
+  above its level, is still `unanalysable tail`.
+- **`rta-check` format 2**: `facts.tail_cost`, each level's tail cost. Every
+  format 1 case answers as before, and a format 1 case that names `tail_cost`
+  is a decode error. Seven golden cases and two decode errors are added.
+  nano-ros's Rust port (`nros_orchestration_ir::rta_check`, format 1) reads
+  format 1 only until it ports `answerTail`.
 - **What a client's timeout means at run time** (K52, play_launch #139;
   nros 241's ruling). `cli.<e>.timeout` and `on_timeout` gain a run-time
   definition in contract-semantics.md 4.3, and a trace kind,

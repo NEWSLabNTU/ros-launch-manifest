@@ -4,3 +4,13 @@
 {"error":"claims[0].task: 3 is not < 2","id":"bad"}
 {"answer":{"unanalysable":"queue"},"id":"noslot","task":1}
 {"error":"claims[2].task: task 1 already has a claim","id":"dup"}
+{"answer":{"unanalysable":"tail"},"id":"tail-no-cost","task":1}
+{"answer":"bounded","id":"tail-charged-bounded","task":1}
+{"answer":"not_shown","id":"tail-charged-breaks-bound","task":1}
+{"answer":"bounded","id":"tail-zero-is-no-tail","task":1}
+{"answer":"bounded","id":"tail-charged-level-0","task":0}
+{"answer":{"unanalysable":"tail"},"id":"tail-level-held-above","task":1}
+{"answer":"bounded","id":"tail-all-charged","task":0}
+{"answer":"bounded","id":"tail-all-charged","task":1}
+{"error":"facts.tail_cost: format 1 has no tail cost; state format 2","id":"tail-cost-in-format-1"}
+{"error":"facts.tail_cost[1].level: level 1 already has a tail cost","id":"tail-cost-level-twice"}

@@ -21,7 +21,8 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 
 **What makes a callback unanalysable**
 * anywhere on its core: a budget (a server), a callback that waits mid-run, a
-  lock inside the RMW library, work after a pass;
+  lock inside the RMW library, work after a pass (unless its cost is stated:
+  `Check/Tail.lean` charges it to the jobs before it);
 * on its own level only: tasks that may share a queue, where which do is not
   stated (`CoreFacts.slot`, nano-ros #7564), or tasks stated to share one that
   differ in level or rank;
