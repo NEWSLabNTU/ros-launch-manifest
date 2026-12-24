@@ -679,6 +679,7 @@ fn parse_manifest_yaml(doc: &Yaml, ctx: &str) -> Result<Manifest, ParseError> {
         modes: parse_modes(doc, ctx)?,
         independence: parse_independence(doc, ctx)?,
         acknowledged: parse_acknowledged(doc, ctx)?,
+        exports: parse_exports(doc, ctx)?,
     };
     check_qos_args(&manifest, ctx)?;
     Ok(manifest)
@@ -2192,6 +2193,79 @@ fn parse_commands(
 
 /// `independence:` at a manifest's top (v0.3.13): a list of
 /// `{ of: [...], not_sharing: [...] }`.
+/// `exports:` on a manifest scope (since v0.3.68, register K55,
+/// `docs/design/visibility-and-exports.md`): `{ out, in, services: { server,
+/// client }, actions: { server, client } }`, each a list of names relative
+/// to the scope's namespace. Present, even empty, the scope is closed.
+fn parse_exports(doc: &Yaml, ctx: &str) -> Result<Option<ExportsDecl>, ParseError> {
+    let section = &doc["exports"];
+    match section {
+        Yaml::BadValue => return Ok(None),
+        Yaml::Hash(_) => {}
+        Yaml::Null => {
+            return Err(field_err(
+                ctx,
+                "exports",
+                "an empty `exports:` closes the scope with nothing exported: write                  `exports: {}` to say so, or delete the key to leave the scope open",
+            ));
+        }
+        other => {
+            return Err(type_err(
+                ctx,
+                "exports",
+                "a mapping `{ out: [..], in: [..], services: {..}, actions: {..} }`",
+                other,
+            ));
+        }
+    }
+    let ectx = format_path(ctx, "exports");
+    reject_unknown_keys(section, &ectx, Context::Exports)?;
+    let sides = |key: &str| -> Result<ExportSides, ParseError> {
+        let y = &section[key];
+        match y {
+            Yaml::BadValue | Yaml::Null => Ok(ExportSides::default()),
+            Yaml::Hash(_) => {
+                let sctx = format_path(&ectx, key);
+                reject_unknown_keys(y, &sctx, Context::ExportSides)?;
+                Ok(ExportSides {
+                    server: yaml_string_list(y, "server", &sctx)?,
+                    client: yaml_string_list(y, "client", &sctx)?,
+                })
+            }
+            other => Err(type_err(
+                &ectx,
+                key,
+                "a mapping `{ server: [..], client: [..] }`",
+                other,
+            )),
+        }
+    };
+    Ok(Some(ExportsDecl {
+        out: yaml_string_list(section, "out", &ectx)?,
+        inbound: yaml_string_list(section, "in", &ectx)?,
+        services: sides("services")?,
+        actions: sides("actions")?,
+    }))
+}
+
+/// `topics.<t>.visibility` (since v0.3.68): `private | public`.
+fn parse_visibility(yaml: &Yaml, ctx: &str) -> Result<Option<Visibility>, ParseError> {
+    match yaml_string(yaml, "visibility", ctx)?.as_deref() {
+        None => Ok(None),
+        Some("private") => Ok(Some(Visibility::Private)),
+        Some("public") => Ok(Some(Visibility::Public)),
+        Some(other) => Err(field_err(
+            ctx,
+            "visibility",
+            &format!(
+                "`visibility: {other}` is not a visibility: `private` (no consumer outside \
+                 the declaring scope) or `public` (the default). There is no tree-wide \
+                 level: give the tree's root scope an `exports:` block instead"
+            ),
+        )),
+    }
+}
+
 fn parse_independence(doc: &Yaml, ctx: &str) -> Result<Vec<IndependenceDecl>, ParseError> {
     let section = &doc["independence"];
     let items = match section {
@@ -4102,6 +4176,7 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
             on_silence: None,
             source_latency: None,
             e2e: None,
+            visibility: None,
         });
     }
     let (external, on_silence, source_latency) = parse_topic_external(yaml, ctx)?;
@@ -4120,6 +4195,7 @@ fn parse_topic_decl(yaml: &Yaml, ctx: &str) -> Result<TopicDecl, ParseError> {
         on_silence,
         source_latency,
         e2e: parse_topic_e2e(yaml, ctx)?,
+        visibility: parse_visibility(yaml, ctx)?,
     })
 }
 
@@ -7238,6 +7314,31 @@ links:
         let eff = QosDecl::effective(None, None);
         assert_eq!(eff.reliability, None);
         assert_eq!(eff.durability, None);
+    }
+
+    /// v0.3.68 (register K55): a scope's `exports:` and a topic's
+    /// `visibility` parse, on the root and on an inline include; an unknown
+    /// visibility and an unknown export key are refused.
+    #[test]
+    fn exports_and_visibility_parse() {
+        let m = parse_manifest_str(
+            "exports:\n  out: [objects]\n  in: [enable]\n  services: { server: [reset] }\n\
+             includes:\n  inner:\n    exports: {}\n    topics:\n      t: { type: T, visibility: private }\n",
+        )
+        .unwrap();
+        let e = m.exports.as_ref().unwrap();
+        assert_eq!(e.out, ["objects"]);
+        assert_eq!(e.inbound, ["enable"]);
+        assert_eq!(e.services.server, ["reset"]);
+        let inner = m.includes["inner"].inline().unwrap();
+        assert_eq!(inner.exports, Some(ExportsDecl::default()));
+        assert_eq!(inner.topics["t"].visibility, Some(Visibility::Private));
+        let err = parse_manifest_str("topics:\n  t: { type: T, visibility: internal }\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no tree-wide"), "{err}");
+        assert!(parse_manifest_str("exports: { outt: [a] }\n").is_err());
+        assert!(parse_manifest_str("exports:\n").is_err());
     }
 
     /// v0.3.15: the `external_topics:` section is refused, naming where

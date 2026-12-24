@@ -1,6 +1,6 @@
 # Visibility: which consumers a topic may have
 
-Status: **draft** (2026-11-09). Proposes grammar for v0.4. Realizer
+Status: **shipped in v0.3.68** (drafted 2026-11-09 for v0.4; register K55). Realizer
 companions: nano-ros RFC-0125 (`docs/design/0125-topic-visibility-and-locality.md`,
 the board realizer) and play_launch `docs/design/topic-visibility-linux.md`
 (the Linux realizer).

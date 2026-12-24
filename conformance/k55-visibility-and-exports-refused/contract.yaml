@@ -1,0 +1,12 @@
+# Register K55 (v0.3.68): which consumers a topic may have. A scope with
+# `exports:` is closed: a topic declared inside it may be used from outside
+# only as exported, by direction (`out`: read from outside, `in`: written
+# from outside). `visibility: private` is the one-topic form.
+# A topic of a closed scope also states `visibility`: two forms for one
+# fact.
+exports: {}
+nodes:
+  p: { pub: [t] }
+  s: { sub: [t] }
+topics:
+  t: { type: T, pub: [p/t], sub: [s/t], visibility: private }

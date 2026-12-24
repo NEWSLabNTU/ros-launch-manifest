@@ -309,6 +309,7 @@ mod tests {
                 msg_type: s("sensor_msgs/msg/Imu"),
                 publishers: vec![s("/sensing/imu/imu_driver/data")],
                 subscribers: vec![s("/localization/ekf/imu")],
+                ..Default::default()
             },
         );
         m
@@ -456,6 +457,7 @@ mod tests {
                 msg_type: s("sensor_msgs/msg/Imu"),
                 publishers: vec![s("/sensing/imu/relay/out")],
                 subscribers: vec![s("/localization/ekf/imu")],
+                ..Default::default()
             },
         );
         let ages = publish_ages(&m);

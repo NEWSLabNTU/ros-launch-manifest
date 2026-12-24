@@ -1,0 +1,1 @@
+{ "register": "K55", "rules": ["export-violated", "external-not-exported", "visibility-and-exports", "closure-unknown", "export-unused"], "expect": [{"rule": "visibility-and-exports", "path": "topics.t.visibility"}] }

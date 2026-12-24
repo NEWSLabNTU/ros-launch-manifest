@@ -129,6 +129,7 @@ impl Model {
                 msg_type: s("t"),
                 publishers: pubs.iter().map(|p| s(p)).collect(),
                 subscribers: subs.iter().map(|p| s(p)).collect(),
+                ..Default::default()
             },
         );
         self
@@ -198,6 +199,7 @@ impl Model {
                 srv_type: s("t"),
                 server: servers.iter().map(|e| s(e)).collect(),
                 client: clients.iter().map(|e| s(e)).collect(),
+                ..Default::default()
             },
         );
         self

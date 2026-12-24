@@ -25,6 +25,7 @@ pub mod subst;
 pub mod transport;
 pub mod types;
 pub mod values;
+pub mod visibility;
 
 pub use bound::{
     BOUND_KEYS, Bound, BoundKey, BoundKind, Form, Limit, OptBound, ParamBinding, Quantity,

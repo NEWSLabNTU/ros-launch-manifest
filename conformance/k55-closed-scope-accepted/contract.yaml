@@ -1,0 +1,25 @@
+# Register K55 (v0.3.68): which consumers a topic may have. A scope with
+# `exports:` is closed: a topic declared inside it may be used from outside
+# only as exported, by direction (`out`: read from outside, `in`: written
+# from outside). `visibility: private` is the one-topic form.
+# Perception keeps its debug topic inside and exports its objects, which
+# fusion outside reads; the private topic of planning has both ends inside.
+includes:
+  perception:
+    exports: { out: [objects] }
+    nodes:
+      detector: { pub: [objects, debug] }
+      viewer: { sub: [debug] }
+    topics:
+      objects: { type: T, pub: [detector/objects] }
+      debug: { type: T, pub: [detector/debug], sub: [viewer/debug] }
+  planning:
+    nodes:
+      a: { pub: [plan] }
+      b: { sub: [plan] }
+    topics:
+      plan: { type: T, pub: [a/plan], sub: [b/plan], visibility: private }
+nodes:
+  fusion: { sub: [objects] }
+topics:
+  perception/objects: { type: T, sub: [fusion/objects] }

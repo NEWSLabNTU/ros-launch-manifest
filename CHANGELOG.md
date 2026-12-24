@@ -48,6 +48,26 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   `NodeDecl::reaction_facts_in`; `ReactionFacts` gains `deadline_ms`,
   `lease_ms`, `covers_late` and `covers_omission`, and derives `Default`.
 - **Conformance:** cases `k54-*`.
+- **Which consumers a topic may have** (K55,
+  `docs/design/visibility-and-exports.md`, nano-ros RFC-0125). **Grammar
+  addition.** A scope (a contract's root or an inline include) with
+  `exports: { out, in, services: { server, client }, actions: { server,
+  client } }` is closed: what is declared inside may be used from outside
+  only as exported, by direction. `topics.<t>.visibility: private | public`
+  is the one-topic form. New rules: `export-violated`,
+  `external-not-exported` and `visibility-and-exports` (errors),
+  `closure-unknown` (warning) and `export-unused` (info). The model carries
+  `visibility` (the widest scope) and `closed` (`true`, `false` or
+  `{ unknown_endpoints }`) per topic, service and action, both absent on an
+  older model, and `model::locality` derives `local`, `host`,
+  `bounded(<scope>)` or `open` from them, placement and a realizer's
+  grouping. An unannotated contract means what it meant.
+- **API:** `Manifest::exports`, `ExportsDecl`, `ExportSides`,
+  `TopicDecl::visibility`, `Visibility`, the module `types::visibility`
+  (`findings`, `scopes`, `resolve_name`); in the model,
+  `TopicWiring`/`ServiceWiring` gain `visibility` and `closed`, plus
+  `Closure`, `Locality`, `Localities` and `locality`.
+- **Conformance:** cases `k55-*`.
 
 ## v0.3.67 - 2026-12-24
 

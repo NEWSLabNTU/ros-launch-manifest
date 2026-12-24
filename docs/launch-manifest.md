@@ -3215,6 +3215,9 @@ second table.
 | 33 | `outage-zero` (v0.3.65) | A `max_outage` of zero on a topic this contract's publishers promise to send, in a contract with no `modes:`: two samples are always some time apart, so no run can meet it | Error |
 | 34 | `outage-below-take-period` (v0.3.67) | A `max_outage` on a sampled subscription below the shortest longest-gap its timer readers allow, 1 / Σ(1/P_i), where every take is a reader's: no run can meet it. One reader whose stated jitter could stretch a gap past it is a warning, `outage-within-take-jitter`. The data's age at use is `max_publish_age` | Error |
 | 35 | `event-trigger-unknown`, `event-trigger-qos-unstated` (v0.3.68) | A `trigger: { event }` names an endpoint that is no subscriber of the node, or a subscriber with no matching QoS key on itself or its topic (`qos.deadline` for `deadline_missed`, `qos.lease_duration` for `liveliness_lost`): the event never fires, so the path never runs (K54) | Error |
+| 36 | `export-violated`, `external-not-exported`, `visibility-and-exports` (v0.3.68) | An endpoint outside a closed scope uses a topic, service or action the scope does not export on that side, or uses a private topic from outside its scope; an `external:` side a closed scope around it does not export; a topic with both `visibility` and its scope's `exports:` | Error |
+| 37 | `closure-unknown` (v0.3.68) | A non-public name in a scope with an unresolved name: its closure is unknown, treated as open | Warning |
+| 38 | `export-unused` (v0.3.68) | An include's export naming nothing declared in it, or used by nothing outside it in this contract | Info |
 | 21 | `link-unsourced` (v0.3.4) | A link (`links:`) whose `max_transport` states no `source:`: a best-effort transport has no derivable worst case, so its number is evidence only with the measurement it came from | Warning |
 
 The cross-scope rules run in the consumer's merge layer

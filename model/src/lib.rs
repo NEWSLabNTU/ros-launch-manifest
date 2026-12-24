@@ -21,7 +21,10 @@
 use indexmap::IndexMap;
 use std::collections::BTreeMap;
 
+pub mod locality;
 pub mod system_config;
+
+pub use locality::{Localities, Locality, locality};
 
 use serde::{Deserialize, Serialize};
 
@@ -1071,6 +1074,34 @@ pub struct TopicWiring {
     pub publishers: Vec<String>,
     #[serde(rename = "sub", default, skip_serializing_if = "Vec::is_empty")]
     pub subscribers: Vec<String>,
+    /// The widest scope that may hold an endpoint of this topic (since
+    /// v0.3.68, register K55): a scope id of [`Structure::scopes`], from the
+    /// contract's `visibility: private` or a closed scope's `exports:`.
+    /// Absent: public.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    /// Whether every endpoint the model knows lies inside
+    /// [`Self::visibility`]'s scope. Absent on a public topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<Closure>,
+}
+
+/// [`TopicWiring::closed`] (since v0.3.68): `true`, `false`, or unknown with
+/// the nodes that make it so (`{ unknown_endpoints: [<node>...] }`): a node
+/// whose endpoints are not fully stated, or a name computed at run time.
+/// Unknown is never treated as closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Closure {
+    Known(bool),
+    Unknown { unknown_endpoints: Vec<String> },
+}
+
+impl Closure {
+    /// Closed, as far as the model can say.
+    pub fn is_closed(&self) -> bool {
+        matches!(self, Closure::Known(true))
+    }
 }
 
 /// Service/action wiring: type + server/client endpoint refs.
@@ -1082,6 +1113,12 @@ pub struct ServiceWiring {
     pub server: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub client: Vec<String>,
+    /// As [`TopicWiring::visibility`] (since v0.3.68).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    /// As [`TopicWiring::closed`] (since v0.3.68).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<Closure>,
 }
 
 // ---------------------------------------------------------------------------

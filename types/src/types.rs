@@ -90,6 +90,12 @@ pub struct Manifest {
     /// error, and warns on one that matches nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub acknowledged: Vec<AckDecl>,
+    /// `exports:` (since v0.3.68, register K55,
+    /// `docs/design/visibility-and-exports.md`): this scope is CLOSED, and a
+    /// topic, service or action declared inside it may be used from outside
+    /// only as listed here. `None`: the scope is open and restricts nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exports: Option<ExportsDecl>,
     /// `let:` (play_launch phase 94): names for values, stated once and read
     /// as `$(let <name>)`, in the order written. Root only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2047,6 +2053,58 @@ pub struct TopicDecl {
     /// the protection is its realization (`realization.topics.<t>.e2e`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub e2e: Option<E2eDecl>,
+    /// A REQUIREMENT (since v0.3.68, register K55): `private` means no
+    /// consumer outside the declaring scope, as if the scope were closed and
+    /// left the topic out of its exports; `public` is the default. Not with
+    /// an `exports:` block on the same scope (`visibility-and-exports`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<Visibility>,
+}
+
+/// `topics.<t>.visibility` (since v0.3.68, register K55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    /// No consumer outside the declaring scope.
+    Private,
+    /// Any consumer: the default.
+    Public,
+}
+
+/// A scope's `exports:` block (since v0.3.68, register K55): what may be
+/// used from outside a closed scope, by direction. Names are relative to
+/// the scope's namespace, as a topic key is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ExportsDecl {
+    /// Topics a consumer outside the scope may subscribe to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub out: Vec<String>,
+    /// Topics a producer outside the scope may publish to.
+    #[serde(rename = "in", skip_serializing_if = "Vec::is_empty")]
+    pub inbound: Vec<String>,
+    /// Services served to (`server`) or called from (`client`) outside.
+    #[serde(skip_serializing_if = "ExportSides::is_empty")]
+    pub services: ExportSides,
+    /// Actions, likewise.
+    #[serde(skip_serializing_if = "ExportSides::is_empty")]
+    pub actions: ExportSides,
+}
+
+/// `exports.services` / `exports.actions` (since v0.3.68).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ExportSides {
+    /// Served to outside: a client outside the scope may call it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub server: Vec<String>,
+    /// Called from inside on a server outside the scope.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub client: Vec<String>,
+}
+
+impl ExportSides {
+    pub fn is_empty(&self) -> bool {
+        self.server.is_empty() && self.client.is_empty()
+    }
 }
 
 /// `topics.<t>.e2e` (since v0.3.63): the topic's E2E protection.

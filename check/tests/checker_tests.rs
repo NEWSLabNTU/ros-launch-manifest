@@ -2649,8 +2649,11 @@ fn test_registry_has_no_placeholder_rules() {
     // `e2e-data-id-duplicate` and `e2e-required-undeclared` (nano-ros #7325).
     // 36 since v0.3.65: `outage-zero`. 37 since v0.3.67:
     // `outage-below-take-period` (K50). 39 since v0.3.68:
-    // `event-trigger-unknown` and `event-trigger-qos-unstated` (K54).
-    assert_eq!(ids.len(), 39, "registered rules: {ids:?}");
+    // `event-trigger-unknown` and `event-trigger-qos-unstated` (K54), and 44
+    // with the five visibility rules: `export-violated`,
+    // `external-not-exported`, `visibility-and-exports`, `closure-unknown`
+    // and `export-unused` (K55).
+    assert_eq!(ids.len(), 44, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();

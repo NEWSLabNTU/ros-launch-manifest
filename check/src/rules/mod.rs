@@ -59,6 +59,7 @@ mod service_wiring;
 mod state_consistency;
 mod sync_feasibility;
 mod transmission;
+mod visibility;
 mod wiring;
 
 use crate::{check::CheckContext, graph::DataflowGraph};
@@ -128,5 +129,11 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         // v0.3.63 (nano-ros #7325): E2E protection.
         Box::new(e2e::E2eDataIdDuplicateRule),
         Box::new(e2e::E2eRequiredUndeclaredRule),
+        // v0.3.68 (K55): which consumers a topic may have.
+        Box::new(visibility::ExportViolatedRule),
+        Box::new(visibility::ExternalNotExportedRule),
+        Box::new(visibility::VisibilityAndExportsRule),
+        Box::new(visibility::ClosureUnknownRule),
+        Box::new(visibility::ExportUnusedRule),
     ]
 }

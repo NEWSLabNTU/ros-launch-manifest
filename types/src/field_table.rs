@@ -76,6 +76,10 @@ pub enum Context {
     Outages,
     /// `topics.<name>.e2e` (since v0.3.63): `{ data_id }`.
     E2e,
+    /// A scope's `exports:` (since v0.3.68, register K55).
+    Exports,
+    /// `exports.services` / `exports.actions` (since v0.3.68).
+    ExportSides,
     /// The map under `qos:`.
     Qos,
     /// The map form of `miss:`.
@@ -213,6 +217,8 @@ impl Context {
             Context::Availability => "sub.<endpoint>.availability",
             Context::Outages => "sub.<endpoint>.outages",
             Context::E2e => "topics.<name>.e2e",
+            Context::Exports => "exports",
+            Context::ExportSides => "exports.services / exports.actions",
             Context::Qos => "qos",
             Context::Miss => "miss",
             Context::Concurrency => "concurrency",
@@ -654,6 +660,12 @@ pub const FIELDS: &[Field] = &[
         "Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; renamed in v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding. An entry whose `at` lies under an item an `if:`/`unless:` drops in this launch configuration (`event_chains.<c>`, `nodes.<n>`, ...) is not judged there (since v0.3.53): the finding cannot occur where the item is not declared.",
     ),
     live(
+        "exports",
+        Context::Manifest,
+        Kind::Requirement,
+        "Closes this scope (since v0.3.68, register K55): a topic, service or action declared inside it may be used from outside only as listed, `{ out, in, services: { server, client }, actions: { server, client } }`. A contract file's root or an inline include is a scope. Absent, the scope is open and its children's exports pass through it. Names are relative to the scope's namespace, as a topic key is. A closed parent re-exports a child's export only by listing it too. Direction is part of the interface: exporting for reading does not let the outside publish. Not conditional: an `if:`/`unless:` never changes what a scope exports. Breaches are `export-violated`; an `external:` side not exported is `external-not-exported`.",
+    ),
+    live(
         "let",
         Context::Manifest,
         Kind::Meta,
@@ -1091,6 +1103,12 @@ pub const FIELDS: &[Field] = &[
         "`{ data_id }` (since v0.3.63, nano-ros #7325): every sample of this topic travels E2E protected, framed with this Data ID, a counter, a timestamp and a CRC. The contract states WHAT is protected, once per topic, and both sides read it; HOW a target carries it is its platform file's `realization.topics.<t>.e2e.carrier` (`companion`: a framed copy on `/si/e2e<topic>`, what a stock ROS 2 publisher under play_launch can send; `native`: the transport's own header, nano-ros RFC-0028). A protected topic whose carrier no platform file states is `e2e-carrier-unstated`.",
     ),
     live(
+        "visibility",
+        Context::Topic,
+        Kind::Requirement,
+        "`private | public` (since v0.3.68, register K55): `private`, no consumer outside the declaring scope, as if that scope were closed and left the topic out of its `exports:`; `public`, the default. There is no tree-wide level: a closed root scope says nothing outside this tree may use it. Not on a topic whose scope has `exports:` (`visibility-and-exports`). A consumer outside the scope is `export-violated`.",
+    ),
+    live(
         "lossless",
         Context::Topic,
         Kind::Requirement,
@@ -1454,6 +1472,43 @@ pub const FIELDS: &[Field] = &[
         Context::Outages,
         Kind::Requirement,
         "The window, a duration > 0 on the receiver's monotonic clock, sliding. Required.",
+    ),
+    // ── exports (v0.3.68) ──
+    live(
+        "out",
+        Context::Exports,
+        Kind::Requirement,
+        "Topics a consumer outside the scope may subscribe to.",
+    ),
+    live(
+        "in",
+        Context::Exports,
+        Kind::Requirement,
+        "Topics a producer outside the scope may publish to.",
+    ),
+    live(
+        "services",
+        Context::Exports,
+        Kind::Requirement,
+        "`{ server, client }`: services served to outside (a client outside may call) and services this scope calls on a server outside.",
+    ),
+    live(
+        "actions",
+        Context::Exports,
+        Kind::Requirement,
+        "`{ server, client }`, as `services` for actions.",
+    ),
+    live(
+        "server",
+        Context::ExportSides,
+        Kind::Requirement,
+        "Names served to outside the scope: a client outside may call them.",
+    ),
+    live(
+        "client",
+        Context::ExportSides,
+        Kind::Requirement,
+        "Names this scope calls on a server outside it.",
     ),
     // ── topics.<name>.e2e (v0.3.63) ──
     live(
@@ -3041,6 +3096,14 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Endpoint, "call", "0.1.69"),
     (Context::Action, "call", "0.1.69"),
     (Context::Manifest, "acknowledged", "0.2.3"),
+    (Context::Manifest, "exports", "0.3.68"),
+    (Context::Exports, "out", "0.3.68"),
+    (Context::Exports, "in", "0.3.68"),
+    (Context::Exports, "services", "0.3.68"),
+    (Context::Exports, "actions", "0.3.68"),
+    (Context::ExportSides, "server", "0.3.68"),
+    (Context::ExportSides, "client", "0.3.68"),
+    (Context::Topic, "visibility", "0.3.68"),
     (Context::Acknowledged, "rule", "0.2.3"),
     (Context::Acknowledged, "at", "0.2.3"),
     (Context::Acknowledged, "reason", "0.2.3"),

@@ -42,6 +42,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `supervision` |  | core | **removed** | Moved to the per-target platform file in v0.3.22 and refused here since v0.3.27 (phase 104 S3): the tick and switch time are facts of the processor and its scheduler, so state them in `<stem>.system.<target>.yaml` as `supervision: { tick, switch }`. |
 | `acknowledged` |  | core | **removed** | Refused since v0.3.36 (renamed in v0.3.32, play_launch phase 107 N3): write `deviations:`, MISRA Compliance:2020's deviation record. `play_launch migrate <contract> --write` rewrites it. |
 | `deviations` | meta | core | since v0.3.32 | Deviations (MISRA Compliance:2020: a deviation record keeps a finding the author has read and justifies; renamed in v0.3.32): a list of `{ rule, at, reason }`, at the contract's root only. The consumer reports a warning or info whose rule id and path match an entry as a deviation, with the reason, and counts it apart from the warnings; an entry matching an error is itself an error (errors cannot be deviated from), and one matching nothing is a warning, so a deviation cannot outlive its finding. An entry whose `at` lies under an item an `if:`/`unless:` drops in this launch configuration (`event_chains.<c>`, `nodes.<n>`, ...) is not judged there (since v0.3.53): the finding cannot occur where the item is not declared. |
+| `exports` | requirement | core | since v0.3.68 | Closes this scope (since v0.3.68, register K55): a topic, service or action declared inside it may be used from outside only as listed, `{ out, in, services: { server, client }, actions: { server, client } }`. A contract file's root or an inline include is a scope. Absent, the scope is open and its children's exports pass through it. Names are relative to the scope's namespace, as a topic key is. A closed parent re-exports a child's export only by listing it too. Direction is part of the interface: exporting for reading does not let the outside publish. Not conditional: an `if:`/`unless:` never changes what a scope exports. Breaches are `export-violated`; an `external:` side not exported is `external-not-exported`. |
 | `let` | meta | core | since v0.2.4 | Names for values, stated once and read as `$(let <name>)`: a mapping of name to value, in order, at the contract's root. An entry may read earlier entries (and `$(param)`, `$(var)`); a forward reference or a cycle is an error. Separate from launch configurations: `$(var)` never reads it. Evaluated lazily (since v0.3.53): an entry the launch tree cannot answer (`param-node-unknown`, `param-unset`, ...) is an error only where a value that is declared in this launch configuration reads it, directly or through another entry; an entry read only under items an `if:`/`unless:` drops is not evaluated. |
 
 ## `nodes.<name>`
@@ -138,6 +139,7 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 | `max_transport_ms` |  | core | **removed** | Removed in phase 70 — write `max_transport: <n>ms` (or ns/us/s). The unit in a NAME is what lets a value be 1000x wrong and still parse. |
 | `drop` |  | core | **removed** | Refused since v0.3.48 (nano-ros #6880): a loss count depends on the publisher's rate. State loss in time on the topic's subscribers, `max_outage` (and `availability`), or `lossless: true` against a link's `loss` bound. `play_launch migrate <contract> --write` writes `max_outage: (max_consecutive + 1) / rate` on each subscriber declared in the same file when both are known, and otherwise deletes it naming the subscribers that need one. |
 | `e2e` | requirement | core | since v0.3.63 | `{ data_id }` (since v0.3.63, nano-ros #7325): every sample of this topic travels E2E protected, framed with this Data ID, a counter, a timestamp and a CRC. The contract states WHAT is protected, once per topic, and both sides read it; HOW a target carries it is its platform file's `realization.topics.<t>.e2e.carrier` (`companion`: a framed copy on `/si/e2e<topic>`, what a stock ROS 2 publisher under play_launch can send; `native`: the transport's own header, nano-ros RFC-0028). A protected topic whose carrier no platform file states is `e2e-carrier-unstated`. |
+| `visibility` | requirement | core | since v0.3.68 | `private | public` (since v0.3.68, register K55): `private`, no consumer outside the declaring scope, as if that scope were closed and left the topic out of its `exports:`; `public`, the default. There is no tree-wide level: a closed root scope says nothing outside this tree may use it. Not on a topic whose scope has `exports:` (`visibility-and-exports`). A consumer outside the scope is `export-violated`. |
 | `lossless` | requirement | core | since v0.3.48 | `true` (since v0.3.48): no sample of this topic may be lost. Checked against the `loss` bound of the link each subscriber names: a subscriber on no link, or on a link that states no `loss`, is `lossless-unbounded-link`, since no transport can promise delivery within a deadline over a link whose losses are unbounded. Monitored at run time: a sample settled as lost (never taken, or taken later than the subscriber's `max_latency`) is a violation. |
 | `depends_on` | fact | core | since v0.3.48 | A topic name (since v0.3.48): this topic's samples are usable only after the latest sample of that topic (delta frames on key frames). How the stream is put back together is the application's: ROS gives no ordering across topics. An unknown topic is `depends-on-unknown`, a cycle `depends-on-cycle`. Both rules, and `outage-aperiodic`, see ONE manifest: a topic or publisher another contract of the tree declares is outside that view, so a consumer that merges the tree re-judges them on its merged index (as it does `dangling-entity`). |
 | `external` | meta | core |  | Mark one side of this topic as provided by an external system: `pub | sub | both`, or the map `{ side, on_silence, source_latency }`. |
@@ -261,6 +263,22 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 |---|---|---|---|---|
 | `max` | requirement | core | since v0.3.55 | The most outage episodes that may start in one window, an integer >= 1. Required. |
 | `in` | requirement | core | since v0.3.55 | The window, a duration > 0 on the receiver's monotonic clock, sliding. Required. |
+
+## `exports`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `out` | requirement | core | since v0.3.68 | Topics a consumer outside the scope may subscribe to. |
+| `in` | requirement | core | since v0.3.68 | Topics a producer outside the scope may publish to. |
+| `services` | requirement | core | since v0.3.68 | `{ server, client }`: services served to outside (a client outside may call) and services this scope calls on a server outside. |
+| `actions` | requirement | core | since v0.3.68 | `{ server, client }`, as `services` for actions. |
+
+## `exports.services / exports.actions`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `server` | requirement | core | since v0.3.68 | Names served to outside the scope: a client outside may call them. |
+| `client` | requirement | core | since v0.3.68 | Names this scope calls on a server outside it. |
 
 ## `topics.<name>.e2e`
 

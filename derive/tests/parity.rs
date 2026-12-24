@@ -399,6 +399,7 @@ fn a_node_budget_is_not_attributed_to_a_boundary_of_a_multi_path_node() {
             msg_type: "std_msgs/msg/String".to_string(),
             publishers: vec![format!("{SENSOR}/diag")],
             subscribers: Vec::new(),
+            ..Default::default()
         },
     );
     // play_launch's platform file: `overrides: { sensor_node: { budget_us:

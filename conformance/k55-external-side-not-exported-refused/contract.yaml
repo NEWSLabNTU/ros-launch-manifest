@@ -1,0 +1,11 @@
+# Register K55 (v0.3.68): which consumers a topic may have. A scope with
+# `exports:` is closed: a topic declared inside it may be used from outside
+# only as exported, by direction (`out`: read from outside, `in`: written
+# from outside). `visibility: private` is the one-topic form.
+# The root closes the tree and its sensor input is fed from outside it,
+# but the root exports the topic only for reading.
+exports: { out: [/sensor/raw] }
+nodes:
+  proc: { sub: [raw] }
+topics:
+  /sensor/raw: { type: T, external: pub, sub: [proc/raw] }
