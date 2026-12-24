@@ -21,7 +21,7 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   back to that timeout, is violated when none comes, and is unverified when
   outputs come with no such link. `{ enters: <mode> }` is unverified.
   `call_static_bound_ms` gives the static bound, reported beside a verdict.
-  Nine cases `k52-*`. K number assigned at merge.
+  Nine cases `k52-*`.
 - **A route crosses a service call** (K51, autoware-contract #144).
   **Semantics change.** derive's route search adds the hops of a service
   call, from one shared definition, `types::services::service_hops`, which
