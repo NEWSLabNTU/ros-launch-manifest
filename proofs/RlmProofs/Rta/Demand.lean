@@ -56,6 +56,46 @@ theorem cnt_isRun_le_cost (h : Obeys c r) (x : Job n) (a Δ : Nat) :
     cnt (isRun r x) a Δ ≤ (c.task x.task).cost :=
   Nat.le_trans (cnt_isRun_le_service x a Δ) (Nat.le_trans (service_le_cost h x _) (h.cost_le x))
 
+/-- What `x` runs in `[a, a + Δ)` is the service it gets there. -/
+theorem cnt_isRun_add_service (x : Job n) (a Δ : Nat) :
+    cnt (isRun r x) a Δ + r.schedule.service x a = r.schedule.service x (a + Δ) := by
+  have h₁ := countIn_eq_cnt (isRun r x) a Δ
+  have h₂ : countTo (isRun r x) a ≤ countTo (isRun r x) (a + Δ) :=
+    sumTo_mono _ (Nat.le_add_right a Δ)
+  unfold countIn at h₁
+  have : r.schedule.service x a = countTo (isRun r x) a := rfl
+  have : r.schedule.service x (a + Δ) = countTo (isRun r x) (a + Δ) := rfl
+  omega
+
+/-- **The one job behind `j` that had started** runs at most the blocking in
+the first `Δ` of the interval: its cost, if its task blocks `j`'s; else it runs
+there only holding `j`'s level or a more urgent one, so inside one critical
+section (rlm #124). -/
+theorem Busy.early_behind_count (h : Obeys c r) {j : Job n} {a b Δ B : Nat} (hb : Busy c r j a b)
+    (hΔ : a + Δ ≤ b) {l : Job n} (hl : Behind c j l) (hs : r.started l a)
+    (hB : Blocking c j.task B) : cnt (isRun r l) a Δ ≤ B := by
+  by_cases hth : (c.task l.task).threshold ≤ (c.task j.task).level
+  · refine Nat.le_trans (cnt_isRun_le_cost h l a Δ) (hB.1 _ ?_)
+    unfold blocks
+    unfold Behind at hl
+    dsimp only at hl
+    omega
+  · have hlb : lockBlocks c j.task l.task := by
+      unfold lockBlocks
+      unfold Behind at hl
+      dsimp only at hl
+      omega
+    have hheld : ∀ t, a ≤ t → t < a + Δ → r.runs t = some l → held c r l t ≤ (c.task j.task).level :=
+      fun t h₁ h₂ hr => by
+        obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₁ (by omega)
+        have := h.preempt l p t hr (started_mono h₁ hs) hpend
+        have := level_le_of_competing hp
+        omega
+    have hsec := h.sections l (c.task j.task).level a (a + Δ) (by omega) hheld
+    have := cnt_isRun_add_service (r := r) l a Δ
+    have := hB.2 _ hlb
+    omega
+
 /-- Instants at which jobs of task `m` with an index in `K` run: at most the
 cost for each such index. And less, when one of them does not run for the
 whole cost. -/
@@ -169,7 +209,7 @@ dispatch rule's count. -/
 theorem behind_count (h : Obeys c r) {j : Job n} {L T : Nat} {X : Fin n → Nat}
     (ho : Order c r j.task L X T)
     {a b B Δ : Nat} (hb : Busy c r j a b) (hbL : b ≤ a + L) (hbT : b ≤ T) (hΔ : a + Δ ≤ b)
-    (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B) {p : Nat → Bool}
+    (hB : Blocking c j.task B) {p : Nat → Bool}
     (hp : ∀ e < Δ, p (a + e) = true → ∃ l, r.runs (a + e) = some l ∧ Behind c j l) :
     cnt p a Δ ≤ B + total X := by
   let early : Nat → Bool := runsSome r fun y => Behind c j y ∧ r.started y a
@@ -191,8 +231,7 @@ theorem behind_count (h : Obeys c r) {j : Job n} {L T : Nat} {X : Fin n → Nat}
         have := hb.one_early_behind h (Nat.le_add_right a e) (by omega) (Nat.le_add_right a e')
           (by omega) hr hr' hl hl' hs hs'
         simp [isRun, hr', this]
-      exact Nat.le_trans hsame (Nat.le_trans (cnt_isRun_le_cost h l a Δ)
-        (hB _ (hb.early_behind_blocks h (Nat.le_add_right a e) (by omega) hr hl hs)))
+      exact Nat.le_trans hsame (hb.early_behind_count h hΔ hl hs hB)
     · rw [cnt_none Δ fun e he => by
         cases hpe : early (a + e) with
         | false => rfl
@@ -211,7 +250,7 @@ theorem behind_count (h : Obeys c r) {j : Job n} {L T : Nat} {X : Fin n → Nat}
 dispatch rule's count and all that competing tasks release in it. -/
 theorem quiet_by (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {a B L T : Nat}
     (ho : Order c r j.task L X T) (hT : a + L ≤ T)
-    (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B)
+    (hB : Blocking c j.task B)
     (hL : B + total X + sumOver n (competes c j.task) (fun m => demand c m L) ≤ L)
     (hb : Busy c r j a (a + L)) : Quiet c r j (a + L) := by
   apply Classical.byContradiction

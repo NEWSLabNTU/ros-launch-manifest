@@ -35,7 +35,7 @@ variable {n : Nat} {c : Core n} {r : CoreRun n}
 /-- What `L`, `s` and `f` have to meet for task `i`, with blocking `B`. -/
 structure Solves (c : Core n) (i : Fin n) (B L : Nat) (s f : Nat → Nat) : Prop where
   /-- `B` covers every task that may block. -/
-  blocking : ∀ m, blocks c i m → (c.task m).cost ≤ B
+  blocking : Blocking c i B
   length_pos : 0 < L
   /-- The busy period. -/
   length : B + sumOver n (competes c i) (fun m => demand c m L) ≤ L
@@ -52,7 +52,7 @@ rule's count `X`. -/
 structure SolvesShared (c : Core n) (i : Fin n) (B : Nat) (X : Fin n → Nat) (L : Nat) (s f : Nat → Nat) :
     Prop where
   /-- `B` covers every task that may block. -/
-  blocking : ∀ m, blocks c i m → (c.task m).cost ≤ B
+  blocking : Blocking c i B
   length_pos : 0 < L
   /-- The busy period. -/
   length : B + total X + sumOver n (competes c i) (fun m => demand c m L) ≤ L
@@ -207,7 +207,7 @@ theorem delay_bound (h : Obeys c r) {j : Job n} {L T : Nat} {X : Fin n → Nat}
     {a b B Δ : Nat} (hb : Busy c r j a b) (hbL : b ≤ a + L) (hbT : b ≤ T)
     (hΔ : a + Δ ≤ b)
     (hnd : ¬ r.schedule.completed_by j (a + Δ))
-    (hB : ∀ m, blocks c j.task m → (c.task m).cost ≤ B) {W : Fin n → Nat}
+    (hB : Blocking c j.task B) {W : Fin n → Nat}
     (hW : ∀ m, before c j.task m = true →
       cnt (runsSome r fun y => ¬ Behind c j y ∧ y.task = m) a Δ ≤ W m) :
     cnt (delayed r j) a Δ ≤
@@ -414,8 +414,9 @@ theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
         have hne : j ≠ y := by
           rintro rfl
           exact hm'.1 hy.symm
-        have hhold := h.hold j y (a + e) hr hne hst
-          ⟨Nat.le_of_lt (release_le_of_started h hst), fun hc => hnd (completed_mono (by omega) hc)⟩
+        have hhold := Nat.lt_of_lt_of_le (h.hold j y (a + e) hr hne hst
+          ⟨Nat.le_of_lt (release_le_of_started h hst), fun hc => hnd (completed_mono (by omega) hc)⟩)
+          (held_le_threshold c r j (a + e))
         rw [hy] at hhold
         have : preempts c j.task m = true := decide_eq_true ⟨hm'.1, hhold⟩
         rw [hp] at this
@@ -527,9 +528,7 @@ def core : Core 3 where
 by 5 and is done by 7. Lateness can bring its second job into the same busy
 period of 10: that one starts by 7, is preempted once, and is done by 10. -/
 theorem solved : Solves core 1 3 10 (fun q => if q = 0 then 5 else 7) (fun q => if q = 0 then 7 else 10) where
-  blocking := by
-    unfold blocks
-    decide
+  blocking := ⟨by unfold blocks; decide, fun _ _ => Nat.zero_le _⟩
   length_pos := by decide
   length := by decide
   start := by decide
@@ -594,7 +593,8 @@ theorem run_obeys : Obeys single run := by
     rintro ⟨i, k⟩ ⟨i', k'⟩ h
     obtain rfl : i = i' := Subsingleton.elim _ _
     simp_all
-  refine ⟨fun _ => ⟨fun k => ?_, fun k => ?_, fun k => ?_⟩, fun _ k => ?_, fun _ => Nat.le_refl _, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun _ => ⟨fun k => ?_, fun k => ?_, fun k => ?_⟩, fun _ k => ?_, fun _ => Nat.le_refl _, ?_, ?_, ?_, ?_, ?_,
+    frozen_unelevated (fun _ _ => rfl), sections_unelevated (fun _ _ => rfl)⟩
   · simp only [run, single]; omega
   · exact Nat.le_refl _
   · exact Nat.le_add_right _ _
@@ -614,7 +614,7 @@ theorem run_obeys : Obeys single run := by
   · intro _ _ _ _ _ _
     simp [single]
   · intro _ _ _ _ _ _
-    simp [single]
+    simp [single, held, run]
   · intro j j' t h hne _ hp
     exact absurd (huniq j j' (by have := hrun j' t h; have := hpend j t hp; omega)) hne
 

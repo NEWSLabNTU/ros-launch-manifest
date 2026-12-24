@@ -228,7 +228,7 @@ theorem held_off (h : Obeys c r) {x y : Job n} {u l : Nat} (hx : r.runs u = some
     (hxl : (c.task x.task).level = l) (hyl : (c.task y.task).level ≤ l) (hne : y ≠ x)
     (hs : r.started y u) (hp : r.pending y u) : False := by
   have := h.hold y x u hx hne hs hp
-  have := c.threshold_le y.task
+  have := held_le_level c r y u
   omega
 
 namespace Busy

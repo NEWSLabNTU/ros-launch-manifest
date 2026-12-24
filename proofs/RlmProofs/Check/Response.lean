@@ -53,6 +53,30 @@ namespace RlmProofs.Check
 
 open RlmProofs.Rta
 
+/-- How a lock treats the jobs that wait for it (rlm #124). -/
+inductive Protocol where
+  /-- Immediate priority ceiling, or SRP: a job that takes the lock runs at its
+  ceiling until it lets it go (on Linux, `PTHREAD_PRIO_PROTECT` with the
+  ceiling set to the most urgent taker's priority). -/
+  | ceiling
+  /-- Priority inheritance: a holder runs at the level of the most urgent job
+  it keeps waiting (`PTHREAD_PRIO_INHERIT`). Not judged yet. -/
+  | inherit
+  /-- A plain lock: a holder keeps its own level, so a job of a middle level
+  can keep a more urgent one waiting without bound. -/
+  | plain
+  deriving DecidableEq, Repr
+
+/-- One lock of a core (rlm #124). -/
+structure LockFacts (n : Nat) where
+  protocol : Protocol
+  /-- Its ceiling: a level at least as urgent as every task that takes it. -/
+  ceiling : Nat
+  /-- Each task that takes it, with the longest it holds it, kernel overheads
+  included; `none` is not stated. A largest hold time seen in runs is
+  evidence about the lock, not a bound on it, and is not stated here. -/
+  takers : List (Fin n × Option Nat)
+
 /-- What an analysis states of one core. A field that is `none` is not
 stated. -/
 structure CoreFacts (n : Nat) where
@@ -70,7 +94,8 @@ structure CoreFacts (n : Nat) where
   /-- Whether one dispatch can run several of its jobs in a row, as one of a
   nano-ros subscription does for every message that waits. -/
   bursts : Fin n → Option Bool
-  /-- Whether tasks share a lock the levels do not account for. -/
+  /-- Whether tasks share a lock. `some true` is judged only with `lockFacts`
+  (rlm #124). -/
   locks : Option Bool
   /-- Whether a pass does work of its own after its callbacks. -/
   tail : Option Bool
@@ -78,6 +103,12 @@ structure CoreFacts (n : Nat) where
   slot are the arrival streams of one callback and share its queue. Unstated,
   any two tasks of a level may share one, and the level is refused. -/
   slot : Option (Fin n → Nat)
+  /-- **The core's locks** (rlm #124), each with its protocol, its ceiling and
+  each taker's longest section. -/
+  lockFacts : List (LockFacts n) := []
+  /-- Whether a job ever takes a lock while it holds another. Nested sections
+  chain blocking, and no rule here covers them. -/
+  nested : Option Bool := none
 
 /-- Why a callback has no answer. -/
 inductive Why where
@@ -166,11 +197,28 @@ messages in one dispatch, and none waits one more pass. -/
 def orderly (f : CoreFacts n) (l : Nat) : Bool :=
   noneOn f.task f.bursts l && calm f l
 
+/-- The locks are judged (rlm #124): stated, none nested, each under a ceiling
+protocol with a ceiling at least as urgent as every taker, and every taker's
+section stated. -/
+def locksJudged (f : CoreFacts n) : Bool :=
+  decide (f.locks = some true) && !f.lockFacts.isEmpty && decide (f.nested = some false) &&
+    f.lockFacts.all fun L => decide (L.protocol = .ceiling) &&
+      L.takers.all fun p => p.2.isSome && decide (L.ceiling ≤ (f.task p.1).level)
+
+/-- No lock, or locks the check judges. -/
+def locksOk (f : CoreFacts n) : Bool := decide (f.locks = some false) || locksJudged f
+
+/-- The longest section of task `m` on a lock whose ceiling is level `l` or
+more urgent (`Core.critical`). -/
+def criticalOf (f : CoreFacts n) (m : Fin n) (l : Nat) : Nat :=
+  ((f.lockFacts.filter fun L => decide (L.ceiling ≤ l)).flatMap fun L =>
+    (L.takers.filter fun p => decide (p.1 = m)).map fun p => p.2.getD 0).foldl max 0
+
 /-- Why task `i` cannot be judged. -/
 def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
   if ¬ ∀ m, f.budgeted m = some false then some .budget
   else if ¬ ∀ m, f.suspends m = some false then some .suspension
-  else if f.locks ≠ some false then some .lock
+  else if locksOk f = false then some .lock
   else if f.tail ≠ some false then some .tail
   else if f.slot = none ∧ shares f.task i = true then some .queue
   else if slotsValid f = false then some .invalid
@@ -180,7 +228,7 @@ def excluded (f : CoreFacts n) (i : Fin n) : Option Why :=
 /-- The core, when its numbers make one. -/
 def CoreFacts.core? (f : CoreFacts n) : Option (Core n) :=
   if h : (∀ m, 0 < (f.task m).period) ∧ ∀ m, (f.task m).threshold ≤ (f.task m).level then
-    some ⟨f.task, h.1, h.2⟩
+    some ⟨f.task, h.1, h.2, criticalOf f⟩
   else none
 
 /-- What starts behind task `i` in its busy interval: nothing on an `orderly`
@@ -197,6 +245,9 @@ def solves (c : Core n) (i : Fin n) (X : Fin n → Nat) (w : Found) (o : Origin)
   (List.finRange n).all (fun m => !(decide ((c.task m).threshold ≤ t.level ∧
     (t.level < (c.task m).level ∨ t.level = (c.task m).level ∧ t.rank < (c.task m).rank))) ||
     decide ((c.task m).cost ≤ w.blocking)) &&
+  (List.finRange n).all (fun m => !(decide (t.level < (c.task m).threshold ∧
+    (t.level < (c.task m).level ∨ t.level = (c.task m).level ∧ t.rank < (c.task m).rank))) ||
+    decide (c.critical m t.level ≤ w.blocking)) &&
   decide (w.blocking + total X + sumOver n (competes c i) (fun m => demand c m w.length) ≤ w.length) &&
   (List.range (eta t.period t.jitter w.length)).all fun q =>
     decide (w.blocking + total X + q * t.cost + sumOver n (before c i) (fun m => demand c m (s q + 1)) ≤ s q) &&
@@ -211,8 +262,9 @@ theorem solves_iff {c : Core n} {i : Fin n} {X : Fin n → Nat} {w : Found} {o :
       covers o (c.task i) R q (w.ends.getD q 0) := by
   simp only [solves, Bool.and_eq_true, List.all_eq_true, List.mem_range, List.mem_finRange,
     forall_const, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at h
-  obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := h
-  exact ⟨⟨fun m hm => (h₂ m).resolve_left fun hn => hn hm, h₁, h₃,
+  obtain ⟨⟨⟨⟨h₁, h₂⟩, h₂'⟩, h₃⟩, h₄⟩ := h
+  exact ⟨⟨⟨fun m hm => (h₂ m).resolve_left fun hn => hn hm,
+    fun m hm => (h₂' m).resolve_left fun hn => hn hm⟩, h₁, h₃,
     fun q hq => (h₄ q hq).1.1, fun q hq => (h₄ q hq).1.2⟩, fun q hq => (h₄ q hq).2⟩
 
 /-- **The check** of the claim that `R` bounds task `i`'s response from the
@@ -230,7 +282,7 @@ of the things `excluded` refuses, `in_order` of an `orderly` level, and
 them; see `Rta/Levels.lean` and `Rta/Passes.lean`. -/
 structure Runs (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop where
   rules : (∀ m, f.budgeted m = some false) → (∀ m, f.suspends m = some false) →
-    f.locks = some false → f.tail = some false → Obeys c r
+    locksOk f = true → f.tail = some false → Obeys c r
   in_order : ∀ l, orderly f l = true → InRankOrder c r l
   in_passes : ∀ l, noneOn f.task f.bursts l = true → orderly f l = false →
     ∀ T, Nonempty (Passes c r l T (fun _ _ => False) f.slotFn)
@@ -261,7 +313,7 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
         next h₁ h₂ h₃ h₄ _ _ h₅ =>
         refine ⟨c, htask, fun r hr k => ?_⟩
         have hrun := hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
-          (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
+          (by simpa using h₃) (Classical.not_not.mp h₄)
         have hnb : noneOn f.task f.bursts (c.task i).level = true := by
           rw [htask]
           simpa using h₅
@@ -307,7 +359,7 @@ with a burst is judged. -/
 def excludedAll (f : CoreFacts n) (i : Fin n) : Option Why :=
   if ¬ ∀ m, f.budgeted m = some false then some .budget
   else if ¬ ∀ m, f.suspends m = some false then some .suspension
-  else if f.locks ≠ some false then some .lock
+  else if locksOk f = false then some .lock
   else if f.tail ≠ some false then some .tail
   else if f.slot = none ∧ shares f.task i = true then some .queue
   else if slotsValid f = false then some .invalid
@@ -395,7 +447,7 @@ theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R 
             (repeat' split at hex) <;> first | (cases hex; done) | skip
             next h₁ h₂ h₃ h₄ _ _ =>
             exact hr.rules (Classical.not_not.mp h₁) (Classical.not_not.mp h₂)
-              (Classical.not_not.mp h₃) (Classical.not_not.mp h₄)
+              (by simpa using h₃) (Classical.not_not.mp h₄)
           have hlev : ∀ m, (c.task m).level = (c.task i).level →
               solves c m (burstCount f c m (w m).length) (w m) .nominal (R m) = true ∧
                 (maybeBursts f m = true → R m < (c.task m).period) := fun m hm => by
@@ -527,7 +579,7 @@ example : answerAll { facts with bursts := fun i => some (i = 2), waits := fun i
 
 /-- The premises can hold: the run of `Rta/Response.lean`. -/
 example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
-    fun _ => some false, fun _ => some false, some false, some false, some fun m => m.val⟩
+    fun _ => some false, fun _ => some false, some false, some false, some fun m => m.val, [], none⟩
     Rta.Example.single r :=
   ⟨Rta.Example.run, fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
     fun l _ ho => by
@@ -535,7 +587,7 @@ example : ∃ r, Runs (n := 1) ⟨Rta.Example.single.task, fun _ => some false, 
 
 /-- And those of the check over the whole core. -/
 example : ∃ r, RunsAll (n := 1) ⟨Rta.Example.single.task, fun _ => some false, fun _ => some false,
-    fun _ => some false, fun _ => some false, some false, some false, some fun m => m.val⟩
+    fun _ => some false, fun _ => some false, some false, some false, some fun m => m.val, [], none⟩
     Rta.Example.single r :=
   ⟨Rta.Example.run, ⟨fun _ _ _ _ => Rta.Example.run_obeys, fun l _ => Rta.Example.run_in_rank_order l,
     fun l _ ho => by
@@ -596,7 +648,7 @@ theorem inRankOrderElsewhere {l : Nat} (hl : l ≠ 0) : InRankOrder Rta.BurstExa
 
 def burstFacts (waits : Fin 2 → Option Bool) : CoreFacts 2 :=
   ⟨Rta.BurstExample.core.task, fun _ => some false, fun _ => some false, waits,
-    fun i => some (i = 1), some false, some false, some fun m => m.val⟩
+    fun i => some (i = 1), some false, some false, some fun m => m.val, [], none⟩
 
 theorem maybeBursts_burstFacts (w : Fin 2 → Option Bool) :
     maybeBursts (burstFacts w) = Rta.BurstExample.bursts := by

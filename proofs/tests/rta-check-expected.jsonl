@@ -14,3 +14,16 @@
 {"answer":"bounded","id":"tail-all-charged","task":1}
 {"error":"facts.tail_cost: format 1 has no tail cost; state format 2","id":"tail-cost-in-format-1"}
 {"error":"facts.tail_cost[1].level: level 1 already has a tail cost","id":"tail-cost-level-twice"}
+{"answer":"bounded","id":"lock-ceiling-two-levels-bounded","task":0}
+{"answer":"not_shown","id":"lock-ceiling-blocking-below-lower-section","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock-plain-refused","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock-inherit-refused","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock-section-unstated-refused","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock-nested-refused","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock-ceiling-below-a-taker-refused","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock-no-facts-refused","task":0}
+{"error":"facts.lock_facts: formats 1 and 2 have no lock facts; state format 3","id":"lock-facts-in-format-2"}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock","task":0}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock","task":1}
+{"answer":"not_shown","id":"d5-lower-tail-executor-lock-unblocked","task":0}
+{"answer":"bounded","id":"d5-lower-tail-executor-lock-unblocked","task":1}

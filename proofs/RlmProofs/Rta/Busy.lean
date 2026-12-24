@@ -112,6 +112,60 @@ theorem release_le_of_started (h : Obeys c r) {j : Job n} {t : Nat} (hs : r.star
   obtain ⟨u, _, hut, hr, _⟩ := first_service (a := 0) (Nat.lt_irrefl _) hs
   exact Nat.lt_of_le_of_lt (h.only_pending j u hr).1 hut
 
+/-- The first instant from `u` on at which `x` runs, when it runs at `t`. -/
+theorem next_run {x : Job n} {u t : Nat} (ht : r.runs t = some x) (hut : u ≤ t) :
+    ∃ v, u ≤ v ∧ v ≤ t ∧ r.runs v = some x ∧ ∀ w, u ≤ w → w < v → r.runs w ≠ some x := by
+  induction t using Nat.strongRecOn with
+  | ind t ih =>
+    by_cases hex : ∃ w, u ≤ w ∧ w < t ∧ r.runs w = some x
+    · obtain ⟨w, hw₁, hw₂, hw⟩ := hex
+      obtain ⟨v, h₁, h₂, h₃, h₄⟩ := ih w hw₂ hw hw₁
+      exact ⟨v, h₁, by omega, h₃, h₄⟩
+    · exact ⟨t, hut, Nat.le_refl _, ht, fun w h₁ h₂ hw => hex ⟨w, h₁, h₂, hw⟩⟩
+
+/-- Under the ceiling protocol a job that does not run in `[u, v)` holds at `v`
+what it held at `u`. -/
+theorem frozen_between (h : Obeys c r) {x : Job n} {u v : Nat} (huv : u ≤ v)
+    (hn : ∀ w, u ≤ w → w < v → r.runs w ≠ some x) : r.elevated x v = r.elevated x u := by
+  induction v with
+  | zero =>
+    have : u = 0 := by omega
+    rw [this]
+  | succ v ih =>
+    rcases Nat.lt_or_eq_of_le huv with hlt | heq
+    · rw [h.frozen x v (hn v (by omega) (Nat.lt_succ_self _))]
+      exact ih (by omega) fun w h₁ h₂ => hn w h₁ (by omega)
+    · rw [heq]
+
+/-- A job that does not run in `[u, v)` gets no service there. -/
+theorem service_le_of_not_runs {x : Job n} {u v : Nat}
+    (hn : ∀ w, u ≤ w → w < v → r.runs w ≠ some x) :
+    r.schedule.service x v ≤ r.schedule.service x u := by
+  induction v with
+  | zero => exact Nat.zero_le _
+  | succ v ih =>
+    by_cases huv : u ≤ v
+    · rw [service_succ, ite_eq_right (hn v huv (Nat.lt_succ_self _))]
+      exact ih fun w h₁ h₂ => hn w h₁ (by omega)
+    · exact service_mono r x (by omega)
+
+/-- A run in which no job ever holds a lock meets the two lock rules of
+`Obeys` whatever the stated sections: what it holds never changes, and no job
+holds a level more urgent than its threshold. -/
+theorem frozen_unelevated (hn : ∀ j t, r.elevated j t = none) :
+    ∀ j t, r.runs t ≠ some j → r.elevated j (t + 1) = r.elevated j t :=
+  fun j t _ => by rw [hn, hn]
+
+theorem sections_unelevated (hn : ∀ j t, r.elevated j t = none) :
+    ∀ (x : Job n) (l u v : Nat), l < (c.task x.task).threshold →
+      (∀ t, u ≤ t → t < v → r.runs t = some x → held c r x t ≤ l) →
+      r.schedule.service x v ≤ r.schedule.service x u + c.critical x.task l := by
+  intro x l u v hl hh
+  refine Nat.le_trans (service_le_of_not_runs fun w h₁ h₂ hw => ?_) (Nat.le_add_right _ _)
+  have := hh w h₁ h₂ hw
+  rw [held_of_none (hn x w)] at this
+  omega
+
 /-! ## Quiet instants and the interval between them -/
 
 /-- Nothing that competes with `j`, nor `j`, is left over from before `t`. -/
@@ -178,21 +232,48 @@ theorem cut (hb : Busy c r j a b) {b' : Nat} (hb' : b' ≤ b) : Busy c r j a b' 
   ⟨hb.quiet, fun t h₁ h₂ => hb.inside t h₁ (by omega), fun h₁ => hb.begins (by omega)⟩
 
 /-- Of the jobs behind `j` that had started when the interval began, only one
-runs in it. -/
+runs in it. With locks (rlm #124) the argument is the ceiling protocol's: a
+job preempted by another's start holds the same level until it runs again
+(`Obeys.frozen`), and it cannot run while that other one is unfinished. -/
 theorem one_early_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     (h₁' : a ≤ t') (h₂' : t' < b) {l l' : Job n} (hr : r.runs t = some l) (hr' : r.runs t' = some l')
     (hl : Behind c j l) (hl' : Behind c j l') (hs : r.started l a) (hs' : r.started l' a) :
     l = l' := by
-  have clash : ∀ {t} {x y : Job n}, a ≤ t → t < b → r.runs t = some x → Behind c j x →
-      Behind c j y → x ≠ y → ∀ u, r.runs u = some y → r.started x u → u ≤ t → False := by
-    intro t x y h₁ h₂ hx hbx hby hne u hu hsx hut
+  -- `x` had started when `y` first ran, at `u`; both run in the interval.
+  have clash : ∀ {tx ty : Nat} {x y : Job n}, a ≤ tx → tx < b → ty < b → a ≤ ty →
+      r.runs tx = some x → r.runs ty = some y → Behind c j y → x ≠ y →
+      ∀ u, r.runs u = some y → ¬ r.started y u → r.started y a → r.started x u → False := by
+    intro tx ty x y h₁ h₂ _ hty hx hy hby hne u hu hnu hya hsx
+    have hua : u < a := Classical.byContradiction fun hn =>
+      hnu (started_mono (Nat.not_lt.mp hn) hya)
     have hrelx : r.release x.task x.index ≤ u := Nat.le_of_lt (release_le_of_started h hsx)
-    have hhold := h.hold x y u hu hne hsx ⟨hrelx, not_done_before h hut hx⟩
-    obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₁ h₂
-    have := h.preempt x p t hx (started_mono hut hsx) hpend
-    have := level_le_of_competing hp
-    have := level_le_of_behind hby
-    omega
+    have hhold := h.hold x y u hu hne hsx ⟨hrelx, not_done_before h (by omega) hx⟩
+    -- the first instant from `u` on at which `x` runs
+    obtain ⟨v, huv, hvt, hv, hnot⟩ := next_run hx (show u ≤ tx by omega)
+    have hne' : v ≠ u := by
+      rintro rfl
+      rw [hu] at hv
+      exact hne (Option.some.inj hv).symm
+    have hfz : r.elevated x v = r.elevated x u := frozen_between h huv hnot
+    have hheld : held c r x v = held c r x u := by unfold held; rw [hfz]
+    have hsxv : r.started x v := started_mono huv hsx
+    by_cases hav : a ≤ v
+    · obtain ⟨p, hp, _, hpend⟩ := hb.waiting h hav (by omega)
+      have := h.preempt x p v hv hsxv hpend
+      have := level_le_of_competing hp
+      have := level_le_of_behind hby
+      omega
+    · -- before the interval, `y` is started and unfinished, so `x` cannot run
+      have hsyv : r.started y v := by
+        refine started_mono (show u + 1 ≤ v by omega) ?_
+        unfold CoreRun.started
+        rw [service_succ, ite_eq_left hu]
+        omega
+      have hrely : r.release y.task y.index ≤ v := Nat.le_of_lt (release_le_of_started h hsyv)
+      have hholdy := h.hold y x v hv (Ne.symm hne) hsyv ⟨hrely, not_done_before h (by omega) hy⟩
+      have := held_le_level c r y v
+      have := held_le_level c r x u
+      omega
   apply Classical.byContradiction
   intro hne
   obtain ⟨u, _, hua, hu, hnu⟩ := first_service (a := 0) (Nat.lt_irrefl _) hs
@@ -204,23 +285,10 @@ theorem one_early_behind (h : Obeys c r) (hb : Busy c r j a b) {t t' : Nat} (h�
     rw [service_succ, ite_eq_left hv]
     omega
   rcases Nat.lt_trichotomy u u' with hlt | heq | hgt
-  · exact clash h₁ h₂ hr hl hl' hne u' hu' (after hu hlt) (by omega)
+  · exact clash h₁ h₂ h₂' h₁' hr hr' hl' hne u' hu' hnu' hs' (after hu hlt)
   · rw [heq, hu'] at hu
     exact hne (Option.some.inj hu).symm
-  · exact clash h₁' h₂' hr' hl' hl (Ne.symm hne) u hu (after hu' hgt) (by omega)
-
-/-- Its task is one that blocks `j`'s. -/
-theorem early_behind_blocks (h : Obeys c r) (hb : Busy c r j a b) {t : Nat}
-    (h₁ : a ≤ t) (h₂ : t < b) {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l)
-    (hs : r.started l a) : blocks c j.task l.task := by
-  have hrel := release_le_of_started h hs
-  obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₁ h₂
-  have h₃ := h.preempt l p t hr (started_mono h₁ hs) hpend
-  have h₄ := level_le_of_competing hp
-  unfold blocks
-  unfold Behind at hl
-  dsimp only at hl
-  omega
+  · exact clash h₁' h₂' h₂ h₁ hr' hr hl (Ne.symm hne) u hu hnu hs (after hu' hgt)
 
 end Busy
 

@@ -5,7 +5,7 @@ import RlmProofs.Check.Tail
 /-!
 # `lake exe rta-check`
 
-Reads cases in the format of `docs/rta-check-format.md` (versions 1 and 2), one
+Reads cases in the format of `docs/rta-check-format.md` (versions 1 to 3), one
 per line on standard input, and prints one line per claim with the answer of
 `RlmProofs.Check.answerTail` (or `answerAllTail`), which are `answer` and
 `answerAll` when no tail cost is stated. It adds no logic of its own: it
@@ -88,7 +88,8 @@ def check (line : String) : Decode (Json × Array Json) := do
     | .error e => throw s!"not JSON: {e}"
   let id ← field j "" "id"
   let fmt ← nat j "" "format"
-  unless fmt == 1 || fmt == 2 do throw s!"format: {fmt} is not a format this checker knows"
+  unless fmt == 1 || fmt == 2 || fmt == 3 do
+    throw s!"format: {fmt} is not a format this checker knows"
   let facts ← field j "" "facts"
   -- Format 2 (rlm #123): `facts.tail_cost`, each level's tail cost. A level
   -- it does not list costs 0. Format 1 has no such field, so one that names
@@ -96,7 +97,7 @@ def check (line : String) : Decode (Json × Array Json) := do
   let tc ← match facts.getObjVal? "tail_cost" with
     | .error _ | .ok .null => pure none
     | .ok v => do
-      unless fmt == 2 do throw "facts.tail_cost: format 1 has no tail cost; state format 2"
+      unless fmt ≥ 2 do throw "facts.tail_cost: format 1 has no tail cost; state format 2"
       let .ok a := v.getArr? | throw "facts.tail_cost: not a list"
       let mut out : Array (Nat × Nat) := #[]
       for h : x in [0:a.size] do
@@ -118,12 +119,46 @@ def check (line : String) : Decode (Json × Array Json) := do
       let s ← natList v "facts.slot"
       unless s.length == n do throw s!"facts.slot: {s.length} entries for {n} tasks"
       pure (some fun (i : Fin n) => s.getD i.val 0)
+  -- Format 3 (rlm #124): `facts.lock_facts`, each lock's protocol, ceiling
+  -- and takers with their longest section, and `facts.nested`. Formats 1
+  -- and 2 have neither, so one that names them is refused.
+  let lockFacts ← match facts.getObjVal? "lock_facts" with
+    | .error _ | .ok .null => pure []
+    | .ok v => do
+      unless fmt == 3 do throw "facts.lock_facts: formats 1 and 2 have no lock facts; state format 3"
+      let .ok a := v.getArr? | throw "facts.lock_facts: not a list"
+      let mut out : Array (LockFacts n) := #[]
+      for h : x in [0:a.size] do
+        let p := s!"facts.lock_facts[{x}]."
+        let protocol ← match (← field a[x] p "protocol").getStr? with
+          | .ok "ceiling" => pure Protocol.ceiling
+          | .ok "inherit" => pure Protocol.inherit
+          | .ok "plain" => pure Protocol.plain
+          | _ => throw s!"{p}protocol: not \"ceiling\", \"inherit\" or \"plain\""
+        let ceiling ← nat a[x] p "ceiling"
+        let .ok ks := (← field a[x] p "takers").getArr? | throw s!"{p}takers: not a list"
+        let mut takers : Array (Fin n × Option Nat) := #[]
+        for h : y in [0:ks.size] do
+          let q := s!"{p}takers[{y}]."
+          let t ← nat ks[y] q "task"
+          let sec ← match ks[y].getObjVal? "section" with
+            | .error _ | .ok .null => pure none
+            | .ok sv => match sv.getNat? with
+              | .ok v => pure (some v)
+              | .error _ => throw s!"{q}section: not a natural number"
+          if ht : t < n then takers := takers.push (⟨t, ht⟩, sec)
+          else throw s!"{q}task: {t} is not < {n}"
+        out := out.push { protocol, ceiling, takers := takers.toList }
+      pure out.toList
+  let nested ← optBool facts "facts." "nested"
+  if nested.isSome && fmt != 3 then
+    throw "facts.nested: formats 1 and 2 have no lock facts; state format 3"
   let f : CoreFacts n := {
     task := fun i => (get i).task
     budgeted := fun i => (get i).budgeted, suspends := fun i => (get i).suspends
     waits := fun i => (get i).waits, bursts := fun i => (get i).bursts
     locks := ← optBool facts "facts." "locks", tail := ← optBool facts "facts." "tail"
-    slot := slot }
+    slot := slot, lockFacts := lockFacts, nested := nested }
   let origin ← match (← field j "" "origin").getStr? with
     | .ok "nominal" => pure Origin.nominal
     | .ok "actual" => pure Origin.actual

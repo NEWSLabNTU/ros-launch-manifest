@@ -61,6 +61,13 @@ structure Core (n : Nat) where
   period_pos : ∀ i, 0 < (task i).period
   /-- A started job holds its own level or a more urgent one. -/
   threshold_le : ∀ i, (task i).threshold ≤ (task i).level
+  /-- **Its longest critical section** on a lock whose ceiling is level `ℓ`
+  or more urgent (rlm #124): the most a job of the task runs, at a stretch,
+  while it holds a level `ℓ` or more urgent that is more urgent than its
+  threshold (`Obeys.sections`). Two sections taken back to back, with no
+  instant run at its own threshold between them, are one. 0 for a task that
+  takes no lock. -/
+  critical : Fin n → Nat → Nat := fun _ _ => 0
 
 /-- Job `k` of task `i`, counted in the order of release. -/
 structure Job (n : Nat) where
@@ -75,6 +82,11 @@ structure CoreRun (n : Nat) where
   release : Fin n → Nat → Nat
   cost : Job n → Nat
   runs : Nat → Option (Job n)
+  /-- **The level a job holds while it is in a critical section** (rlm #124),
+  the ceiling of the lock it holds; `none` outside one. Under a ceiling
+  protocol (immediate priority ceiling, SRP) a job that takes a lock runs at
+  that lock's ceiling until it lets it go. -/
+  elevated : Job n → Nat → Option Nat := fun _ _ => none
 
 namespace CoreRun
 
@@ -94,6 +106,27 @@ def pending (r : CoreRun n) (j : Job n) (t : Nat) : Prop :=
 def started (r : CoreRun n) (j : Job n) (t : Nat) : Prop := 0 < r.schedule.service j t
 
 end CoreRun
+
+/-- **The level a started job holds at `t`**: its threshold, or the ceiling of
+the lock it holds when that is more urgent. -/
+def held {n : Nat} (c : Core n) (r : CoreRun n) (j : Job n) (t : Nat) : Nat :=
+  match r.elevated j t with
+  | some l => min l (c.task j.task).threshold
+  | none => (c.task j.task).threshold
+
+theorem held_le_threshold {n : Nat} (c : Core n) (r : CoreRun n) (j : Job n) (t : Nat) :
+    held c r j t ≤ (c.task j.task).threshold := by
+  unfold held
+  split <;> omega
+
+theorem held_le_level {n : Nat} (c : Core n) (r : CoreRun n) (j : Job n) (t : Nat) :
+    held c r j t ≤ (c.task j.task).level :=
+  Nat.le_trans (held_le_threshold c r j t) (c.threshold_le j.task)
+
+theorem held_of_none {n : Nat} {c : Core n} {r : CoreRun n} {j : Job n} {t : Nat}
+    (h : r.elevated j t = none) : held c r j t = (c.task j.task).threshold := by
+  unfold held
+  rw [h]
 
 /-- `j` is to start before `j'` when both wait: a more urgent level, else a
 more urgent rank; and one task's jobs in the order of their index, also when
@@ -121,14 +154,25 @@ structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
   level waits. -/
   start : ∀ j j' t, r.runs t = some j → ¬ r.started j t → r.pending j' t →
     ¬ (c.task j'.task).level < (c.task j.task).level
-  /-- Rule 3. A started job is preempted at once by a level its threshold
-  allows. -/
+  /-- Rule 3. A started job is preempted at once by a level the level it
+  holds allows: its threshold, or the ceiling of a lock it holds. -/
   preempt : ∀ j j' t, r.runs t = some j → r.started j t → r.pending j' t →
-    ¬ (c.task j'.task).level < (c.task j.task).threshold
+    ¬ (c.task j'.task).level < held c r j t
   /-- Rules 3 and 4. And by no other: while it is not done, what else runs is
   of such a level, so never a job of its own. -/
   hold : ∀ j j' t, r.runs t = some j' → j ≠ j' → r.started j t → r.pending j t →
-    (c.task j'.task).level < (c.task j.task).threshold
+    (c.task j'.task).level < held c r j t
+  /-- **The ceiling protocol** (rlm #124). A job takes or lets go of a lock
+  only while it runs, so the level it holds changes only then. Priority
+  inheritance breaks this: there a waiting job raises the holder's level. -/
+  frozen : ∀ j t, r.runs t ≠ some j → r.elevated j (t + 1) = r.elevated j t
+  /-- **Sections are as stated** (rlm #124): a job that, at every instant it
+  runs in `[u, v)`, holds level `l` or a more urgent one, `l` more urgent than
+  its threshold, is inside one critical section on a lock with a ceiling of
+  `l` or more urgent, and runs at most `Core.critical` in it. -/
+  sections : ∀ (x : Job n) (l u v : Nat), l < (c.task x.task).threshold →
+    (∀ t, u ≤ t → t < v → r.runs t = some x → held c r x t ≤ l) →
+    r.schedule.service x v ≤ r.schedule.service x u + c.critical x.task l
 
 /-- **Rule 5, inside level `l`**: its jobs start in the order of `ahead`. A
 level needs it only for the bounds of its own tasks, so a level that breaks
@@ -154,13 +198,28 @@ def blocks {n : Nat} (c : Core n) (i b : Fin n) : Prop :=
     ((c.task i).level < (c.task b).level ∨
       (c.task i).level = (c.task b).level ∧ (c.task i).rank < (c.task b).rank)
 
+/-- The tasks whose critical sections may block task `i` (rlm #124): not to
+start before its jobs, and holding a level less urgent than `i`'s outside a
+section, so they hold `i` back only from inside one. -/
+def lockBlocks {n : Nat} (c : Core n) (i b : Fin n) : Prop :=
+  (c.task i).level < (c.task b).threshold ∧
+    ((c.task i).level < (c.task b).level ∨
+      (c.task i).level = (c.task b).level ∧ (c.task i).rank < (c.task b).rank)
+
+/-- **What a blocking term `B` covers** for task `i`: the cost of a task that
+blocks, and the longest section, on a lock whose ceiling is `i`'s level or
+more urgent, of a task that blocks only from inside one. -/
+def Blocking {n : Nat} (c : Core n) (i : Fin n) (B : Nat) : Prop :=
+  (∀ m, blocks c i m → (c.task m).cost ≤ B) ∧
+    ∀ m, lockBlocks c i m → c.critical m (c.task i).level ≤ B
+
 /-- **At most one job blocks.** Two started, unfinished jobs that both hold a
 level at least as urgent as `ℓ` while not being more urgent than `ℓ`
 themselves cannot be: the second could not have started. -/
 theorem one_blocker {n : Nat} {c : Core n} {r : CoreRun n} (h : Obeys c r) {i : Fin n} {j j' : Job n}
     {t : Nat} (hb : blocks c i j.task) (hb' : blocks c i j'.task) (hne : j ≠ j')
     (hrun : r.runs t = some j') (hs : r.started j t) (hp : r.pending j t) : False := by
-  have hold := h.hold j j' t hrun hne hs hp
+  have hold := Nat.lt_of_lt_of_le (h.hold j j' t hrun hne hs hp) (held_le_threshold c r j t)
   obtain ⟨h₁, h₂⟩ := hb
   obtain ⟨_, h₄⟩ := hb'
   omega

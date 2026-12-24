@@ -108,7 +108,8 @@ theorem when_lt {x y : Job 3} (ht : x.task = y.task) (hi : x.index < y.index) : 
 theorem obeys : Obeys core run := by
   refine ⟨fun i => ⟨fun k => ?_, fun k => ?_, fun k => ?_⟩, fun i k => ?_, fun j => ?_,
     fun j t h => ?_, fun j t _ => ?_, fun j j' t _ _ _ => ?_, fun j j' t _ _ _ => ?_,
-    fun j j' t _ _ hs hp => ?_⟩
+    fun j j' t _ _ hs hp => ?_, frozen_unelevated (fun _ _ => rfl),
+    sections_unelevated (fun _ _ => rfl)⟩
   all_goals first
     | (rcases fin3 i with rfl | rfl | rfl <;> simp [run, core] <;> omega)
     | skip
@@ -121,7 +122,8 @@ theorem obeys : Obeys core run := by
     (repeat' split) <;> simp
   · rw [level, level]
     omega
-  · simp [show ∀ i, (core.task i).threshold = 0 from fun i => by
+  · rw [held_of_none rfl]
+    simp [show ∀ i, (core.task i).threshold = 0 from fun i => by
       rcases fin3 i with rfl | rfl | rfl <;> rfl]
   · rw [started_iff] at hs
     rw [pending_iff] at hp
