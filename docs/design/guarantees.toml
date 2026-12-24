@@ -153,11 +153,12 @@ id = "P2"
 title = "Bounded blocking under each lock protocol, RMW locks included"
 [property.lean]
 status = "partial"
-note = "Proved for the ceiling protocol (immediate priority ceiling, SRP) on one core: with each taker's longest section stated and no section nested, a job is blocked at most once, by one section of a less urgent job on a lock whose ceiling is its level or more urgent, and the response check's bound covers it. Assumed: a holder runs at the ceiling and changes the level it holds only while it runs. Priority inheritance and nested sections are not proved; the check refuses them."
+note = "Proved for the ceiling protocol (immediate priority ceiling, SRP) on one core: with each taker's longest section stated and no section nested, a job is blocked at most once, by one section of a less urgent job on a lock whose ceiling is its level or more urgent, and the response check's bound covers it. Assumed: a holder runs at the ceiling and changes the level it holds only while it runs. A run in which a callback waits for another's section meets these premises (`Check.LockExample`), so they are not vacuous. Priority inheritance and nested sections are not proved; the check refuses them."
 evidence = [
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Rta.Busy.one_early_behind" },
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Rta.Busy.early_behind_count" },
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.answer_sound" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.LockExample.runs" },
 ]
 [property.static]
 status = "partial"
