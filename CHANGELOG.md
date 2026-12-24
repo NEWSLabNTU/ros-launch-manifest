@@ -128,6 +128,15 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   (`ClosureFact`, which converts into the model's `Closure`), so a realizer
   merging a tree calls rlm instead of re-implementing the rules.
 
+- **The model carries a timeout reaction's charged route** (play_launch
+  #187). `OnTimeoutContract::route_ms` is R, the route the static walk
+  charged the client's `reaction` after its last attempt (the largest over
+  the hazards whose walk crosses the client). With it a realizer's
+  `on-timeout-runtime` can report a reaction violated on a real run, which
+  `call_timeout_verdict` already defines given R; absent means unknown and
+  keeps the verdict unverified. Additive: a model written before reads, with
+  no route.
+
 ## v0.3.67 - 2026-12-24
 
 GRAMMAR_VERSION moves to 0.3.67 and the workspace version to 0.40.0, for the

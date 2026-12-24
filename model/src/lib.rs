@@ -2487,6 +2487,15 @@ pub struct OnTimeoutContract {
     /// The wait between two tries, ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backoff_ms: Option<f64>,
+    /// R, ms: the route the static walk charged `reaction` after the last
+    /// attempt (since v0.3.68, play_launch #187), the largest over the
+    /// hazards whose walk crosses this client. A monitor judging a real run
+    /// (`conformance::call_timeout_verdict`'s `route_ms`) reports the
+    /// reaction violated when no output of the chain falls within
+    /// `[T_last, T_last + R]`. Absent: unknown (no walk reached the call,
+    /// or the route has no bound), never 0, so the reaction is unverified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_ms: Option<f64>,
 }
 
 /// How a client waits for its response (since v0.1.69).
@@ -3312,6 +3321,8 @@ mod tests {
                 reaction: Some("emergency_stop".into()),
                 attempts: Some(3),
                 backoff_ms: Some(5.0),
+                // v0.3.68 (play_launch #187): the charged route rides too.
+                route_ms: Some(42.5),
             }),
             on_rejected: Some("emergency_stop".into()),
             max_transport_ms: Some(1.5),
