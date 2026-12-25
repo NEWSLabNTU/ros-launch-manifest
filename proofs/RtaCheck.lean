@@ -1,14 +1,18 @@
 import Lean.Data.Json
 import RlmProofs.Check.Response
 import RlmProofs.Check.Tail
+import RlmProofs.Check.OwnTail
 
 /-!
 # `lake exe rta-check`
 
-Reads cases in the format of `docs/rta-check-format.md` (versions 1 to 3), one
+Reads cases in the format of `docs/rta-check-format.md` (versions 1 to 4), one
 per line on standard input, and prints one line per claim with the answer of
 `RlmProofs.Check.answerTail` (or `answerAllTail`), which are `answer` and
-`answerAll` when no tail cost is stated. It adds no logic of its own: it
+`answerAll` when no tail cost is stated. Format 4 states each task's own tail
+and where `R` ends: at the end of the tail, `answerTaskTail` (or
+`answerAllTaskTail`), or at the end of the callback, `answerOwnTail` (or
+`answerAllOwnTail`). It adds no logic of its own: it
 decodes, calls the checker, and prints. A case that does not decode prints one
 `error` line and its claims are not checked. The exit status is 0 when every
 case decoded, whatever the answers, and 1 otherwise.
@@ -88,13 +92,15 @@ def check (line : String) : Decode (Json × Array Json) := do
     | .error e => throw s!"not JSON: {e}"
   let id ← field j "" "id"
   let fmt ← nat j "" "format"
-  unless fmt == 1 || fmt == 2 || fmt == 3 do
+  unless fmt == 1 || fmt == 2 || fmt == 3 || fmt == 4 do
     throw s!"format: {fmt} is not a format this checker knows"
   let facts ← field j "" "facts"
   -- Format 2 (rlm #123): `facts.tail_cost`, each level's tail cost. A level
   -- it does not list costs 0. Format 1 has no such field, so one that names
   -- it is refused rather than read as format 2.
-  let tc ← match facts.getObjVal? "tail_cost" with
+  -- Format 4 (rlm #129) lists each task's own tail instead, read once the
+  -- tasks are known.
+  let tc ← if fmt == 4 then pure none else match facts.getObjVal? "tail_cost" with
     | .error _ | .ok .null => pure none
     | .ok v => do
       unless fmt ≥ 2 do throw "facts.tail_cost: format 1 has no tail cost; state format 2"
@@ -125,7 +131,7 @@ def check (line : String) : Decode (Json × Array Json) := do
   let lockFacts ← match facts.getObjVal? "lock_facts" with
     | .error _ | .ok .null => pure []
     | .ok v => do
-      unless fmt == 3 do throw "facts.lock_facts: formats 1 and 2 have no lock facts; state format 3"
+      unless fmt ≥ 3 do throw "facts.lock_facts: formats 1 and 2 have no lock facts; state format 3"
       let .ok a := v.getArr? | throw "facts.lock_facts: not a list"
       let mut out : Array (LockFacts n) := #[]
       for h : x in [0:a.size] do
@@ -151,7 +157,7 @@ def check (line : String) : Decode (Json × Array Json) := do
         out := out.push { protocol, ceiling, takers := takers.toList }
       pure out.toList
   let nested ← optBool facts "facts." "nested"
-  if nested.isSome && fmt != 3 then
+  if nested.isSome && fmt < 3 then
     throw "facts.nested: formats 1 and 2 have no lock facts; state format 3"
   let f : CoreFacts n := {
     task := fun i => (get i).task
@@ -159,6 +165,33 @@ def check (line : String) : Decode (Json × Array Json) := do
     waits := fun i => (get i).waits, bursts := fun i => (get i).bursts
     locks := ← optBool facts "facts." "locks", tail := ← optBool facts "facts." "tail"
     slot := slot, lockFacts := lockFacts, nested := nested }
+  -- Format 4 (rlm #129): `facts.tail_cost` per task, `{ "task", "cost" }`,
+  -- and `r_ends`, the event `R` ends at.
+  let tcTask : Option (Fin n → Nat) ← if fmt != 4 then pure none else
+    match facts.getObjVal? "tail_cost" with
+    | .error _ | .ok .null => pure none
+    | .ok v => do
+      let .ok a := v.getArr? | throw "facts.tail_cost: not a list"
+      let mut out : Array (Nat × Nat) := #[]
+      for h : x in [0:a.size] do
+        let p := s!"facts.tail_cost[{x}]."
+        if (a[x].getObjVal? "level").isOk then
+          throw s!"{p}level: format 4 states each task's tail, as \"task\""
+        let t ← nat a[x] p "task"
+        unless t < n do throw s!"{p}task: {t} is not < {n}"
+        if out.any (·.1 == t) then throw s!"{p}task: task {t} already has a tail cost"
+        out := out.push (t, ← nat a[x] p "cost")
+      let costs := out
+      pure (some fun (i : Fin n) => ((costs.find? (·.1 == i.val)).map (·.2)).getD 0)
+  let toCallback ← match j.getObjVal? "r_ends" with
+    | .error _ | .ok .null =>
+      if fmt == 4 then throw "r_ends: missing" else pure false
+    | .ok v => do
+      unless fmt == 4 do throw "r_ends: formats 1 to 3 have no r_ends; state format 4"
+      match v.getStr? with
+      | .ok "tail" => pure false
+      | .ok "callback" => pure true
+      | _ => throw "r_ends: not \"tail\" or \"callback\""
   let origin ← match (← field j "" "origin").getStr? with
     | .ok "nominal" => pure Origin.nominal
     | .ok "actual" => pure Origin.actual
@@ -186,7 +219,18 @@ def check (line : String) : Decode (Json × Array Json) := do
         throw s!"claims: answerAll needs a claim for every task, and task {m} has none"
     let w (i : Fin n) : Found := ((byTask i).map (·.2.2)).getD ⟨0, 0, [], []⟩
     let r (i : Fin n) : Nat := ((byTask i).map (·.2.1)).getD 0
-    pure (id, claims.map fun (i, _, _) => line i (answerAllTail f tc w origin r i))
+    if fmt == 4 then
+      if toCallback then
+        pure (id, claims.map fun (i, _, _) => line i (answerAllOwnTail f tcTask w origin r i))
+      else
+        pure (id, claims.map fun (i, _, _) => line i (answerAllTaskTail f tcTask w origin r i))
+    else
+      pure (id, claims.map fun (i, _, _) => line i (answerAllTail f tc w origin r i))
+  else if fmt == 4 then
+    if toCallback then
+      pure (id, claims.map fun (i, r, w) => line i (answerOwnTail f tcTask i w origin r))
+    else
+      pure (id, claims.map fun (i, r, w) => line i (answerTaskTail f tcTask i w origin r))
   else
     pure (id, claims.map fun (i, r, w) => line i (answerTail f tc i w origin r))
 

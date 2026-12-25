@@ -72,6 +72,27 @@ Otherwise `locks: true` stays `unanalysable lock`, as in formats 1 and 2,
 and so do plain locks (`"plain"`). A format 1 or 2 case that names `lock_facts` or `nested` is a decode
 error. Every format 1 and 2 case has the same answer under format 3.
 
+**Format 4** (rlm #129) is format 3 with each task's own tail and a choice
+of where `R` ends. `facts.tail_cost` lists, per **task**, the tail its job
+causes (its component's tick plus the executor's hold work), as
+`{ "task", "cost" }`; an entry that names `level` is a decode error, and a
+task the list does not name costs 0. The top-level field `r_ends` is
+required and says which event `R` ends at:
+- `"tail"`: at the end of the job's tail. Each task's tail is charged to that
+  task's cost (`answerTaskTail`, `answerAllTaskTail`, `Check/OwnTail.lean`);
+  this is format 2's `answerTail` with the cost per task.
+- `"callback"`: at the end of the callback, the event nano-ros reports
+  deadlines on (`answerOwnTail`, `answerAllOwnTail`). Every job that can delay
+  the claimed one carries its own tail, earlier jobs of the claimed task
+  included; the claimed job's finish counts its callback's cost only. A level
+  whose callbacks may take several messages in one dispatch is
+  `unanalysable burst` in both modes of `check`.
+
+In both, a task with a nonzero tail cost whose threshold is not its level is
+`unanalysable tail`, and so is `tail: true` with no `tail_cost`. A format 1
+to 3 case that names `r_ends` is a decode error, and formats 1 to 3 keep
+their answers.
+
 A section is the longest the task holds the lock in any run, stated, kernel
 overheads included. The largest hold time seen in runs is evidence about
 the lock, not a bound on it, and is not a section.
@@ -96,11 +117,13 @@ unit-free. A negative or fractional number is a decode error.
 | `facts.tasks[m].level`, `rank`, `threshold`, `cost`, `period`, `jitter` | `CoreFacts.task m : Task` | all required |
 | `facts.tasks[m].budgeted`, `suspends`, `waits`, `bursts` | `CoreFacts.budgeted m` etc. | `bool` or absent |
 | `facts.locks`, `facts.tail` | `CoreFacts.locks`, `tail` | `bool` or absent |
-| `facts.tail_cost` | `tc : Nat → Nat` of `answerTail` / `answerAllTail` (`Check/Tail.lean`) | format 2 only; a list of `{ "level", "cost" }`, one entry per level at most; a level it does not list costs 0; absent means no cost is stated |
+| `facts.tail_cost` | `tc : Nat → Nat` of `answerTail` / `answerAllTail` (`Check/Tail.lean`) | formats 2 and 3; a list of `{ "level", "cost" }`, one entry per level at most; a level it does not list costs 0; absent means no cost is stated |
+| `facts.tail_cost` | `tc : Fin n → Nat` of `answerTaskTail` / `answerOwnTail` and their `answerAll` forms (`Check/OwnTail.lean`) | format 4; a list of `{ "task", "cost" }`, one entry per task at most, `task < n`; a task it does not list costs 0; absent means no cost is stated |
 | `facts.slot` | `CoreFacts.slot` | list of `n` naturals, or absent |
-| `facts.lock_facts[k].protocol`, `ceiling`, `takers` | `CoreFacts.lockFacts : List LockFacts` | format 3 only; `protocol` is `"ceiling"`, `"inherit"` or `"plain"`; `takers` a list of `{ "task", "section" }`, `section` a natural or absent / `null` (not stated); absent means no lock facts |
-| `facts.nested` | `CoreFacts.nested` | format 3 only; `bool` or absent |
-| `format` | none | `1`, `2` or `3`; required |
+| `facts.lock_facts[k].protocol`, `ceiling`, `takers` | `CoreFacts.lockFacts : List LockFacts` | formats 3 and 4; `protocol` is `"ceiling"`, `"inherit"` or `"plain"`; `takers` a list of `{ "task", "section" }`, `section` a natural or absent / `null` (not stated); absent means no lock facts |
+| `facts.nested` | `CoreFacts.nested` | formats 3 and 4; `bool` or absent |
+| `format` | none | `1`, `2`, `3` or `4`; required |
+| `r_ends` | which checker | format 4 only, and required there: `"tail"` or `"callback"` |
 | `id` | none | a join key, unique per producer run |
 | `producer.name`, `producer.version` | none | provenance, never parsed out of `id` |
 | `origin` | `Origin` | `"nominal"` or `"actual"` |

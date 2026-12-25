@@ -73,6 +73,25 @@ theorem Solves.shared {i : Fin n} {B L : Nat} {s f : Nat → Nat} (hs : Solves c
   start q hq := by rw [total_zero, Nat.add_zero]; exact hs.start q hq
   finish := hs.finish
 
+/-- What `L`, `s` and `f` have to meet for task `i` to have had `p` units of
+service by `f q` (rlm #129): `SolvesShared`, with `p` in place of the task's
+cost in the finish only. Every earlier job of the task still counts at the
+task's full cost in the start. -/
+structure SolvesUpTo (c : Core n) (i : Fin n) (B : Nat) (X : Fin n → Nat) (L : Nat) (s f : Nat → Nat)
+    (p : Nat) : Prop where
+  blocking : Blocking c i B
+  length_pos : 0 < L
+  length : B + total X + sumOver n (competes c i) (fun m => demand c m L) ≤ L
+  start : ∀ q < eta (c.task i).period (c.task i).jitter L,
+    B + total X + q * (c.task i).cost + sumOver n (before c i) (fun m => demand c m (s q + 1)) ≤ s q
+  finish : ∀ q < eta (c.task i).period (c.task i).jitter L,
+    s q + p + sumOver n (preempts c i) (fun m => demand c m (f q) - demand c m (s q + 1)) ≤ f q
+
+/-- `SolvesShared` is `SolvesUpTo` with the task's own cost. -/
+theorem SolvesShared.upTo {i : Fin n} {B : Nat} {X : Fin n → Nat} {L : Nat} {s f : Nat → Nat}
+    (hs : SolvesShared c i B X L s f) : SolvesUpTo c i B X L s f (c.task i).cost :=
+  ⟨hs.blocking, hs.length_pos, hs.length, hs.start, hs.finish⟩
+
 /-! ## The run as the abstract theorem sees it -/
 
 section Abstract
@@ -311,13 +330,15 @@ theorem own_count (h : Obeys c r) {j : Job n} {a : Nat} (hj : a ≤ r.release j.
 
 /-! ## The bound -/
 
-/-- **Every job's end**: it is the job `q` of a busy period that starts at
-`a`, and is done by `a + f q`. Assumes `Obeys` and `Order` before `T`, where
-`T` is no earlier than the job's release and than `a + f q`: so the run after
-the bound is never read, and a bound may rest on others due earlier. -/
-theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
+/-- **Every job's progress** (rlm #129): it is the job `q` of a busy period
+that starts at `a`, and by `a + f q` it is done or has had `p` units of
+service, where `f q` is a finish for `p`. `finish` is the case `p = cost`.
+Assumes `Obeys` and `Order` before `T`, where `T` is no earlier than the job's
+release and than `a + f q`: so the run after the bound is never read, and a
+bound may rest on others due earlier. -/
+theorem finish_upto (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
     (ho : Order c r j.task L X T) {s f : Nat → Nat}
-    (hs : SolvesShared c j.task B X L s f) (hpos : 0 < r.cost j)
+    {p : Nat} (hs : SolvesUpTo c j.task B X L s f p) (hpos : 0 < r.cost j)
     (hrT : r.release j.task j.index ≤ T)
     (hfT : ∀ a q, a ≤ r.release j.task j.index →
       q < eta (c.task j.task).period (c.task j.task).jitter L →
@@ -326,7 +347,7 @@ theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
     ∃ a, ∃ q < eta (c.task j.task).period (c.task j.task).jitter L,
       a ≤ r.release j.task j.index ∧
       a + q * (c.task j.task).period ≤ r.nominal j.task j.index + (c.task j.task).jitter ∧
-      r.schedule.completed_by j (a + f q) := by
+      (r.schedule.completed_by j (a + f q) ∨ p ≤ r.schedule.service j (a + f q)) := by
   obtain ⟨a, ha, hqa, hlast⟩ := last_upto (P := Quiet c r j) (quiet_zero j) (r.release j.task j.index)
   have hbeg : ∃ p, ¬ Behind c j p ∧ r.release p.task p.index = a ∧ 0 < r.cost p := by
     rcases Nat.lt_or_eq_of_le ha with hlt | heq
@@ -356,14 +377,13 @@ theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
   refine ⟨a, countTo (earlierOwn r j a) j.index, hq, ha, hown, ?_⟩
   have hstart := hs.start _ hq
   have hfinish := hs.finish _ hq
-  have hcost := h.cost_le j
   have hfT' := hfT a _ ha hq hown
   generalize hqq : countTo (earlierOwn r j a) j.index = q at *
   -- A quiet instant by `a + f q` comes after its release, so it is done.
   by_cases hquiet : ∃ t, a < t ∧ t ≤ a + f q ∧ Quiet c r j t
   · obtain ⟨t, h₁, h₂, h₃⟩ := hquiet
     have hlt : r.release j.task j.index < t := Nat.not_le.mp fun hle => hlast t h₁ hle h₃
-    exact completed_mono h₂ (h₃ j (not_behind_self j) hlt)
+    exact Or.inl (completed_mono h₂ (h₃ j (not_behind_self j) hlt))
   have hnone : ∀ t, a < t → t ≤ a + f q → ¬ Quiet c r j t := fun t h₁ h₂ h₃ =>
     hquiet ⟨t, h₁, h₂, h₃⟩
   -- None, so `f q < L`: else the interval is quiet by `a + L`.
@@ -382,11 +402,13 @@ theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
       (max (a + f q) (r.release j.task j.index) + 1) :=
     ⟨⟨ha, Nat.lt_succ_of_le (Nat.le_max_right _ _)⟩, (quiet_iff j a).mpr hqa, fun t h₁ h₂ hqt =>
       hinside t h₁ h₂ ((quiet_iff j t).mp hqt)⟩
-  refine completed_in_busy_prefix (cost := (c.task j.task).cost) (rtct := 1) (F := s q + 1)
+  rcases Nat.eq_zero_or_pos p with hp0 | hp0
+  · exact Or.inr (hp0 ▸ Nat.zero_le _)
+  refine progress_in_busy_prefix (progress := p) (rtct := 1) (F := s q + 1)
     (ibfP := fun Δ => B + total X + q * (c.task j.task).cost + sumOver n (before c j.task) fun m => demand c m Δ)
     (ibfNP := fun Δ => s q +
       sumOver n (preempts c j.task) fun m => demand c m Δ - demand c m (s q + 1))
-    work_conserving_run trivial hpos habs hcost (by omega) (fun Δ hΔ hnd => ?_)
+    work_conserving_run trivial hpos habs (by omega) (fun Δ hΔ hnd => ?_)
     (fun hserv Δ hΔ hnd => ?_) (by omega) (by omega) (by omega)
   · -- before its start: all that is ahead of it
     show countIn (delayed r j) a (a + Δ) ≤ _
@@ -441,6 +463,28 @@ theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
     rw [hsum] at hbound
     omega
 
+/-- **Every job's end**: it is the job `q` of a busy period that starts at
+`a`, and is done by `a + f q`. Assumes `Obeys` and `Order` before `T`, where
+`T` is no earlier than the job's release and than `a + f q`: so the run after
+the bound is never read, and a bound may rest on others due earlier. -/
+theorem finish (h : Obeys c r) {j : Job n} {X : Fin n → Nat} {B L T : Nat}
+    (ho : Order c r j.task L X T) {s f : Nat → Nat}
+    (hs : SolvesShared c j.task B X L s f) (hpos : 0 < r.cost j)
+    (hrT : r.release j.task j.index ≤ T)
+    (hfT : ∀ a q, a ≤ r.release j.task j.index →
+      q < eta (c.task j.task).period (c.task j.task).jitter L →
+      a + q * (c.task j.task).period ≤ r.nominal j.task j.index + (c.task j.task).jitter →
+      a + f q ≤ T) :
+    ∃ a, ∃ q < eta (c.task j.task).period (c.task j.task).jitter L,
+      a ≤ r.release j.task j.index ∧
+      a + q * (c.task j.task).period ≤ r.nominal j.task j.index + (c.task j.task).jitter ∧
+      r.schedule.completed_by j (a + f q) := by
+  obtain ⟨a, q, hq, ha, hn, hdone⟩ := finish_upto h ho hs.upTo hpos hrT hfT
+  refine ⟨a, q, hq, ha, hn, ?_⟩
+  rcases hdone with hc | hserv
+  · exact hc
+  · exact Nat.le_trans (h.cost_le j) hserv
+
 /-- **From the actual release**: `R` bounds every response when it is at least
 `f q - (q * T - J)` for each job of the busy period, the inner difference cut
 at 0. Assumes `Obeys` and `Order`. -/
@@ -486,6 +530,62 @@ theorem response_from_nominal_shared (h : Obeys c r) {i : Fin n} {X : Fin n → 
   have h₂ := hR q hq
   dsimp only at hn
   exact completed_mono (by omega) hdone
+
+/-- **Progress from the actual release** (rlm #129): as
+`response_from_release_shared`, with the finish of `SolvesUpTo` for `p`: job
+`k` is done, or has had `p` units of service, within `R`. -/
+theorem response_from_release_upto (h : Obeys c r) {i : Fin n} {X : Fin n → Nat} {B L R k p : Nat}
+    (ho : Order c r i L X (r.release i k + R)) {s f : Nat → Nat}
+    (hs : SolvesUpTo c i B X L s f p)
+    (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
+      f q ≤ R + (q * (c.task i).period - (c.task i).jitter)) :
+    r.schedule.completed_by ⟨i, k⟩ (r.release i k + R) ∨
+      p ≤ r.schedule.service ⟨i, k⟩ (r.release i k + R) := by
+  rcases Nat.eq_zero_or_pos (r.cost ⟨i, k⟩) with h0 | hpos
+  · left
+    show r.cost ⟨i, k⟩ ≤ _
+    rw [h0]
+    exact Nat.zero_le _
+  have h₁ := (h.releases i).not_early k
+  obtain ⟨a, q, hq, ha, hn, hdone⟩ := finish_upto h (j := ⟨i, k⟩) ho hs hpos (Nat.le_add_right _ _)
+    fun a q ha hq hn => by
+      have := hR q hq
+      dsimp only at ha hn
+      omega
+  have h₂ := hR q hq
+  dsimp only at ha hn
+  have hle : a + f q ≤ r.release i k + R := by omega
+  rcases hdone with hc | hserv
+  · exact Or.inl (completed_mono hle hc)
+  · exact Or.inr (Nat.le_trans hserv (sumTo_mono _ hle))
+
+/-- **Progress from the nominal release** (rlm #129): as
+`response_from_nominal_shared`, with the finish of `SolvesUpTo` for `p`. -/
+theorem response_from_nominal_upto (h : Obeys c r) {i : Fin n} {X : Fin n → Nat} {B L R k p : Nat}
+    (ho : Order c r i L X (r.nominal i k + R)) {s f : Nat → Nat}
+    (hs : SolvesUpTo c i B X L s f p)
+    (hR : ∀ q < eta (c.task i).period (c.task i).jitter L,
+      f q + (c.task i).jitter ≤ R + q * (c.task i).period) :
+    r.schedule.completed_by ⟨i, k⟩ (r.nominal i k + R) ∨
+      p ≤ r.schedule.service ⟨i, k⟩ (r.nominal i k + R) := by
+  rcases Nat.eq_zero_or_pos (r.cost ⟨i, k⟩) with h0 | hpos
+  · left
+    show r.cost ⟨i, k⟩ ≤ _
+    rw [h0]
+    exact Nat.zero_le _
+  have hJ := hR 0 (le_eta (m := 0) (c.period_pos i) (by have := hs.length_pos; omega))
+  have hlate := (h.releases i).late_by k
+  obtain ⟨a, q, hq, _, hn, hdone⟩ := finish_upto h (j := ⟨i, k⟩) ho hs hpos (by dsimp only; omega)
+    fun a q _ hq hn => by
+      have := hR q hq
+      dsimp only at hn
+      omega
+  have h₂ := hR q hq
+  dsimp only at hn
+  have hle : a + f q ≤ r.nominal i k + R := by omega
+  rcases hdone with hc | hserv
+  · exact Or.inl (completed_mono hle hc)
+  · exact Or.inr (Nat.le_trans hserv (sumTo_mono _ hle))
 
 /-- **From the actual release, with rank order**: the general bound with
 nothing behind. Assumes that the executor schedules by rules 1 to 6 (`Obeys`,

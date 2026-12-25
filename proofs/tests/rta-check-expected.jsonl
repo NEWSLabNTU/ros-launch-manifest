@@ -35,3 +35,11 @@
 {"answer":{"unanalysable":"lock"},"id":"lock-inherit-nested-refused","task":0}
 {"answer":"bounded","id":"d5-lower-tail-executor-lock-inherit","task":0}
 {"answer":"bounded","id":"d5-lower-tail-executor-lock-inherit","task":1}
+{"answer":"bounded","id":"d1-lone-own-tick.callback","task":0}
+{"answer":"not_shown","id":"d1-lone-own-tick.callback-below","task":0}
+{"answer":"bounded","id":"d1-lone-own-tick.tail","task":0}
+{"answer":"bounded","id":"d2-per-component-tick.callback","task":0}
+{"answer":"bounded","id":"d2-per-component-tick.callback","task":1}
+{"answer":"bounded","id":"d2-per-component-tick.callback","task":2}
+{"answer":"not_shown","id":"d2-per-component-tick.callback-below","task":2}
+{"error":"r_ends: missing","id":"format4-r-ends-missing"}

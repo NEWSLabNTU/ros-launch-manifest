@@ -38,6 +38,8 @@ as predicates over σ.
 | `RlmProofs/Rta/{Counting,Busy,Demand}.lean` | busy intervals: at most one blocking job, and a bound on the length |
 | `RlmProofs/Rta/Response.lean` | the response-time bound of nano-ros's analysis, from the actual and from the nominal release |
 | `RlmProofs/Check/Response.lean` | the checker of a response-time bound: it tests an analysis's numbers, or names the premise that leaves a callback unanalysable |
+| `RlmProofs/Check/OwnTail.lean` | each task's own tail charged to its jobs, and the check of a bound to the end of the callback, which charges the analysed job no tail of its own |
+| `RlmProofs/Check/OwnTailExample.lean` | a run of nano-ros's case d2 in which the own-tail premises hold and a callback ends before its tail |
 | `RtaCheck.lean` | `lake exe rta-check`: reads cases in the format of `docs/rta-check-format.md` and prints `Check.answer`'s answer per claim; no logic of its own |
 | `simulate_rta.py` | random cores run by the same rules, each response compared with that bound; not part of CI |
 

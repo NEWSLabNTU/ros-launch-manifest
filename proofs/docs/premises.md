@@ -52,7 +52,7 @@ Every field is a premise. A field that is `none` counts as broken.
 | `budgeted` | core | `budget` | a budget (a server, or real-time throttling) holds a task back |
 | `suspends` | core | `suspension` | a job waits mid-run |
 | `locks` | core | `lock` | tasks share a lock. With `lockFacts` (format 3's `lock_facts`) and `nested = some false`, judged when every lock is under a ceiling protocol or priority inheritance, with a ceiling at least as urgent as every taker (under inheritance, the most urgent taker's level) and every taker's section stated. The blocking must then cover the longest lower section on a lock with a ceiling at the callback's level or more urgent; with any inheriting lock, the sum over every less urgent task of its cost, if it blocks by its threshold, or else its longest such section (`share`). Plain locks are refused |
-| `tail` | core | `tail` | a pass does work of its own after its callbacks. With each level's tail cost stated (`answerTail`, format 2's `tail_cost`), the tail is charged to every job of its level instead, and the core is judged; a level where a task's threshold is above its level is still refused |
+| `tail` | core | `tail` | a pass does work of its own after its callbacks. With each level's tail cost stated (`answerTail`, format 2's `tail_cost`), the tail is charged to every job of its level instead, and the core is judged; a level where a task's threshold is above its level is still refused. With each task's own tail cost stated (format 4), it is charged to that task's jobs only (`answerTaskTail`, or `answerOwnTail` for a bound to the end of the callback); a task with a tail cost whose threshold is above its level is refused |
 | `slot` | level | `queue` | which tasks share a queue; unstated, a level with two or more tasks is refused |
 | `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period |
 | `waits` | level | (switches to the pass count) | a job can wait one more pass of its level; `Rta/Passes.lean` bounds such a level by counting passes |
@@ -70,6 +70,36 @@ Read only when a tail is stated with its cost. Nothing proves them.
 - A tail of level `l` costs at most its stated cost, kernel overheads included.
 - A pass that ran no callback has no tail: work the executor does when it wakes
   with nothing to run is a task of its own.
+
+## Premises of each task's own tail (`Check/OwnTail.lean`)
+
+Read only when a tail is stated with each task's cost (format 4). Nothing
+proves them; `answerOwnTail_sound` takes them as `Runs` of the charged facts
+and a `TailSplit` of the run.
+
+- A job of task `i` causes at most its stated tail cost `tc i` of tail work,
+  kernel overheads included, and its callback costs at most `C_i`
+  (`TailSplit.tail_le`, `callback_le`).
+- That tail runs at `i`'s level on the worker of the job that caused it,
+  right after the callback, and the worker takes no other job before it is
+  done: the job the scheduler's rules speak of is the callback followed by its
+  tail (`TailSplit.split`), so a job of `i` costs at most `C_i + tc i`.
+- While the tail runs, the worker holds the level the callback held. The check
+  asks that a task with a tail cost has its threshold at its level, and
+  refuses (`tail`) one that holds a more urgent level.
+- The callback runs first in its job, so it has ended once the job has had the
+  service the callback needs (`TailSplit.callbackDone`). With `r_ends:
+  "callback"` the bound is on that instant; every other job that can delay it,
+  earlier jobs of the same task included, is charged its tail.
+- A component that ticks once for several of its callbacks in one pass is
+  charged once per callback. That is more than it does, and so passes.
+
+**Request pieces** (rlm #129, D3). A set-parameter or lifecycle request's
+piece of work runs at most once per request, and requests are at least the
+service's contract `min_interarrival` apart, so the piece is an ordinary
+sporadic task: at its level, threshold = level, cost the piece's cost, period
+the `min_interarrival`. It needs no premise or proof of its own; an unstated
+spacing leaves the task unstated, which the check cannot see (`task` above).
 
 ## Premises nothing reads
 

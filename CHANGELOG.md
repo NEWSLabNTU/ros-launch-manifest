@@ -6,6 +6,31 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.69 (unreleased)
+
+- **The response check can bound a callback to its own end, with each task's
+  own tail** (rlm #129, D1 and D2). A tail is now also stated per task: the
+  work a job of that task causes after its callback, its component's tick plus
+  the executor's hold work. Each task's jobs carry their own tail instead of
+  the longest tail of their level. A new check, `answerOwnTail` (and
+  `answerAllOwnTail`), bounds the end of the callback, the event nano-ros
+  reports deadlines on: every job that can delay it carries its tail, earlier
+  jobs of the same task included, and the callback's own job is charged its
+  callback only. `answerOwnTail_sound` states the premises it adds: a job is
+  its callback followed by the tail it causes, of at most the task's tail cost,
+  on one worker at the task's level. `answerTaskTail` keeps the bound to the
+  end of the tail, with costs per task; `answerTail` is the case where each
+  task's cost is its level's. A level whose callbacks take several messages
+  in one dispatch is refused by the new check. A run of nano-ros's case d2
+  meets the premises (`Check.OwnTailExample`).
+- **rta-check format 4.** `facts.tail_cost` lists `{ "task", "cost" }` per
+  task, and the required `r_ends` picks `"tail"` or `"callback"`. Formats 1
+  to 3 read and answer as before. Goldens: nano-ros's cases d1 and d2 of
+  rlm #129 with its own bounds (10; 90, 60 and 70), both bounded, and one
+  below each least bound, not shown.
+- **Premises:** request pieces of set-parameter and lifecycle services are
+  ordinary sporadic tasks at their level (rlm #129, D3); `premises.md` says so.
+
 ## v0.3.68 - 2026-12-25
 
 GRAMMAR_VERSION moves to 0.3.68 and the workspace version to 0.41.0, for the

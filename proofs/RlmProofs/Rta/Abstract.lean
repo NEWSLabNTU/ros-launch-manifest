@@ -231,6 +231,33 @@ theorem completed_in_busy_prefix {s : Schedule Job} {d : Delays Job} {arrives : 
   exact hnc (Nat.le_trans hcost (j_receives_enough_service hwc hj hpos hbusy (by omega)
     (Nat.le_trans (Nat.add_le_add_left (hNP hserv X (by omega) hnc) _) hX)))
 
+/-- **Some progress, in a busy prefix** (rlm #129): the same as
+`completed_in_busy_prefix`, but the second stage asks only for `progress`
+units of service, which may be less than the job's cost. Then the job is done
+by `t₁ + X`, or has had that much service by then. Nothing after `t₁ + X` is
+read. -/
+theorem progress_in_busy_prefix {s : Schedule Job} {d : Delays Job} {arrives : Job → Prop}
+    (hwc : work_conserving s d arrives) {j : Job} (hj : arrives j) (hpos : 0 < s.cost j)
+    {t₁ t₂ : Nat} (hbusy : busy_interval_prefix s d j t₁ t₂) {progress rtct F X : Nat}
+    {ibfP ibfNP : Nat → Nat} (hlong : t₁ + X < t₂)
+    (hP : ∀ Δ, t₁ + Δ < t₂ → ¬ s.completed_by j (t₁ + Δ) →
+      cumulative_interference d j t₁ (t₁ + Δ) ≤ ibfP Δ)
+    (hNP : rtct ≤ s.service j (t₁ + F) → ∀ Δ, t₁ + Δ < t₂ → ¬ s.completed_by j (t₁ + Δ) →
+      cumulative_interference d j t₁ (t₁ + Δ) ≤ ibfNP Δ)
+    (hFX : F ≤ X) (hF : rtct + ibfP F ≤ F) (hX : progress + ibfNP X ≤ X) :
+    s.completed_by j (t₁ + X) ∨ progress ≤ s.service j (t₁ + X) := by
+  have hstage : s.completed_by j (t₁ + F) ∨ rtct ≤ s.service j (t₁ + F) := by
+    by_cases hc : s.completed_by j (t₁ + F)
+    · exact Or.inl hc
+    · exact Or.inr (j_receives_enough_service hwc hj hpos hbusy (by omega)
+        (Nat.le_trans (Nat.add_le_add_left (hP F (by omega) hc) _) hF))
+  rcases hstage with hc | hserv
+  · exact Or.inl (s.completed_mono (Nat.add_le_add_left hFX _) hc)
+  by_cases hnc : s.completed_by j (t₁ + X)
+  · exact Or.inl hnc
+  · exact Or.inr (j_receives_enough_service hwc hj hpos hbusy (by omega)
+      (Nat.le_trans (Nat.add_le_add_left (hNP hserv X (by omega) hnc) _) hX))
+
 /-- **`uniprocessor_response_time_bound`**: `R` bounds the response time of
 every job of the task. -/
 theorem uniprocessor_response_time_bound {s : Schedule Job} {d : Delays Job}
