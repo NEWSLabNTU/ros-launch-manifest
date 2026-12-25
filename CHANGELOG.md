@@ -6,7 +6,12 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.68 (unreleased)
+## v0.3.68 - 2026-12-25
+
+GRAMMAR_VERSION moves to 0.3.68 and the workspace version to 0.41.0, for the
+API breaks below (`topic_timer_producers` takes the measured paths;
+`OnTimeoutContract` gains `route_ms`; new `Trigger::Event` and visibility
+fields on the model's wirings).
 
 - **A `min_rate` gap bound charges the publishing path's response spread**
   (K53, rlm #127, play_launch #185). **Semantics change.** Two publishes of a
