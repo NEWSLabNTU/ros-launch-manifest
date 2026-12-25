@@ -1260,7 +1260,7 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
     if !doc.is_hash() {
         return Err(type_err("", ctx, "`{ nodes, event_chains }`", &doc));
     }
-    only(&doc, ctx, &["nodes", "event_chains", "topics"])?;
+    only(&doc, ctx, &["nodes", "event_chains", "topics", "e2e"])?;
     for (n, nv) in entries(&doc, ctx, "nodes")? {
         let nctx = format_path(&format_path(ctx, "nodes"), &n);
         only(
@@ -1376,42 +1376,59 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
     for (t, tv) in entries(&doc, ctx, "topics")? {
         let tctx = format_path(&format_path(ctx, "topics"), &t);
         only(&tv, &tctx, &["e2e"])?;
-        let mut tr = TopicRealization::default();
-        let ev = &tv["e2e"];
-        if !ev.is_badvalue() {
-            let ectx = format_path(&tctx, "e2e");
-            if !ev.is_hash() {
-                return Err(type_err(
-                    &tctx,
-                    "e2e",
-                    "`{ carrier: companion | native }`",
-                    ev,
-                ));
-            }
-            only(ev, &ectx, &["carrier"])?;
-            tr.e2e_carrier = Some(match yaml_string(ev, "carrier", &ectx)?.as_deref() {
-                Some("companion") => E2eCarrier::Companion,
-                Some("native") => E2eCarrier::Native,
-                Some(other) => {
-                    return Err(field_err(
-                        &ectx,
-                        "carrier",
-                        &format!("`{other}` is not a carrier -- accepted: companion, native"),
-                    ));
-                }
-                None => {
-                    return Err(field_err(
-                        &ectx,
-                        "carrier",
-                        "required: how this target carries the protection, `companion` or \
-                         `native`",
-                    ));
-                }
-            });
-        }
+        let tr = TopicRealization {
+            e2e_carrier: realization_e2e(&tv["e2e"], &tctx)?,
+        };
         out.topics.insert(t, tr);
     }
+    // The target-wide default (since v0.3.70): every protected topic with no
+    // `topics.<t>.e2e` of its own.
+    out.e2e_carrier = realization_e2e(&doc["e2e"], ctx)?;
     Ok(out)
+}
+
+/// `e2e: { carrier: companion | native }` under `ctx` (a topic's
+/// `realization.topics.<t>`, or `realization` for the target-wide default).
+/// `None` when absent.
+fn realization_e2e(ev: &Yaml, ctx: &str) -> Result<Option<E2eCarrier>, ParseError> {
+    if ev.is_badvalue() {
+        return Ok(None);
+    }
+    let ectx = format_path(ctx, "e2e");
+    if !ev.is_hash() {
+        return Err(type_err(
+            ctx,
+            "e2e",
+            "`{ carrier: companion | native }`",
+            ev,
+        ));
+    }
+    if let Yaml::Hash(h) = ev
+        && let Some(k) = h
+            .keys()
+            .map(|k| k.as_str().unwrap_or(""))
+            .find(|k| *k != "carrier")
+    {
+        return Err(field_err(&ectx, k, "unknown key; accepted: carrier"));
+    }
+    Ok(Some(match yaml_string(ev, "carrier", &ectx)?.as_deref() {
+        Some("companion") => E2eCarrier::Companion,
+        Some("native") => E2eCarrier::Native,
+        Some(other) => {
+            return Err(field_err(
+                &ectx,
+                "carrier",
+                &format!("`{other}` is not a carrier -- accepted: companion, native"),
+            ));
+        }
+        None => {
+            return Err(field_err(
+                &ectx,
+                "carrier",
+                "required: how this target carries the protection, `companion` or `native`",
+            ));
+        }
+    }))
 }
 
 /// `resume: { after: <n> periods | <duration> }` under a `supervise:`

@@ -796,10 +796,7 @@ mod tests {
             }
         );
         // The missed deadline is the detection: the hop is the path alone.
-        assert_eq!(
-            reaction_hop_ms(&node.paths["stop"], "cmd", late),
-            Some(2.0)
-        );
+        assert_eq!(reaction_hop_ms(&node.paths["stop"], "cmd", late), Some(2.0));
         // A lost liveliness reports no late sample.
         assert_eq!(
             reaction_start(&node.paths["lost"], "cmd", late),
@@ -869,7 +866,10 @@ mod tests {
             ),
             ..qos
         };
-        assert_eq!(reaction_hop_ms(&node.paths["stop"], "cmd", app), Some(792.0));
+        assert_eq!(
+            reaction_hop_ms(&node.paths["stop"], "cmd", app),
+            Some(792.0)
+        );
     }
 
     #[test]

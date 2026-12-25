@@ -1103,7 +1103,7 @@ pub const FIELDS: &[Field] = &[
         "e2e",
         Context::Topic,
         Kind::Requirement,
-        "`{ data_id }` (since v0.3.63, nano-ros #7325): every sample of this topic travels E2E protected, framed with this Data ID, a counter, a timestamp and a CRC. The contract states WHAT is protected, once per topic, and both sides read it; HOW a target carries it is its platform file's `realization.topics.<t>.e2e.carrier` (`companion`: a framed copy on `/si/e2e<topic>`, what a stock ROS 2 publisher under play_launch can send; `native`: the transport's own header, nano-ros RFC-0028). A protected topic whose carrier no platform file states is `e2e-carrier-unstated`.",
+        "`{ data_id }` (since v0.3.63, nano-ros #7325): every sample of this topic travels E2E protected, framed with this Data ID, a counter, a timestamp and a CRC. The contract states WHAT is protected, once per topic, and both sides read it; HOW a target carries it is its platform file's `realization.topics.<t>.e2e.carrier`, or `realization.e2e.carrier` for every protected topic with no entry of its own (since v0.3.70) (`companion`: a framed copy on `/si/e2e<topic>`, what a stock ROS 2 publisher under play_launch can send; `native`: the transport's own header, nano-ros RFC-0028). A protected topic whose carrier no platform file states is `e2e-carrier-unstated`.",
     ),
     live(
         "visibility",

@@ -8,6 +8,14 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **A target-wide E2E carrier** (L4 via nano-ros). A platform file may state
+  `realization: { e2e: { carrier: companion | native } }` once, for every
+  E2E-protected topic that has no `realization.topics.<t>.e2e` of its own; a
+  topic's own entry wins. A launch tree with many protected topics no longer
+  repeats one line per topic in every top launch's platform file. The
+  platform file still follows the top launch only: an included launch
+  file's platform file is not read, since a target's realization is a
+  decision of the deployment. **API:** `Realization::e2e_carrier`.
 - **A target's measured time to match, against its discovery allowance**
   (play_launch #264). `measured.discovery.<node>/<subscriber>` in a
   platform file is a fifth reserved section of `measured:`, an `Observed`

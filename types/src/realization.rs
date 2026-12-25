@@ -28,6 +28,7 @@
 //!   topics:                         # since v0.3.63
 //!     <topic>:
 //!       e2e: { carrier: companion | native }
+//!   e2e: { carrier: companion | native }   # since v0.3.70: every other protected topic
 //! ```
 //!
 //! [`crate::Manifest::apply_realization`] folds one into a parsed manifest:
@@ -55,6 +56,13 @@ pub struct Realization {
     pub event_chains: BTreeMap<String, ChainRealization>,
     /// Keyed by topic name (since v0.3.63).
     pub topics: BTreeMap<String, TopicRealization>,
+    /// `realization.e2e.carrier` (since v0.3.70): the carrier of every
+    /// E2E-protected topic that has no `topics.<t>.e2e` of its own, so a
+    /// target that carries every protected topic one way states it once. A
+    /// topic's own entry wins. Not an entry of [`Self::entries`]: a default
+    /// that a launch tree with no protected topic does not use is not an
+    /// error.
+    pub e2e_carrier: Option<E2eCarrier>,
 }
 
 /// `realization.topics.<t>` (since v0.3.63).
@@ -464,6 +472,13 @@ impl Manifest {
                 report.matched.insert(format!("realization.topics.{t}.e2e"));
             }
         }
+        if let Some(carrier) = realization.e2e_carrier {
+            for td in self.topics.values_mut() {
+                if let Some(e) = td.e2e.as_mut().filter(|e| e.carrier.is_none()) {
+                    e.carrier = Some(carrier);
+                }
+            }
+        }
         for (t, td) in &self.topics {
             if td.e2e.is_some_and(|e| e.carrier.is_none()) {
                 report.notes.push(RealizationNote::CarrierUnstated {
@@ -501,6 +516,38 @@ mod tests {
         let r = parse_realization_str(platform).expect("realization");
         let rep = m.apply_realization(&r, &|n| Some(format!("/ns/{n}")));
         (m, rep)
+    }
+
+    /// `realization.e2e` (v0.3.70): a target-wide carrier for every protected
+    /// topic that states none of its own; a topic's own entry wins.
+    #[test]
+    fn a_target_wide_carrier_fills_every_unstated_topic() {
+        let contract = "nodes:\n  p: { pub: { a: {}, b: {}, c: {} } }\ntopics:\n  /a: { type: T, pub: [p/a], e2e: { data_id: 1 } }\n  /b: { type: T, pub: [p/b], e2e: { data_id: 2 } }\n  /c: { type: T, pub: [p/c] }\n";
+        let (m, rep) = realize(
+            contract,
+            "e2e: { carrier: companion }\ntopics:\n  /b: { e2e: { carrier: native } }\n",
+        );
+        assert_eq!(
+            m.topics["/a"].e2e.unwrap().carrier,
+            Some(E2eCarrier::Companion)
+        );
+        assert_eq!(
+            m.topics["/b"].e2e.unwrap().carrier,
+            Some(E2eCarrier::Native)
+        );
+        assert!(m.topics["/c"].e2e.is_none());
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
+        // A default is no entry: unused, it is not reported.
+        let r = parse_realization_str("e2e: { carrier: native }\n").unwrap();
+        assert!(r.entries().is_empty());
+        for (bad, needle) in [
+            ("e2e: { carrier: udp }\n", "not a carrier"),
+            ("e2e: {}\n", "required"),
+            ("e2e: companion\n", "carrier"),
+        ] {
+            let e = parse_realization_str(bad).unwrap_err().to_string();
+            assert!(e.contains(needle), "{bad}: {e}");
+        }
     }
 
     /// `realization.topics.<t>.e2e` (v0.3.63): the carrier is folded into

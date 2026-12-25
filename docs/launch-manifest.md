@@ -886,9 +886,11 @@ states it, `realization: { topics: { <t>: { e2e: { carrier: companion |
 native } } } }`. `companion` sends a framed copy of each sample on
 `/si/e2e<topic>` (`std_msgs/msg/UInt8MultiArray`), which is what a stock
 ROS 2 publisher can do under play_launch's E2E library; `native` uses the
-transport's own header (nano-ros RFC-0028). A protected topic whose carrier
-the platform file does not state cannot be realized, and the consumer
-reports it.
+transport's own header (nano-ros RFC-0028). Since v0.3.70 a target that
+carries every protected topic one way states it once, `realization: { e2e:
+{ carrier: companion } }`; a topic's own entry wins over it. A protected
+topic whose carrier the platform file does not state cannot be realized,
+and the consumer reports it.
 
 A stream split across topics (key frames on one, delta frames on another)
 states the dependency: `depends_on: <topic>` — this topic's samples are
