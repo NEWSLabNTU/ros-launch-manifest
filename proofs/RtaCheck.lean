@@ -2,17 +2,20 @@ import Lean.Data.Json
 import RlmProofs.Check.Response
 import RlmProofs.Check.Tail
 import RlmProofs.Check.OwnTail
+import RlmProofs.Check.Releases
 
 /-!
 # `lake exe rta-check`
 
-Reads cases in the format of `docs/rta-check-format.md` (versions 1 to 4), one
+Reads cases in the format of `docs/rta-check-format.md` (versions 1 to 5), one
 per line on standard input, and prints one line per claim with the answer of
 `RlmProofs.Check.answerTail` (or `answerAllTail`), which are `answer` and
 `answerAll` when no tail cost is stated. Format 4 states each task's own tail
 and where `R` ends: at the end of the tail, `answerTaskTail` (or
 `answerAllTaskTail`), or at the end of the callback, `answerOwnTail` (or
-`answerAllOwnTail`). It adds no logic of its own: it
+`answerAllOwnTail`). Format 5 states per task whether its releases are proved,
+and answers with the `Rel` forms of the format 4 checks (`Check/Releases.lean`).
+It adds no logic of its own: it
 decodes, calls the checker, and prints. A case that does not decode prints one
 `error` line and its claims are not checked. The exit status is 0 when every
 case decoded, whatever the answers, and 1 otherwise.
@@ -58,15 +61,30 @@ structure TaskIn where
   suspends : Option Bool
   waits : Option Bool
   bursts : Option Bool
+  /-- Format 5: whether its releases are proved to keep its period and jitter. -/
+  releases : Bool
 
-def taskIn (j : Json) (path : String) : Decode TaskIn := do
-  pure {
-    task := {
-      level := ← nat j path "level", rank := ← nat j path "rank",
-      threshold := ← nat j path "threshold", cost := ← nat j path "cost",
-      period := ← nat j path "period", jitter := ← nat j path "jitter" }
-    budgeted := ← optBool j path "budgeted", suspends := ← optBool j path "suspends"
-    waits := ← optBool j path "waits", bursts := ← optBool j path "bursts" }
+def taskIn (fmt : Nat) (j : Json) (path : String) : Decode TaskIn := do
+  let task : Task := {
+    level := ← nat j path "level", rank := ← nat j path "rank",
+    threshold := ← nat j path "threshold", cost := ← nat j path "cost",
+    period := ← nat j path "period", jitter := ← nat j path "jitter" }
+  let budgeted ← optBool j path "budgeted"
+  let suspends ← optBool j path "suspends"
+  let waits ← optBool j path "waits"
+  let bursts ← optBool j path "bursts"
+  -- Format 5: `releases`, "proved" or "unproved"; absent or
+  -- `null` is proved. Formats 1 to 4 have no such field, so one that names
+  -- it is refused rather than read as proved.
+  let releases ← match j.getObjVal? "releases" with
+    | .error _ | .ok .null => pure true
+    | .ok v => do
+      unless fmt ≥ 5 do throw s!"{path}releases: formats 1 to 4 have no releases; state format 5"
+      match v.getStr? with
+      | .ok "proved" => pure true
+      | .ok "unproved" => pure false
+      | _ => throw s!"{path}releases: not \"proved\" or \"unproved\""
+  pure { task, budgeted, suspends, waits, bursts, releases }
 
 def found (j : Json) (path : String) : Decode Found := do
   let p := path ++ "found."
@@ -79,6 +97,7 @@ def found (j : Json) (path : String) : Decode Found := do
 def whyName : Why → String
   | .budget => "budget" | .suspension => "suspension" | .lock => "lock"
   | .tail => "tail" | .burst => "burst" | .queue => "queue" | .invalid => "invalid"
+  | .releases => "releases"
 
 def answerJson : Answer → Json
   | .bounded => "bounded"
@@ -92,7 +111,7 @@ def check (line : String) : Decode (Json × Array Json) := do
     | .error e => throw s!"not JSON: {e}"
   let id ← field j "" "id"
   let fmt ← nat j "" "format"
-  unless fmt == 1 || fmt == 2 || fmt == 3 || fmt == 4 do
+  unless fmt == 1 || fmt == 2 || fmt == 3 || fmt == 4 || fmt == 5 do
     throw s!"format: {fmt} is not a format this checker knows"
   let facts ← field j "" "facts"
   -- Format 2 (rlm #123): `facts.tail_cost`, each level's tail cost. A level
@@ -100,7 +119,7 @@ def check (line : String) : Decode (Json × Array Json) := do
   -- it is refused rather than read as format 2.
   -- Format 4 (rlm #129) lists each task's own tail instead, read once the
   -- tasks are known.
-  let tc ← if fmt == 4 then pure none else match facts.getObjVal? "tail_cost" with
+  let tc ← if fmt ≥ 4 then pure none else match facts.getObjVal? "tail_cost" with
     | .error _ | .ok .null => pure none
     | .ok v => do
       unless fmt ≥ 2 do throw "facts.tail_cost: format 1 has no tail cost; state format 2"
@@ -116,7 +135,7 @@ def check (line : String) : Decode (Json × Array Json) := do
   let .ok ts := (← field facts "facts." "tasks").getArr? | throw "facts.tasks: not a list"
   let mut tasks := #[]
   for h : m in [0:ts.size] do
-    tasks := tasks.push (← taskIn ts[m] s!"facts.tasks[{m}].")
+    tasks := tasks.push (← taskIn fmt ts[m] s!"facts.tasks[{m}].")
   let n := tasks.size
   let get (i : Fin n) : TaskIn := tasks[i.val]'(by omega)
   let slot ← match facts.getObjVal? "slot" with
@@ -167,7 +186,7 @@ def check (line : String) : Decode (Json × Array Json) := do
     slot := slot, lockFacts := lockFacts, nested := nested }
   -- Format 4 (rlm #129): `facts.tail_cost` per task, `{ "task", "cost" }`,
   -- and `r_ends`, the event `R` ends at.
-  let tcTask : Option (Fin n → Nat) ← if fmt != 4 then pure none else
+  let tcTask : Option (Fin n → Nat) ← if fmt < 4 then pure none else
     match facts.getObjVal? "tail_cost" with
     | .error _ | .ok .null => pure none
     | .ok v => do
@@ -188,7 +207,7 @@ def check (line : String) : Decode (Json × Array Json) := do
   let tl : Option (TailLock n) ← match facts.getObjVal? "tail_lock" with
     | .error _ | .ok .null => pure none
     | .ok v => do
-      unless fmt == 4 do throw "facts.tail_lock: formats 1 to 3 have no tail lock; state format 4"
+      unless fmt ≥ 4 do throw "facts.tail_lock: formats 1 to 3 have no tail lock; state format 4"
       let p := "facts.tail_lock."
       let lock ← nat v p "lock"
       unless lock < lockFacts.length do
@@ -202,9 +221,9 @@ def check (line : String) : Decode (Json × Array Json) := do
       pure (some { lock, hold, handoff := ← optBool v p "handoff" })
   let toCallback ← match j.getObjVal? "r_ends" with
     | .error _ | .ok .null =>
-      if fmt == 4 then throw "r_ends: missing" else pure false
+      if fmt ≥ 4 then throw "r_ends: missing" else pure false
     | .ok v => do
-      unless fmt == 4 do throw "r_ends: formats 1 to 3 have no r_ends; state format 4"
+      unless fmt ≥ 4 do throw "r_ends: formats 1 to 3 have no r_ends; state format 4"
       match v.getStr? with
       | .ok "tail" => pure false
       | .ok "callback" => pure true
@@ -227,6 +246,7 @@ def check (line : String) : Decode (Json × Array Json) := do
         throw s!"claims[{k}].task: task {t} already has a claim"
       claims := claims.push (⟨t, ht⟩, ← nat cs[k] p "R", ← found cs[k] p)
     else throw s!"claims[{k}].task: {t} is not < {n}"
+  let rel (i : Fin n) : Bool := (get i).releases
   let line (i : Fin n) (a : Answer) : Json :=
     Json.mkObj [("id", id), ("task", Json.num i.val), ("answer", answerJson a)]
   if all then
@@ -236,13 +256,23 @@ def check (line : String) : Decode (Json × Array Json) := do
         throw s!"claims: answerAll needs a claim for every task, and task {m} has none"
     let w (i : Fin n) : Found := ((byTask i).map (·.2.2)).getD ⟨0, 0, [], []⟩
     let r (i : Fin n) : Nat := ((byTask i).map (·.2.1)).getD 0
-    if fmt == 4 then
+    if fmt == 5 then
+      if toCallback then
+        pure (id, claims.map fun (i, _, _) => line i (answerAllOwnTailRel f rel tcTask tl w origin r i))
+      else
+        pure (id, claims.map fun (i, _, _) => line i (answerAllTaskTailRel f rel tcTask tl w origin r i))
+    else if fmt == 4 then
       if toCallback then
         pure (id, claims.map fun (i, _, _) => line i (answerAllOwnTail f tcTask tl w origin r i))
       else
         pure (id, claims.map fun (i, _, _) => line i (answerAllTaskTail f tcTask tl w origin r i))
     else
       pure (id, claims.map fun (i, _, _) => line i (answerAllTail f tc w origin r i))
+  else if fmt == 5 then
+    if toCallback then
+      pure (id, claims.map fun (i, r, w) => line i (answerOwnTailRel f rel tcTask tl i w origin r))
+    else
+      pure (id, claims.map fun (i, r, w) => line i (answerTaskTailRel f rel tcTask tl i w origin r))
   else if fmt == 4 then
     if toCallback then
       pure (id, claims.map fun (i, r, w) => line i (answerOwnTail f tcTask tl i w origin r))

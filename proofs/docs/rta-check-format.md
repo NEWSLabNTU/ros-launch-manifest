@@ -109,6 +109,26 @@ with no `tail_cost`. A format 1
 to 3 case that names `r_ends` is a decode error, and formats 1 to 3 keep
 their answers.
 
+**Format 5** is format 4 with an optional per-task field,
+`facts.tasks[m].releases`: `"proved"` or `"unproved"`, whether the task's
+releases are proved to keep its `period` and `jitter`. Absent or `null` is
+`"proved"`, and any other value is a decode error. A message-released
+callback, whose publisher's rate nothing proves, is `"unproved"`; its
+`period` and `jitter` are still required, and read only as numbers. A claim
+about task `k` is answered `unanalysable releases` when some task of `k`'s
+level or a more urgent one (a smaller `level`) is unproved; the cut is by
+level, so a task on `k`'s level ranked behind it counts too. A less urgent
+unproved task refuses nothing: it holds `k` up only by blocking, through its
+cost and its sections, and the answer is the one format 4 gives. Precedence:
+`invalid` (a period of 0, a threshold less urgent than its level, or tasks of
+one slot that differ in level or rank) first, then `releases`, then every
+other refusal in format 4's order. The checks are `answerTaskTailRel`,
+`answerOwnTailRel` and their `answerAll` forms (`Check/Releases.lean`); a
+`bounded` is proved with the release premise only for the tasks of `k`'s
+level or a more urgent one (`answerTaskTailRel_sound`). A format 1 to 4 case
+that names `releases` is a decode error, and formats 1 to 4 keep their
+answers.
+
 A section is the longest the task holds the lock in any run, stated, kernel
 overheads included. The largest hold time seen in runs is evidence about
 the lock, not a bound on it, and is not a section.
@@ -132,15 +152,16 @@ unit-free. A negative or fractional number is a decode error.
 |---|---|---|
 | `facts.tasks[m].level`, `rank`, `threshold`, `cost`, `period`, `jitter` | `CoreFacts.task m : Task` | all required |
 | `facts.tasks[m].budgeted`, `suspends`, `waits`, `bursts` | `CoreFacts.budgeted m` etc. | `bool` or absent |
+| `facts.tasks[m].releases` | `rel m` of `answerTaskTailRel` / `answerOwnTailRel` and their `answerAll` forms (`Check/Releases.lean`) | format 5 only; `"proved"` or `"unproved"`, absent or `null` is `"proved"` |
 | `facts.locks`, `facts.tail` | `CoreFacts.locks`, `tail` | `bool` or absent |
 | `facts.tail_cost` | `tc : Nat → Nat` of `answerTail` / `answerAllTail` (`Check/Tail.lean`) | formats 2 and 3; a list of `{ "level", "cost" }`, one entry per level at most; a level it does not list costs 0; absent means no cost is stated |
-| `facts.tail_cost` | `tc : Fin n → Nat` of `answerTaskTail` / `answerOwnTail` and their `answerAll` forms (`Check/OwnTail.lean`) | format 4; a list of `{ "task", "cost" }`, one entry per task at most, `task < n`; a task it does not list costs 0; absent means no cost is stated |
+| `facts.tail_cost` | `tc : Fin n → Nat` of `answerTaskTail` / `answerOwnTail` and their `answerAll` forms (`Check/OwnTail.lean`) | formats 4 and 5; a list of `{ "task", "cost" }`, one entry per task at most, `task < n`; a task it does not list costs 0; absent means no cost is stated |
 | `facts.slot` | `CoreFacts.slot` | list of `n` naturals, or absent |
-| `facts.lock_facts[k].protocol`, `ceiling`, `takers` | `CoreFacts.lockFacts : List LockFacts` | formats 3 and 4; `protocol` is `"ceiling"`, `"inherit"` or `"plain"`; `takers` a list of `{ "task", "section" }`, `section` a natural or absent / `null` (not stated); absent means no lock facts |
-| `facts.nested` | `CoreFacts.nested` | formats 3 and 4; `bool` or absent |
-| `format` | none | `1`, `2`, `3` or `4`; required |
-| `facts.tail_lock.lock`, `hold`, `handoff` | `TailLock` of `answerTaskTail` / `answerOwnTail` (`Check/OwnTail.lean`) | format 4 only; `lock` a place in `lock_facts`; `hold` `"per_piece"` or `"whole_tail"`, `handoff` a `bool`, each absent / `null` when not stated; absent means the tails hold their own level |
-| `r_ends` | which checker | format 4 only, and required there: `"tail"` or `"callback"` |
+| `facts.lock_facts[k].protocol`, `ceiling`, `takers` | `CoreFacts.lockFacts : List LockFacts` | formats 3 to 5; `protocol` is `"ceiling"`, `"inherit"` or `"plain"`; `takers` a list of `{ "task", "section" }`, `section` a natural or absent / `null` (not stated); absent means no lock facts |
+| `facts.nested` | `CoreFacts.nested` | formats 3 to 5; `bool` or absent |
+| `format` | none | `1` to `5`; required |
+| `facts.tail_lock.lock`, `hold`, `handoff` | `TailLock` of `answerTaskTail` / `answerOwnTail` (`Check/OwnTail.lean`) | formats 4 and 5; `lock` a place in `lock_facts`; `hold` `"per_piece"` or `"whole_tail"`, `handoff` a `bool`, each absent / `null` when not stated; absent means the tails hold their own level |
+| `r_ends` | which checker | formats 4 and 5, and required there: `"tail"` or `"callback"` |
 | `id` | none | a join key, unique per producer run |
 | `producer.name`, `producer.version` | none | provenance, never parsed out of `id` |
 | `origin` | `Origin` | `"nominal"` or `"actual"` |
@@ -166,6 +187,7 @@ would be a second copy of the input that could drift from it.
 {"id":"rt-engine/bounded/0042","task":1,"answer":"bounded"}
 {"id":"...","task":0,"answer":"not_shown"}
 {"id":"...","task":2,"answer":{"unanalysable":"queue"}}
+{"id":"...","task":0,"answer":{"unanalysable":"releases"}}
 {"id":"...","error":"claims[0].task: 3 is not < 2"}
 ```
 

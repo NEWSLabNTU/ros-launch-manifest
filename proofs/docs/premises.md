@@ -23,7 +23,7 @@ urgent, and rank 0 inside a level. A run obeys rules 1 to 6, the fields of
 
 | Rule | Field | Meaning | State |
 | --- | --- | --- | --- |
-| 6 | `releases`, `in_order` | releases keep the period and the jitter, in index order | assumed |
+| 6 | `releases`, `in_order` | releases keep the period and the jitter, in index order. A bound reads `releases` only of the tasks of its callback's level and the more urgent ones (`ObeysCut`, `RunsCut`); a less urgent task holds it up only by blocking | assumed |
 | 1 | `cost_le`, `only_pending` | no job costs more than its task's cost; only released, unfinished jobs run | assumed |
 | 2 | `never_idle` | the CPU is never idle while a job waits | assumed |
 | 5 | `start` | a job starts only when no job of a more urgent level waits | assumed |
@@ -56,6 +56,7 @@ Every field is a premise. A field that is `none` counts as broken.
 | `slot` | level | `queue` | which tasks share a queue; unstated, a level with two or more tasks is refused |
 | `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period |
 | `waits` | level | (switches to the pass count) | a job can wait one more pass of its level; `Rta/Passes.lean` bounds such a level by counting passes |
+| `rel` (format 5's `releases`) | the callback's level and the more urgent ones | `releases` | whether a task's releases are proved to keep its period and jitter (`Check/Releases.lean`); absent is proved. A less urgent unproved task refuses nothing. The cut is by level, so a task on the callback's level ranked behind it counts. Format 5 answers `invalid` first, then `releases`, then the refusals above in their order |
 
 A period of 0, a threshold less urgent than its level, or tasks of one slot
 that differ in level or rank are refused as `invalid`.

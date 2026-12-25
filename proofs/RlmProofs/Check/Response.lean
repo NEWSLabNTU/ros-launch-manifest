@@ -125,6 +125,9 @@ inductive Why where
   /-- A period of 0, a threshold less urgent than its level, or tasks of one
   queue that differ in level or rank. -/
   | invalid
+  /-- A task of its level or a more urgent one whose releases are not stated
+  to keep a period and a jitter (format 5, `Check/Releases.lean`). -/
+  | releases
   deriving DecidableEq, Repr
 
 /-- The release a bound counts from. -/

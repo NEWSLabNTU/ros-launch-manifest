@@ -21,6 +21,31 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   that nano-ros refuses, at registration, a subscription whose QoS history
   depth differs from the declared one (it still refuses no undeclared
   endpoint). Docs only.
+- **A bound needs proved releases only up to its own level** (rlm #137,
+  play_launch #234). **Proof change and `rta-check` format 5.** A bound for a callback now rests
+  on the period and jitter of the tasks of its level and the more urgent ones
+  only (`ObeysCut`, `RunsCut`, `answer_sound_cut` and its siblings for the
+  tails, the bursts and `answerAll`, which states each claim with its own
+  cut): a less urgent task holds it up only by blocking, through its cost and
+  its sections. So a timer more urgent than every message-released callback
+  gets a proved bound whatever those callbacks' periods. The all-tasks
+  theorems (`answer_sound`, `answerAll_sound`, ...) keep their names and
+  statements, as corollaries. Format 5 is format 4 with an optional
+  `facts.tasks[m].releases`, `"proved"` or `"unproved"`, absent meaning
+  proved and any other value a decode error (as is the field in formats 1 to
+  4, which keep their answers). A claim about task `k` is
+  `unanalysable releases` when some task of `k`'s level or a more urgent one
+  is unproved; the cut is by level, so a task on `k`'s level ranked behind it
+  counts, and a less urgent one refuses nothing. Precedence: `invalid` first,
+  then `releases`, then every other refusal in its order. The checks are
+  `answerTaskTailRel`, `answerOwnTailRel` and their `answerAll` forms
+  (`Check/Releases.lean`).
+- **API (Lean):** `Rta.ObeysCut`, `Obeys.cut`, `ObeysCut.mono`,
+  `ObeysCut.obeys`; `Check.RunsCut`, `RunsAllCut`, `Runs.cut`, `RunsAll.cut`;
+  `Why.releases`. The `Rta` response theorems (`response_from_*`) and
+  `Bursts`, `Passes`, `PassesLevel` and `Workload` lemmas now take
+  `ObeysCut` at the bounded task's level, with a level premise where a lemma
+  reads another task's releases; an `Obeys` passes as `h.cut _`.
 - **A path can be released by E2E verdicts** (nano-ros #7776). **Grammar
   addition.** `trigger: { event: { e2e_verdict: { topics: all | [/t, ...],
   depth: N } } }`, a third alternative under `event:`: the path runs on the

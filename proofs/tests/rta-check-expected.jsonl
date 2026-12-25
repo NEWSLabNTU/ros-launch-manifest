@@ -52,3 +52,29 @@
 {"answer":"bounded","id":"d5-tail-lock-per-piece-handoff.callback","task":1}
 {"answer":{"unanalysable":"tail"},"id":"d5-tail-lock-per-piece-no-handoff-refused","task":0}
 {"answer":{"unanalysable":"tail"},"id":"d5-tail-lock-handoff-unstated-refused","task":0}
+{"answer":"bounded","id":"rel-all-proved","task":0}
+{"answer":"bounded","id":"rel-all-proved","task":1}
+{"answer":"bounded","id":"rel-all-proved","task":2}
+{"answer":"bounded","id":"rel-all-proved","task":3}
+{"answer":"bounded","id":"rel-less-urgent-unproved","task":0}
+{"answer":"bounded","id":"rel-less-urgent-unproved","task":1}
+{"answer":"bounded","id":"rel-less-urgent-unproved","task":2}
+{"answer":{"unanalysable":"releases"},"id":"rel-less-urgent-unproved","task":3}
+{"answer":"bounded","id":"rel-less-urgent-unproved-all","task":0}
+{"answer":"bounded","id":"rel-less-urgent-unproved-all","task":1}
+{"answer":"bounded","id":"rel-less-urgent-unproved-all","task":2}
+{"answer":{"unanalysable":"releases"},"id":"rel-less-urgent-unproved-all","task":3}
+{"answer":"bounded","id":"rel-same-level-behind-unproved","task":0}
+{"answer":{"unanalysable":"releases"},"id":"rel-same-level-behind-unproved","task":1}
+{"answer":{"unanalysable":"releases"},"id":"rel-same-level-behind-unproved","task":2}
+{"answer":{"unanalysable":"releases"},"id":"rel-more-urgent-unproved","task":0}
+{"answer":{"unanalysable":"releases"},"id":"rel-more-urgent-unproved","task":1}
+{"answer":{"unanalysable":"releases"},"id":"rel-before-tail","task":0}
+{"answer":{"unanalysable":"invalid"},"id":"rel-invalid-first","task":0}
+{"answer":{"unanalysable":"invalid"},"id":"rel-invalid-first","task":1}
+{"error":"facts.tasks[1].releases: not \"proved\" or \"unproved\"","id":"rel-unknown-string"}
+{"error":"facts.tasks[3].releases: formats 1 to 4 have no releases; state format 5","id":"rel-format4-names-releases"}
+{"answer":"bounded","id":"rel-format4-unchanged","task":0}
+{"answer":"bounded","id":"rel-format4-unchanged","task":1}
+{"answer":"bounded","id":"rel-format4-unchanged","task":2}
+{"answer":"bounded","id":"rel-format4-unchanged","task":3}

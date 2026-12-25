@@ -48,3 +48,5 @@ import RlmProofs.Check.OwnTail
 import RlmProofs.Check.OwnTailExample
 import RlmProofs.Check.TailLockExample
 import RlmProofs.Check.LockExample
+import RlmProofs.Check.Releases
+import RlmProofs.Check.ReleasesExample
