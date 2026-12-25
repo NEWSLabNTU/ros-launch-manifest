@@ -961,10 +961,20 @@ interval for that class is the **min** over them
 
 | Fault class | Mechanism read |
 |-------------|----------------|
-| `omission` | the effective `qos.lease_duration` (subscriber over topic); and `sub.max_outage`, but **only** under `fault_reaction.mechanism: diagnostics \| application` |
+| `omission` | the effective `qos.lease_duration` and the effective `qos.deadline` (subscriber over topic); and `sub.max_outage`, but **only** under `fault_reaction.mechanism: diagnostics \| application` |
 | `late` | the effective `qos.deadline`, `sub.max_latency` |
 | `loss` | `sub.max_outage` (a run of lost or late samples is a silence; `drop.max_consecutive` × the topic's period before v0.3.48) |
 | `reported` | the guard **is** a detector's output: its period + the publishing path's `max_latency` |
+
+A QoS deadline counts for `omission` as well as `late`. The requested
+deadline bounds the gap between two samples, so the `deadline_missed` event
+fires when a topic goes silent, one deadline after the last sample at the
+latest; that is the same reading a path released by that event already has
+(`trigger: { event: { deadline_missed } }`, which may react to `late` and
+`omission`). Before v0.3.69 the deadline counted only for `late`, so a hazard
+`on: omission` guarded by a deadline alone was refused as unguarded. Like a
+lease, a deadline starts with the first sample: neither notices a publisher
+that never sent one, which is a start-up requirement, not this hazard.
 
 `max_outage` is gated on the mechanism because under `qos`, the default,
 only middleware events fire; `diagnostics` and `application` mean the node

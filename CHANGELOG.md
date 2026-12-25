@@ -8,6 +8,15 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.69 (unreleased)
 
+- **A QoS deadline detects omission** (FDTI, `hazard-unguarded`). A
+  subscriber's effective `qos.deadline` now counts as a detector for
+  `on: omission`, with the deadline as its detection time, as well as for
+  `on: late`. The deadline bounds the gap between samples, so its
+  `deadline_missed` event fires when the topic goes silent; a path released
+  by that event could already react to `omission`. A hazard `on: omission`
+  whose reacting subscribers state only a deadline was refused as unguarded
+  before and is accepted now. Semantics change in the checker
+  (`detector_interval_ms`); no grammar change.
 - **The response check can bound a callback to its own end, with each task's
   own tail** (rlm #129, D1 and D2). A tail is now also stated per task: the
   work a job of that task causes after its callback, its component's tick plus
