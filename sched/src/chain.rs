@@ -64,6 +64,12 @@ pub enum EffectiveTrigger {
         kind: ros_launch_manifest_types::QosEvent,
         endpoints: Vec<String>,
     },
+    /// Fires on an E2E verdict (a refused or reported frame) of these
+    /// protected topics (since v0.3.70, nano-ros #7776): `kind: e2e_verdict`,
+    /// `value: { topics: all | [/t], depth: N }`. Never released by a take;
+    /// ranked by its `max_latency` as an input path, like `event`.
+    #[serde(rename = "e2e_verdict")]
+    E2eVerdict(ros_launch_manifest_types::E2eVerdictTrigger),
     /// No trigger fact could be derived (no explicit `trigger:`, no legacy
     /// `input:`).
     Unclassified,
@@ -435,6 +441,14 @@ mod tests {
                 kind: ros_launch_manifest_types::QosEvent::DeadlineMissed,
                 endpoints: vec!["cmd".into()],
             },
+            EffectiveTrigger::E2eVerdict(ros_launch_manifest_types::E2eVerdictTrigger {
+                topics: ros_launch_manifest_types::VerdictTopics::Listed(vec!["/cmd".into()]),
+                depth: 4,
+            }),
+            EffectiveTrigger::E2eVerdict(ros_launch_manifest_types::E2eVerdictTrigger {
+                topics: ros_launch_manifest_types::VerdictTopics::All,
+                depth: 1,
+            }),
             EffectiveTrigger::Unclassified,
         ] {
             assert_eq!(roundtrip(&v), v);

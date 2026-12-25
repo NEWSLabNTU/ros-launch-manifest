@@ -122,13 +122,15 @@ fn publisher_unrated(manifest: &Manifest, pub_ref: &str) -> Option<bool> {
         !producers.is_empty()
             && producers
                 .iter()
-                // A QoS event path sends only on a fault (register K54).
+                // A QoS event path sends only on a fault (register K54), and
+                // an E2E verdict path only on a refused or reported frame.
                 .all(|t| {
                     matches!(
                         t,
                         EffectiveTrigger::Once
                             | EffectiveTrigger::Aperiodic
                             | EffectiveTrigger::Event { .. }
+                            | EffectiveTrigger::E2eVerdict(_)
                     )
                 }),
     )

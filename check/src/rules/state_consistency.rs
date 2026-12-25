@@ -71,6 +71,9 @@ impl ValidationRule for StateConsistencyRule {
                     // too (register K54).
                     EffectiveTrigger::Input(eps)
                     | EffectiveTrigger::Event { endpoints: eps, .. } => Some(eps),
+                    // An E2E verdict trigger names topics, not this node's
+                    // subscribers: it uses none of them.
+                    EffectiveTrigger::E2eVerdict(_) => None,
                     _ => None,
                 })
                 .flatten()

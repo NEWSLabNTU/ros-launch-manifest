@@ -66,6 +66,9 @@ pub enum Context {
     TriggerTimer,
     /// The map under `trigger: { event: ... }` (since v0.3.68, register K54).
     TriggerEvent,
+    /// The map under `trigger: { event: { e2e_verdict: ... } }` (since
+    /// v0.3.70, nano-ros #7776).
+    TriggerE2eVerdict,
     /// A `reads:` entry written as a map (since v0.3.68, register K56).
     ReadsEntry,
     /// The map under `sync:`.
@@ -214,6 +217,7 @@ impl Context {
             Context::Trigger => "trigger",
             Context::TriggerTimer => "trigger.timer",
             Context::TriggerEvent => "trigger.event",
+            Context::TriggerE2eVerdict => "trigger.event.e2e_verdict",
             Context::ReadsEntry => "paths.<name>.reads[]",
             Context::Sync => "sync",
             Context::Loss => "links.<name>.loss",
@@ -1386,6 +1390,25 @@ pub const FIELDS: &[Field] = &[
         Context::TriggerEvent,
         Kind::Design,
         "The subscribers whose matched writer losing its liveliness (`qos.lease_duration` expiring) releases the path. Detection time: the lease duration. Starts a fault reaction covering `omission`.",
+    ),
+    live(
+        "e2e_verdict",
+        Context::TriggerEvent,
+        Kind::Design,
+        "The E2E verdicts of protected topics release the path (since v0.3.70, nano-ros #7776): `{ topics: all | [/topic, ...], depth: N }`. A verdict is a frame a checking subscription refused or reported; the path never runs on a take, and for data flow it is like `aperiodic`. Every subscription that checks a listed topic verifies each frame itself, so two such subscriptions on one topic give two verdicts per frame: the path's arrival bound is the sum over the topics of the topic's rate times its checking subscriptions in the unit, unknown when any rate is (`consequence::e2e_verdict_arrival`). `reads:` is refused on such a path. A `fault_reaction.reaction` naming it starts no reaction yet (`reaction-unreachable`): which fault classes a verdict serves is undecided.",
+    ),
+    // ── trigger.event.e2e_verdict ──
+    live(
+        "topics",
+        Context::TriggerE2eVerdict,
+        Kind::Design,
+        "Whose verdicts release the path: `all`, or a non-empty list of absolute topic names. Each listed topic must be declared in the contract with `e2e: { data_id }` (`e2e-verdict-unprotected`). `all` is every protected topic a subscriber receives in the node's unit (process or image), which one contract cannot see: the consumer resolves it per unit (`resolve_e2e_verdict_topics`), and `all` naming none is `e2e-verdict-empty`.",
+    ),
+    live(
+        "depth",
+        Context::TriggerE2eVerdict,
+        Kind::Design,
+        "The verdict queue depth, an integer >= 1. Required, with no default: how many verdicts wait for the path before the oldest is dropped is a design choice the realizer sizes a queue from.",
     ),
     // ── trigger.timer ──
     removed(
@@ -3148,6 +3171,9 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::Trigger, "event", "0.3.68"),
     (Context::TriggerEvent, "deadline_missed", "0.3.68"),
     (Context::TriggerEvent, "liveliness_lost", "0.3.68"),
+    (Context::TriggerEvent, "e2e_verdict", "0.3.70"),
+    (Context::TriggerE2eVerdict, "topics", "0.3.70"),
+    (Context::TriggerE2eVerdict, "depth", "0.3.70"),
     (Context::ReadsEntry, "ep", "0.3.68"),
     (Context::ReadsEntry, "selects", "0.3.68"),
     (Context::ArrivalCurve, "rate", "0.3.21"),

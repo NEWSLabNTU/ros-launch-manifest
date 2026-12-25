@@ -2652,8 +2652,9 @@ fn test_registry_has_no_placeholder_rules() {
     // `event-trigger-unknown` and `event-trigger-qos-unstated` (K54), and 44
     // with the five visibility rules: `export-violated`,
     // `external-not-exported`, `visibility-and-exports`, `closure-unknown`
-    // and `export-unused` (K55). 45 with `reads-selects-unknown` (K56).
-    assert_eq!(ids.len(), 45, "registered rules: {ids:?}");
+    // and `export-unused` (K55). 45 with `reads-selects-unknown` (K56). 46
+    // since v0.3.70: `e2e-verdict-unprotected` (nano-ros #7776).
+    assert_eq!(ids.len(), 46, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();

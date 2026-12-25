@@ -228,6 +228,14 @@ The **layer** column (play_launch phase 107) separates the core grammar every co
 |---|---|---|---|---|
 | `deadline_missed` | design | core | since v0.3.68 | The subscribers whose requested `qos.deadline` passing with no sample releases the path, once per missed deadline period. Detection time: the deadline. Starts a fault reaction covering `late` or `omission`. |
 | `liveliness_lost` | design | core | since v0.3.68 | The subscribers whose matched writer losing its liveliness (`qos.lease_duration` expiring) releases the path. Detection time: the lease duration. Starts a fault reaction covering `omission`. |
+| `e2e_verdict` | design | core | since v0.3.70 | The E2E verdicts of protected topics release the path (since v0.3.70, nano-ros #7776): `{ topics: all | [/topic, ...], depth: N }`. A verdict is a frame a checking subscription refused or reported; the path never runs on a take, and for data flow it is like `aperiodic`. Every subscription that checks a listed topic verifies each frame itself, so two such subscriptions on one topic give two verdicts per frame: the path's arrival bound is the sum over the topics of the topic's rate times its checking subscriptions in the unit, unknown when any rate is (`consequence::e2e_verdict_arrival`). `reads:` is refused on such a path. A `fault_reaction.reaction` naming it starts no reaction yet (`reaction-unreachable`): which fault classes a verdict serves is undecided. |
+
+## `trigger.event.e2e_verdict`
+
+| key | kind | layer | status | meaning |
+|---|---|---|---|---|
+| `topics` | design | core | since v0.3.70 | Whose verdicts release the path: `all`, or a non-empty list of absolute topic names. Each listed topic must be declared in the contract with `e2e: { data_id }` (`e2e-verdict-unprotected`). `all` is every protected topic a subscriber receives in the node's unit (process or image), which one contract cannot see: the consumer resolves it per unit (`resolve_e2e_verdict_topics`), and `all` naming none is `e2e-verdict-empty`. |
+| `depth` | design | core | since v0.3.70 | The verdict queue depth, an integer >= 1. Required, with no default: how many verdicts wait for the path before the oldest is dropped is a design choice the realizer sizes a queue from. |
 
 ## `trigger.timer`
 

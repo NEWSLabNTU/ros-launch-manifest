@@ -8,10 +8,17 @@
 //!   QoS key, on itself or on its topic: `qos.deadline` for
 //!   `deadline_missed`, `qos.lease_duration` for `liveliness_lost`. Without
 //!   it the event never fires, so the path never runs.
+//! - `e2e-verdict-unprotected` (error, since v0.3.70, nano-ros #7776): an
+//!   `event: { e2e_verdict }` trigger lists a topic that this contract does
+//!   not declare with `e2e: { data_id }`. Only a protected topic's frames are
+//!   checked, so no verdict of it ever comes. `topics: all` is not judged
+//!   here: what it names depends on the unit (process or image), which the
+//!   consumer resolves with `consequence::resolve_e2e_verdict_topics`
+//!   (`e2e-verdict-empty`).
 
 use super::{ValidationRule, endpoint_topic::topic_for_sub};
 use crate::{CheckContext, graph::DataflowGraph};
-use ros_launch_manifest_types::{EffectiveTrigger, Manifest, QosDecl};
+use ros_launch_manifest_types::{EffectiveTrigger, Manifest, QosDecl, VerdictTopics};
 
 pub struct EventTriggerUnknownRule;
 
@@ -92,6 +99,47 @@ impl ValidationRule for EventTriggerQosUnstatedRule {
     }
 }
 
+pub struct E2eVerdictUnprotectedRule;
+
+impl ValidationRule for E2eVerdictUnprotectedRule {
+    fn id(&self) -> &str {
+        "e2e-verdict-unprotected"
+    }
+
+    fn check(&self, manifest: &Manifest, _graph: &DataflowGraph, ctx: &mut CheckContext) {
+        for (nname, node) in &manifest.nodes {
+            for (pname, path) in &node.paths {
+                let EffectiveTrigger::E2eVerdict(v) = path.effective_trigger() else {
+                    continue;
+                };
+                let VerdictTopics::Listed(topics) = &v.topics else {
+                    continue; // `all`: the consumer's, per unit
+                };
+                for t in topics {
+                    let why = match manifest.topics.get(t) {
+                        Some(decl) if decl.e2e.is_some() => continue,
+                        Some(_) => format!("'{t}' declares no `e2e: {{ data_id }}`"),
+                        // Declared in another contract of the tree, maybe
+                        // protected there: judged where the tree is merged,
+                        // as `e2e-required-undeclared` is.
+                        None => continue,
+                    };
+                    ctx.error(
+                        self.id(),
+                        &format!("nodes.{nname}.paths.{pname}.trigger.event.e2e_verdict.topics"),
+                        format!(
+                            "path '{pname}' of node '{nname}' is released by the E2E verdicts \
+                             of '{t}', but {why}: only a protected topic's frames are checked, \
+                             so no verdict of it ever comes. Declare `topics.{t}.e2e: {{ \
+                             data_id: <0..=0xFFFF> }}`, or drop it from the list"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::run_checks;
@@ -142,6 +190,43 @@ mod tests {
             )),
             [("event-trigger-unknown".to_string(), at)]
         );
+    }
+
+    fn verdict(topics: &str, e2e: &str) -> String {
+        format!(
+            "nodes:\n  gate:\n    sub:\n      cmd: {{}}\n    pub:\n      stop: {{}}\n    \
+             paths:\n      report:\n        trigger: {{ event: {{ e2e_verdict: {{ topics: \
+             {topics}, depth: 4 }} }} }}\n        output: [stop]\n        max_latency: \
+             2ms\ntopics:\n  /cmd: {{ type: T, sub: [gate/cmd]{e2e} }}\n"
+        )
+    }
+
+    fn verdict_rules(yaml: &str) -> Vec<(String, String)> {
+        let m = parse_manifest_str(yaml).unwrap();
+        run_checks(&m)
+            .diagnostics
+            .iter()
+            .filter(|d| d.rule_id.starts_with("e2e-verdict"))
+            .map(|d| (d.rule_id.clone(), d.path.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_verdict_trigger_lists_protected_topics_only() {
+        let at = "nodes.gate.paths.report.trigger.event.e2e_verdict.topics".to_string();
+        let protected = ", e2e: { data_id: 7 }";
+        assert!(verdict_rules(&verdict("[/cmd]", protected)).is_empty());
+        assert_eq!(
+            verdict_rules(&verdict("[/cmd]", "")),
+            [("e2e-verdict-unprotected".to_string(), at)]
+        );
+        // A topic this contract does not declare is judged where the tree
+        // is merged.
+        assert!(verdict_rules(&verdict("[/cmd, /nope]", protected)).is_empty());
+        // `all` is resolved per unit by the consumer, not here.
+        assert!(verdict_rules(&verdict("all", "")).is_empty());
+        // Not a QoS event: the K54 rules do not judge it.
+        assert!(rules(&verdict("[/cmd]", "")).is_empty());
     }
 
     /// The topic's QoS counts: the subscriber inherits it field by field.

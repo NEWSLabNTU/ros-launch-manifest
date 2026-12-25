@@ -2561,6 +2561,7 @@ impl PathDecl {
                     kind: *kind,
                     endpoints: endpoints.clone(),
                 },
+                Trigger::E2eVerdict(v) => EffectiveTrigger::E2eVerdict(v.clone()),
             };
         }
         EffectiveTrigger::Unclassified
@@ -2617,6 +2618,64 @@ pub enum Trigger {
         kind: QosEvent,
         endpoints: Vec<String>,
     },
+    /// The E2E verdicts of these protected topics (since v0.3.70, nano-ros
+    /// #7776): `{ event: { e2e_verdict: { topics: all | [/t, ...], depth: N
+    /// } } }`. Written under `event:` beside the QoS events, but a sibling
+    /// variant here, because a verdict is no QoS event and names topics, not
+    /// subscribers. A release is a verdict (a refused or reported frame) of
+    /// a checking subscription of a listed topic, never a take; for data
+    /// flow it is like `aperiodic`, as [`Trigger::Event`] is.
+    #[serde(rename = "e2e_verdict")]
+    E2eVerdict(E2eVerdictTrigger),
+}
+
+/// `trigger: { event: { e2e_verdict: { topics, depth } } }` (since v0.3.70,
+/// nano-ros #7776).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct E2eVerdictTrigger {
+    /// Whose verdicts release the path.
+    pub topics: VerdictTopics,
+    /// The verdict queue depth, >= 1. Required: no default.
+    pub depth: u32,
+}
+
+/// The topics an [`E2eVerdictTrigger`] listens to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerdictTopics {
+    /// `all`: every E2E-protected topic a subscriber receives in the node's
+    /// unit (process or image). Resolved by the consumer, which knows the
+    /// unit; one manifest cannot.
+    All,
+    /// These absolute topic names, non-empty.
+    Listed(Vec<String>),
+}
+
+impl Serialize for VerdictTopics {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            VerdictTopics::All => s.serialize_str("all"),
+            VerdictTopics::Listed(topics) => topics.serialize(s),
+        }
+    }
+}
+
+/// The same two shapes the contract writes: the string `all`, or a list.
+impl<'de> serde::Deserialize<'de> for VerdictTopics {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Shape {
+            Word(String),
+            List(Vec<String>),
+        }
+        match Shape::deserialize(d)? {
+            Shape::Word(w) if w == "all" => Ok(VerdictTopics::All),
+            Shape::Word(w) => Err(serde::de::Error::custom(format!(
+                "`{w}` is neither `all` nor a list of topics"
+            ))),
+            Shape::List(l) => Ok(VerdictTopics::Listed(l)),
+        }
+    }
 }
 
 /// The QoS event an [`Trigger::Event`] path is released by (register K54).
@@ -2674,6 +2733,9 @@ pub enum EffectiveTrigger {
         kind: QosEvent,
         endpoints: Vec<String>,
     },
+    /// The E2E verdicts of these topics ([`Trigger::E2eVerdict`], since
+    /// v0.3.70).
+    E2eVerdict(E2eVerdictTrigger),
     /// No explicit `trigger:` and no (non-empty) legacy `input:` list —
     /// trigger facts are not derivable. Never silently assumed to be a
     /// timer.

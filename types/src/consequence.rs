@@ -161,6 +161,10 @@ fn path_rate(
         EffectiveTrigger::Event { .. } => DerivedRate::Unknown(
             "an `event` trigger — it fires on a QoS event, which a healthy run never raises",
         ),
+        EffectiveTrigger::E2eVerdict(_) => DerivedRate::Unknown(
+            "an `e2e_verdict` trigger — it fires on a refused or reported frame, which a \
+             healthy run never raises",
+        ),
         EffectiveTrigger::Unclassified => DerivedRate::Unknown("a path with no declared trigger"),
     }
 }
@@ -634,6 +638,10 @@ pub fn reaction_start(
                 None => ReactionStart::Unreachable,
             }
         }
+        // Which fault classes an E2E verdict serves (only `reported`, or more)
+        // is UNDECIDED (nano-ros #7776): until it is, a verdict path starts no
+        // fault reaction, rather than one for a guessed class.
+        EffectiveTrigger::E2eVerdict(_) => ReactionStart::Unreachable,
         _ => ReactionStart::Unreachable,
     }
 }
@@ -673,6 +681,96 @@ pub fn reaction_hop_reading_ms(
         ReactionStart::Read => read_wait_ms.map(|w| latency + w),
         ReactionStart::Event { wait_ms, .. } => Some(latency + wait_ms),
         ReactionStart::Unreachable => None,
+    }
+}
+
+/// One topic an [`crate::E2eVerdictTrigger`] listens to, as
+/// [`e2e_verdict_arrival`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VerdictTopicArrival {
+    /// The topic's rate in Hz, as [`effective_topic_rate`] gives it (the
+    /// derived rate, else the written `rate`). `None` when neither is known.
+    pub rate_hz: Option<f64>,
+    /// The subscriptions in the unit that check this topic's frames.
+    pub checking_subscriptions: u32,
+}
+
+/// The arrival bound of an E2E verdict path (`trigger: { event: {
+/// e2e_verdict } }`, since v0.3.70, nano-ros #7776), in verdicts per second:
+/// the sum over its topics of the topic's rate times the number of
+/// subscriptions in the unit that check it. Each checking subscription
+/// verifies every frame itself, so two subscriptions on one protected topic
+/// give two verdicts per frame, and nothing is deduplicated. A verdict is
+/// raised only for a refused or reported frame, so this is an upper bound,
+/// reached when every frame is one.
+///
+/// The representation is the topic's RATE in Hz ([`DerivedRate`] /
+/// [`effective_topic_rate`]), the topic-level arrival the rest of this module
+/// propagates; a subscriber's `arrival_curve` is a per-endpoint admission
+/// bound and is not read here. `None` when any topic's rate is unknown (or
+/// not a finite, non-negative number): an unknown arrival is unbounded,
+/// never zero.
+pub fn e2e_verdict_arrival(topics: impl IntoIterator<Item = VerdictTopicArrival>) -> Option<f64> {
+    let mut total = 0.0;
+    for t in topics {
+        let hz = t.rate_hz.filter(|hz| hz.is_finite() && *hz >= 0.0)?;
+        total += hz * f64::from(t.checking_subscriptions);
+    }
+    Some(total)
+}
+
+/// The rule id of [`resolve_e2e_verdict_topics`]'s refusal.
+pub const E2E_VERDICT_EMPTY: &str = "e2e-verdict-empty";
+
+/// Why [`resolve_e2e_verdict_topics`] refused (`e2e-verdict-empty`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerdictTopicsError {
+    /// `topics: all` named no protected topic a subscriber receives in the
+    /// unit: the path could never be released.
+    Empty,
+}
+
+impl std::fmt::Display for VerdictTopicsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VerdictTopicsError::Empty => f.write_str(
+                "`e2e_verdict: { topics: all }` names no E2E-protected topic a subscriber of \
+                 this unit receives, so no verdict can ever release the path",
+            ),
+        }
+    }
+}
+
+/// The E2E-protected topics that a subscriber receives, over the
+/// manifests of one unit (process or image): each topic that declares
+/// `e2e: { data_id }` and names a subscriber. The input
+/// [`resolve_e2e_verdict_topics`] resolves `all` against.
+pub fn unit_protected_topics<'a>(
+    manifests: impl IntoIterator<Item = &'a crate::Manifest>,
+) -> std::collections::BTreeSet<String> {
+    manifests
+        .into_iter()
+        .flat_map(|m| m.topics.iter())
+        .filter(|(_, t)| t.e2e.is_some() && !t.subscribers.is_empty())
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The topics an E2E verdict path listens to in its unit (since v0.3.70,
+/// nano-ros #7776). A list is returned as written (whether each is
+/// protected is the per-manifest `e2e-verdict-unprotected`); `all` is every
+/// topic of `unit_protected`, the protected topics a subscriber receives in
+/// the node's unit ([`unit_protected_topics`]), which only the consumer that
+/// assembles the unit knows. `all` resolving to none is
+/// [`VerdictTopicsError::Empty`] ([`E2E_VERDICT_EMPTY`]).
+pub fn resolve_e2e_verdict_topics(
+    topics: &crate::VerdictTopics,
+    unit_protected: &std::collections::BTreeSet<String>,
+) -> Result<Vec<String>, VerdictTopicsError> {
+    match topics {
+        crate::VerdictTopics::Listed(list) => Ok(list.clone()),
+        crate::VerdictTopics::All if unit_protected.is_empty() => Err(VerdictTopicsError::Empty),
+        crate::VerdictTopics::All => Ok(unit_protected.iter().cloned().collect()),
     }
 }
 
@@ -831,6 +929,77 @@ mod tests {
             reaction_start(&node.paths["stop"], "other", late),
             ReactionStart::Unreachable
         );
+    }
+
+    /// nano-ros #7776 (v0.3.70): which classes an E2E verdict serves is
+    /// undecided, so a verdict path starts no fault reaction.
+    #[test]
+    fn an_e2e_verdict_path_starts_no_fault_reaction_yet() {
+        let m = crate::parse_manifest_str(
+            "nodes:\n  gate:\n    sub:\n      cmd:\n        qos: { deadline: 100ms }\n        \
+             fault_reaction: { reaction: report, within: 200ms }\n    \
+             pub:\n      out: {}\n    paths:\n      report:\n        \
+             trigger: { event: { e2e_verdict: { topics: [/cmd], depth: 2 } } }\n        \
+             output: [out]\n        max_latency: 2ms\n",
+        )
+        .unwrap();
+        let node = &m.nodes["gate"];
+        let facts = node.reaction_facts("cmd").unwrap();
+        assert_eq!(
+            reaction_start(&node.paths["report"], "cmd", facts),
+            ReactionStart::Unreachable
+        );
+        assert_eq!(reaction_hop_ms(&node.paths["report"], "cmd", facts), None);
+    }
+
+    /// nano-ros #7776: each checking subscription verifies every frame, so
+    /// verdicts add per subscription; an unknown rate is an unknown arrival.
+    #[test]
+    fn a_verdict_arrives_once_per_checking_subscription_per_frame() {
+        let t = |rate_hz, checking_subscriptions| VerdictTopicArrival {
+            rate_hz,
+            checking_subscriptions,
+        };
+        assert_eq!(e2e_verdict_arrival([t(Some(10.0), 1)]), Some(10.0));
+        // Two subscriptions on one topic: two verdicts per frame.
+        assert_eq!(e2e_verdict_arrival([t(Some(10.0), 2)]), Some(20.0));
+        assert_eq!(
+            e2e_verdict_arrival([t(Some(10.0), 2), t(Some(5.0), 1)]),
+            Some(25.0)
+        );
+        // A topic with no rate: unknown, never zero.
+        assert_eq!(e2e_verdict_arrival([t(Some(10.0), 1), t(None, 1)]), None);
+        assert_eq!(e2e_verdict_arrival([t(Some(f64::NAN), 1)]), None);
+        assert_eq!(e2e_verdict_arrival([]), Some(0.0));
+    }
+
+    /// nano-ros #7776: `all` is resolved per unit; resolving to none is
+    /// `e2e-verdict-empty`, a list is returned as written.
+    #[test]
+    fn all_resolves_against_the_units_protected_topics() {
+        let protected =
+            |yaml: &str| unit_protected_topics([&crate::parse_manifest_str(yaml).unwrap()]);
+        let unit = protected(
+            "nodes:\n  g: { sub: { a: {}, b: {} } }\ntopics:\n  \
+             /a: { type: T, sub: [g/a], e2e: { data_id: 1 } }\n  \
+             /b: { type: T, sub: [g/b] }\n  /c: { type: T, e2e: { data_id: 3 } }\n",
+        );
+        // `/b` is unprotected, `/c` has no subscriber.
+        assert_eq!(unit, ["/a".to_string()].into_iter().collect());
+        assert_eq!(
+            resolve_e2e_verdict_topics(&crate::VerdictTopics::All, &unit),
+            Ok(vec!["/a".to_string()])
+        );
+        let listed = crate::VerdictTopics::Listed(vec!["/x".to_string()]);
+        assert_eq!(
+            resolve_e2e_verdict_topics(&listed, &unit),
+            Ok(vec!["/x".to_string()])
+        );
+        let none = protected("nodes:\n  g: { sub: { a: {} } }\n");
+        let err = resolve_e2e_verdict_topics(&crate::VerdictTopics::All, &none).unwrap_err();
+        assert_eq!(err, VerdictTopicsError::Empty);
+        assert!(err.to_string().contains("topics: all"));
+        assert_eq!(E2E_VERDICT_EMPTY, "e2e-verdict-empty");
     }
 
     /// rlm #135: a subscriber that detects by its own clock before the QoS

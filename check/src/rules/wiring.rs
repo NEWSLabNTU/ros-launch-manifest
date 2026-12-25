@@ -44,6 +44,9 @@ impl ValidationRule for WiringRule {
                     ros_launch_manifest_types::EffectiveTrigger::Event { endpoints, .. } => {
                         endpoints
                     }
+                    // An E2E verdict trigger names topics, not subscribers to
+                    // wire (`e2e-verdict-unprotected` judges them).
+                    ros_launch_manifest_types::EffectiveTrigger::E2eVerdict(_) => Vec::new(),
                     _ => Vec::new(),
                 };
                 for input_ep in &inputs {

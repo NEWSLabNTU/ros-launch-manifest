@@ -8,6 +8,33 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **A path can be released by E2E verdicts** (nano-ros #7776). **Grammar
+  addition.** `trigger: { event: { e2e_verdict: { topics: all | [/t, ...],
+  depth: N } } }`, a third alternative under `event:`: the path runs on the
+  E2E verdict (a refused or reported frame) of the listed protected topics,
+  never on a take, and for rates and data age it is like `aperiodic`; the
+  scheduling mapper ranks it by its `max_latency`, as an input path.
+  `depth`, the verdict queue depth, is required and at least 1; `topics` is
+  `all` or a non-empty list of absolute names, and `reads:` is refused on
+  such a path. The new error `e2e-verdict-unprotected` refuses a listed
+  topic the contract declares without `e2e: { data_id }`; a topic it does
+  not declare is judged where the tree is merged. `all` is
+  every protected topic a subscriber receives in the node's unit (process or
+  image), which one contract cannot see: the consumer resolves it with
+  `consequence::resolve_e2e_verdict_topics`, and `all` naming none is
+  `e2e-verdict-empty`. The arrival bound is the sum over the topics of the
+  topic's rate times its checking subscriptions in the unit, unknown when a
+  rate is (`consequence::e2e_verdict_arrival`). Which fault classes a
+  verdict serves is undecided, so a `fault_reaction.reaction` naming such a
+  path starts no reaction (`reaction-unreachable`).
+- **API:** `Trigger::E2eVerdict`, `EffectiveTrigger::E2eVerdict` (in types
+  and in sched, where the model carries it as `kind: e2e_verdict`; a sibling
+  of `Event`, not a `QosEvent`, so an exhaustive match on either enum gains
+  an arm), `E2eVerdictTrigger`, `VerdictTopics`,
+  `field_table::Context::TriggerE2eVerdict`;
+  `consequence::{e2e_verdict_arrival, VerdictTopicArrival,
+  resolve_e2e_verdict_topics, unit_protected_topics, VerdictTopicsError,
+  E2E_VERDICT_EMPTY}`.
 - **A target-wide E2E carrier** (L4 via nano-ros). A platform file may state
   `realization: { e2e: { carrier: companion | native } }` once, for every
   E2E-protected topic that has no `realization.topics.<t>.e2e` of its own; a

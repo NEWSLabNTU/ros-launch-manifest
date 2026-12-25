@@ -296,16 +296,18 @@ fn criticality_rank(c: Option<Criticality>) -> u8 {
 }
 
 /// The single ascending "time budget" a path contributes to non-chain
-/// ranking: a timer's period, or an input or QoS event path's declared
-/// `max_latency_ms` (an event path is a sporadic reaction with a deadline,
-/// register K54). `None` when the path carries no usable fact (`once`,
+/// ranking: a timer's period, or an input, QoS event or E2E verdict path's
+/// declared `max_latency_ms` (an event path is a sporadic reaction with a
+/// deadline, register K54; an E2E verdict path since v0.3.70). `None` when the path carries no usable fact (`once`,
 /// `spontaneous`, `unclassified`, or an input path with no declared
 /// deadline) — these never enter the ranking (design step 4:
 /// "once/spontaneous/fact-less -> SCHED_OTHER").
 fn path_budget_ms(path: &MapperPath) -> Option<f64> {
     match &path.effective_trigger {
         EffectiveTrigger::Timer { .. } => path.effective_trigger.period_ms(),
-        EffectiveTrigger::Input(_) | EffectiveTrigger::Event { .. } => path.max_latency_ms,
+        EffectiveTrigger::Input(_)
+        | EffectiveTrigger::Event { .. }
+        | EffectiveTrigger::E2eVerdict(_) => path.max_latency_ms,
         EffectiveTrigger::Once | EffectiveTrigger::Aperiodic | EffectiveTrigger::Unclassified => {
             None
         }

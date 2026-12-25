@@ -4621,6 +4621,18 @@ fn parse_path_decl(yaml: &Yaml, ctx: &str) -> Result<PathDecl, ParseError> {
     }
     reject_unknown_keys(yaml, ctx, Context::Path)?;
     let trigger = parse_trigger(yaml, ctx)?;
+    // An E2E verdict path (since v0.3.70) is released by the verdict, and the
+    // verdict carries what it reports: the path reads no sampled input, and a
+    // `reads:` beside it would claim a take the verdict never makes.
+    if matches!(trigger, Some(Trigger::E2eVerdict(_))) && !yaml["reads"].is_badvalue() {
+        return Err(field_err(
+            ctx,
+            "reads",
+            "a path released by `event: { e2e_verdict }` reads no sampled input: the E2E \
+             verdict releases it and carries what it reports. Delete `reads:`, or split the \
+             reading into a path of its own",
+        ));
+    }
 
     let sync = parse_sync(yaml, ctx)?;
     // `parse_trigger` returns no trigger for a timer whose rate is an
@@ -4903,10 +4915,13 @@ fn parse_trigger(doc: &Yaml, ctx: &str) -> Result<Option<Trigger>, ParseError> {
 /// of the node's subscribers. Whether each names a subscriber and states the
 /// matching QoS key is the checker's (`event-trigger-unknown`,
 /// `event-trigger-qos-unstated`), where the node's endpoints are known.
+/// `e2e_verdict: { topics, depth }` (since v0.3.70, nano-ros #7776) is the
+/// third alternative: [`parse_e2e_verdict_trigger`].
 fn parse_event_trigger(v: &Yaml, ctx: &str) -> Result<Trigger, ParseError> {
     let ectx = format_path(ctx, "trigger.event");
     const EXPECTED: &str = "exactly one of `deadline_missed` or `liveliness_lost`, a list of \
-                            this node's subscribers (`event: { deadline_missed: [cmd] }`)";
+                            this node's subscribers (`event: { deadline_missed: [cmd] }`), or \
+                            `e2e_verdict: { topics: all | [/topic, ...], depth: N }`";
     let hash = v
         .as_hash()
         .ok_or_else(|| field_err(ctx, "trigger.event", EXPECTED))?;
@@ -4918,11 +4933,12 @@ fn parse_event_trigger(v: &Yaml, ctx: &str) -> Result<Trigger, ParseError> {
     let kind = match key.as_str() {
         "deadline_missed" => QosEvent::DeadlineMissed,
         "liveliness_lost" => QosEvent::LivelinessLost,
+        "e2e_verdict" => return parse_e2e_verdict_trigger(&v["e2e_verdict"], &ectx),
         other => {
             return Err(field_err(
                 ctx,
                 "trigger.event",
-                &format!("`{other}` is not a QoS event: expected {EXPECTED}"),
+                &format!("`{other}` is not an event: expected {EXPECTED}"),
             ));
         }
     };
@@ -4935,6 +4951,89 @@ fn parse_event_trigger(v: &Yaml, ctx: &str) -> Result<Trigger, ParseError> {
         ));
     }
     Ok(Trigger::Event { kind, endpoints })
+}
+
+/// `trigger: { event: { e2e_verdict: { topics: all | [/t, ...], depth: N } }
+/// }` (since v0.3.70, nano-ros #7776). `topics` is the string `all` or a
+/// non-empty list of absolute topic names; `depth` is the verdict queue
+/// depth, required and >= 1. Whether each listed topic is protected is the
+/// checker's (`e2e-verdict-unprotected`); what `all` names is the
+/// consumer's, per unit ([`crate::consequence::resolve_e2e_verdict_topics`]).
+fn parse_e2e_verdict_trigger(v: &Yaml, ectx: &str) -> Result<Trigger, ParseError> {
+    let vctx = format_path(ectx, "e2e_verdict");
+    if v.as_hash().is_none() {
+        return Err(field_err(
+            ectx,
+            "e2e_verdict",
+            "expected a mapping `{ topics: all | [/topic, ...], depth: N }`",
+        ));
+    }
+    reject_unknown_keys(v, &vctx, Context::TriggerE2eVerdict)?;
+    let topics = match &v["topics"] {
+        Yaml::BadValue | Yaml::Null => {
+            return Err(field_err(
+                &vctx,
+                "topics",
+                "required: `all`, or a list of the protected topics whose verdicts release the \
+                 path",
+            ));
+        }
+        Yaml::String(s) if s == "all" => VerdictTopics::All,
+        Yaml::String(s) => {
+            return Err(field_err(
+                &vctx,
+                "topics",
+                &format!(
+                    "`{s}` is neither `all` nor a list: write `all`, or a list of absolute topic \
+                     names (`[{s}]`)"
+                ),
+            ));
+        }
+        Yaml::Array(arr) => {
+            let list = yaml_scalar_list(arr, "topics", &vctx)?;
+            if list.is_empty() {
+                return Err(field_err(
+                    &vctx,
+                    "topics",
+                    "names at least one protected topic, or is `all`",
+                ));
+            }
+            if let Some(rel) = list.iter().find(|t| !t.starts_with('/')) {
+                return Err(field_err(
+                    &vctx,
+                    "topics",
+                    &format!(
+                        "`{rel}` is not an absolute topic name: a verdict belongs to a topic, \
+                         written from the root (`/{rel}`)"
+                    ),
+                ));
+            }
+            VerdictTopics::Listed(list)
+        }
+        other => {
+            return Err(type_err(
+                &vctx,
+                "topics",
+                "`all` or a list of topics",
+                other,
+            ));
+        }
+    };
+    let depth = yaml_u32(v, "depth", &vctx)?.ok_or_else(|| {
+        field_err(
+            &vctx,
+            "depth",
+            "required: the verdict queue depth, an integer >= 1 (there is no default)",
+        )
+    })?;
+    if depth == 0 {
+        return Err(field_err(
+            &vctx,
+            "depth",
+            "must be >= 1: a queue of 0 holds no verdict",
+        ));
+    }
+    Ok(Trigger::E2eVerdict(E2eVerdictTrigger { topics, depth }))
 }
 
 /// A timer's rate (phase 93): the value, or the map form `{ value, source }`
@@ -7975,6 +8074,93 @@ nodes:
             let err = parse_manifest_str(&doc(bad)).unwrap_err().to_string();
             assert!(err.contains("trigger.event"), "{bad}: {err}");
         }
+    }
+
+    /// nano-ros #7776 (v0.3.70): `event: { e2e_verdict: { topics, depth } }`,
+    /// `topics` is `all` or a non-empty list of absolute names, `depth` is
+    /// required and >= 1; every refusal names the field.
+    #[test]
+    fn an_e2e_verdict_trigger_names_its_topics_and_a_depth() {
+        let doc = |event: &str| {
+            format!(
+                "nodes:\n  g:\n    sub:\n      a: {{}}\n    pub:\n      s: {{}}\n    \
+                 paths:\n      w: {{ trigger: {{ event: {event} }}, output: [s] }}\n"
+            )
+        };
+        let m =
+            parse_manifest_str(&doc("{ e2e_verdict: { topics: [/a, /b], depth: 4 } }")).unwrap();
+        let listed = E2eVerdictTrigger {
+            topics: VerdictTopics::Listed(vec!["/a".to_string(), "/b".to_string()]),
+            depth: 4,
+        };
+        assert_eq!(
+            m.nodes["g"].paths["w"].trigger,
+            Some(Trigger::E2eVerdict(listed.clone()))
+        );
+        assert_eq!(
+            m.nodes["g"].paths["w"].effective_trigger(),
+            EffectiveTrigger::E2eVerdict(listed.clone())
+        );
+        let m = parse_manifest_str(&doc("{ e2e_verdict: { topics: all, depth: 1 } }")).unwrap();
+        let all = E2eVerdictTrigger {
+            topics: VerdictTopics::All,
+            depth: 1,
+        };
+        assert_eq!(
+            m.nodes["g"].paths["w"].trigger,
+            Some(Trigger::E2eVerdict(all.clone()))
+        );
+        // The serialized form reads back as written.
+        for t in [listed, all] {
+            let json = serde_json::to_string(&t).unwrap();
+            assert_eq!(serde_json::from_str::<E2eVerdictTrigger>(&json).unwrap(), t);
+        }
+        assert_eq!(
+            serde_json::to_value(Trigger::E2eVerdict(E2eVerdictTrigger {
+                topics: VerdictTopics::All,
+                depth: 2,
+            }))
+            .unwrap(),
+            serde_json::json!({ "e2e_verdict": { "topics": "all", "depth": 2 } })
+        );
+
+        let at = "nodes.g.paths.w.trigger.event.e2e_verdict";
+        for (bad, field) in [
+            ("{ e2e_verdict: { topics: [/a] } }", "depth"),
+            ("{ e2e_verdict: { topics: [/a], depth: 0 } }", "depth"),
+            ("{ e2e_verdict: { topics: [/a], depth: -1 } }", "depth"),
+            ("{ e2e_verdict: { topics: [/a], depth: two } }", "depth"),
+            ("{ e2e_verdict: { topics: [], depth: 1 } }", "topics"),
+            ("{ e2e_verdict: { depth: 1 } }", "topics"),
+            ("{ e2e_verdict: { topics: [a], depth: 1 } }", "topics"),
+            ("{ e2e_verdict: { topics: some, depth: 1 } }", "topics"),
+            (
+                "{ e2e_verdict: { topics: all, depth: 1, burst: 2 } }",
+                "burst",
+            ),
+        ] {
+            let err = parse_manifest_str(&doc(bad)).unwrap_err().to_string();
+            assert!(err.contains(&format!("{at}.{field}")), "{bad}: {err}");
+        }
+        for bad in [
+            "{ e2e_verdict: { topics: all, depth: 1 }, deadline_missed: [a] }",
+            "{ e2e_verdict: [/a] }",
+        ] {
+            let err = parse_manifest_str(&doc(bad)).unwrap_err().to_string();
+            assert!(err.contains("trigger.event"), "{bad}: {err}");
+        }
+        // `reads:` is refused beside it, naming the verdict.
+        let err = parse_manifest_str(
+            "nodes:\n  g:\n    sub:\n      a: { sampled: true }\n    pub:\n      s: {}\n    \
+             paths:\n      w: { trigger: { event: { e2e_verdict: { topics: all, depth: 1 } } }, \
+             reads: [a], output: [s] }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("nodes.g.paths.w.reads") && err.contains("e2e_verdict"),
+            "{err}"
+        );
     }
 
     /// Phase 98 N4: each key renamed in v0.3.3 is refused since v0.3.6,

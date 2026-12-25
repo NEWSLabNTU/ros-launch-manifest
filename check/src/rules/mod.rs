@@ -122,6 +122,7 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         // v0.3.68 (rlm #128, K54): a path released by a QoS event.
         Box::new(event_trigger::EventTriggerUnknownRule),
         Box::new(event_trigger::EventTriggerQosUnstatedRule),
+        Box::new(event_trigger::E2eVerdictUnprotectedRule),
         // v0.3.55 (rlm #23): a subscriber's publish age, composed upstream
         // from where each sample's stamp starts.
         Box::new(publish_age::PublishAgeUnboundedRule),
