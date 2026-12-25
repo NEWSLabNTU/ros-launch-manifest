@@ -817,7 +817,7 @@ Every term carries its provenance: `{ max, min?, source, n?, run, conditions?, c
 | `ipi` | fact | core |  | M.ovh.ipi: per cross-core wake-up. |
 | `crpd` | fact | core |  | M.ovh.crpd: per preemption (cache-related). |
 | `monitor_check` | fact | core |  | M.ovh.monitor_check: per run-time check. |
-| `pass_chores` | fact | core |  | M.ovh.pass_chores: per executor pass. |
+| `pass_chores` | fact | core |  | M.ovh.pass_chores: per executor pass. Deprecated since v0.3.70 and kept only so old platform files parse: the chores between two callbacks depend on what the executor holds, so one number per host has no correct reading. Include them in each measured callback cost (the bound then runs to the end of the chores), or state them per task as the response check's tail cost. |
 | `idle_poll` | fact | core |  | M.ovh.idle_poll: per idle poll. |
 
 ## `measured.<target>.reservation_partition`

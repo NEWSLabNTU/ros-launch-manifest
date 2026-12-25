@@ -158,7 +158,7 @@ them. Each is one duration with its own provenance (section 4).
 | M.ovh.ipi | `overheads.ipi` | per cross-core wake-up. Not charged on nano-ros yet: an IPI is a named gap on a multi-core image there |
 | M.ovh.crpd | `overheads.crpd` | per preemption (cache-related) |
 | M.ovh.monitor_check | `overheads.monitor_check` | per run-time check |
-| M.ovh.pass_chores | `overheads.pass_chores` | per executor pass |
+| M.ovh.pass_chores | `overheads.pass_chores` | per executor pass; deprecated since v0.3.70: a measured callback cost includes the chores, or they are a per-task tail cost |
 | M.ovh.idle_poll | `overheads.idle_poll` | per idle poll |
 
 An overhead may be declared as covered by another term,

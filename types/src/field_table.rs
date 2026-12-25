@@ -2791,7 +2791,7 @@ pub const FIELDS: &[Field] = &[
         "pass_chores",
         Context::HostOverheads,
         Kind::Fact,
-        "M.ovh.pass_chores: per executor pass.",
+        "M.ovh.pass_chores: per executor pass. Deprecated since v0.3.70 and kept only so old platform files parse: the chores between two callbacks depend on what the executor holds, so one number per host has no correct reading. Include them in each measured callback cost (the bound then runs to the end of the chores), or state them per task as the response check's tail cost.",
     ),
     live(
         "idle_poll",

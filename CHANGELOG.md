@@ -8,6 +8,13 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **`measured.<target>.overheads.pass_chores` is deprecated** (play_launch
+  #284). The executor's work between two callbacks depends on what it holds
+  (measured 45, 69 and 118 µs at p50 for 1, 4 and 10 nodes on one host), so a
+  per-host number has no correct reading. A measured callback cost includes
+  the chores, and the bound then runs to their end, as the task-tail check
+  does; or they are stated per task as the response check's `tail_cost`. The
+  key still parses.
 - **The guarantees ledger states two nano-ros run-time checks it missed.**
   P2b's run-time cell is partial: FreeRTOS and Zephyr images report at boot a
   sched task at or above the transport band. P16's run-time note now says
