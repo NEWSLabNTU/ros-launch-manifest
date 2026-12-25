@@ -8,6 +8,12 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **With `miss` stated, a single late job is a counted miss, not a breach**
+  (play_launch #278). A path's or chain's `max_latency` is then a weakly-hard
+  deadline for run-time monitors: a late job is counted and reported at
+  info, and only `miss-window-runtime` and `miss-consecutive-runtime` are
+  errors, as `k13-miss-window-holds` already expected. Without `miss` every
+  late job is still an error. Static checks are unchanged. Docs only.
 - **The model records the middleware environment it was resolved under**
   (play_launch #249). New optional `meta.middleware_env`, by variable name
   (`RMW_IMPLEMENTATION`, `FASTDDS_BUILTIN_TRANSPORTS`): each the value, absent
