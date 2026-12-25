@@ -1452,6 +1452,15 @@ impl NodeDecl {
         let effective = QosDecl::effective(topic_qos, props.qos.as_ref());
         let qos = Some(&effective);
         let covers = |k: FaultKind| ov.on.is_empty() || ov.on.contains(&k);
+        let det = crate::consequence::Detectors {
+            deadline_ms: qos.and_then(|q| q.deadline).map(|d| d.as_millis_f64()),
+            lease_ms: qos
+                .and_then(|q| q.lease_duration)
+                .map(|d| d.as_millis_f64()),
+            max_outage_ms: props.max_outage.as_ref().and_then(crate::bound::Bound::ms),
+            max_latency_ms: props.max_latency.as_ref().and_then(crate::bound::Bound::ms),
+            mechanism: ov.mechanism,
+        };
         Some(crate::consequence::ReactionFacts {
             polls: self.timer_polls(&ov.reaction, sub),
             silent: crate::consequence::silence_is_noticed_by_the_node(
@@ -1465,6 +1474,8 @@ impl NodeDecl {
                 .map(|d| d.as_millis_f64()),
             covers_late: covers(FaultKind::Late),
             covers_omission: covers(FaultKind::Omission),
+            omission_detection_ms: crate::consequence::detection_ms(FaultKind::Omission, &det),
+            late_detection_ms: crate::consequence::detection_ms(FaultKind::Late, &det),
         })
     }
 }

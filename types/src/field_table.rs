@@ -1372,7 +1372,7 @@ pub const FIELDS: &[Field] = &[
         "event",
         Context::Trigger,
         Kind::Design,
-        "Output caused by a QoS event of these subscribers of the same node (since v0.3.68, register K54): `{ deadline_missed: [ep] }` or `{ liveliness_lost: [ep] }`, exactly one. Never released by a take: a job starts at the QoS event callback, and a realizer that cannot observe QoS events reports the path unverified. For data flow it is like `aperiodic` (no route arrives into it, no rate is inherited); a `fault_reaction.reaction` may name it, its hop charged the detection time on top of its `max_latency`. Each subscriber must state the matching QoS key, on itself or its topic (`event-trigger-qos-unstated`), and be a subscriber of the node (`event-trigger-unknown`).",
+        "Output caused by a QoS event of these subscribers of the same node (since v0.3.68, register K54): `{ deadline_missed: [ep] }` or `{ liveliness_lost: [ep] }`, exactly one. Never released by a take: a job starts at the QoS event callback, and a realizer that cannot observe QoS events reports the path unverified. For data flow it is like `aperiodic` (no route arrives into it, no rate is inherited); a `fault_reaction.reaction` may name it, its hop is its `max_latency` plus only the part of the event's detection time that falls after the subscriber's fastest detector for the class, 0 when the event is that detector (since v0.3.69, rlm #135: the hazard's detection interval already holds the detection time). Each subscriber must state the matching QoS key, on itself or its topic (`event-trigger-qos-unstated`), and be a subscriber of the node (`event-trigger-unknown`).",
     ),
     // ── trigger.event ──
     live(

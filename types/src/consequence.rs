@@ -428,9 +428,13 @@ pub enum ReactionStart {
     /// event }`, since v0.3.68, register K54): the event fires when the
     /// subscription has been silent for its detection time, the requested
     /// `qos.deadline` (`deadline_missed`, for `late` and `omission`) or the
-    /// writer's `qos.lease_duration` (`liveliness_lost`, for `omission`). The
-    /// hop costs `detection_ms` on top of the path's `max_latency`.
-    Event { detection_ms: f64 },
+    /// writer's `qos.lease_duration` (`liveliness_lost`, for `omission`).
+    /// `detection_ms` is when the event fires; `wait_ms` is how much of it
+    /// falls after the subscriber has already detected the fault, the part
+    /// the reaction hop is charged on top of the path's `max_latency` (rlm
+    /// #135): 0 when the event is the subscriber's fastest detector, because
+    /// the hazard's detection interval already holds that time.
+    Event { detection_ms: f64, wait_ms: f64 },
     /// None of these: the violation would never start it
     /// (`reaction-unreachable`). A path with no trigger in effect
     /// (`Unclassified`) is one, as are `once` and `aperiodic` paths, a timer
@@ -506,6 +510,52 @@ pub struct ReactionFacts {
     pub covers_late: bool,
     /// The reaction covers `omission` (its `on:` names it, or is omitted).
     pub covers_omission: bool,
+    /// When the subscriber itself detects a silence, in ms after the last
+    /// sample: [`detection_ms`] for `omission`. `None` when nothing it
+    /// declares counts for the class.
+    pub omission_detection_ms: Option<f64>,
+    /// When the subscriber itself detects a late sample, in ms:
+    /// [`detection_ms`] for `late`.
+    pub late_detection_ms: Option<f64>,
+}
+
+/// The detectors a subscriber declares, as [`detection_ms`] reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Detectors {
+    /// The effective requested `qos.deadline`, in ms.
+    pub deadline_ms: Option<f64>,
+    /// The effective `qos.lease_duration`, in ms.
+    pub lease_ms: Option<f64>,
+    /// The subscriber's `max_outage`, in ms.
+    pub max_outage_ms: Option<f64>,
+    /// The subscriber's `max_latency`, in ms.
+    pub max_latency_ms: Option<f64>,
+    /// The reaction's `fault_reaction.mechanism`.
+    pub mechanism: crate::DetectMechanism,
+}
+
+/// The fault detection time of one subscriber for one fault class, in ms:
+/// the fastest of its detectors that counts for the class (the FDTI table of
+/// contract-theory.md). `omission`: the deadline, the lease, and
+/// `max_outage` only under `diagnostics` or `application` (under `qos` only
+/// middleware events fire). `late`: the deadline and `max_latency`. `loss`:
+/// `max_outage`. `None` for any other class (`reported` is timed by the
+/// publishing path; the others have no subscriber detector here),
+/// and where nothing counts. One function, so the hazard's FDTI and the
+/// event hop of [`reaction_hop_reading_ms`] read the same detectors.
+pub fn detection_ms(kind: crate::FaultKind, d: &Detectors) -> Option<f64> {
+    use crate::FaultKind as F;
+    let outage = match d.mechanism {
+        crate::DetectMechanism::Qos => None,
+        _ => d.max_outage_ms,
+    };
+    let cands: [Option<f64>; 3] = match kind {
+        F::Omission => [d.deadline_ms, d.lease_ms, outage],
+        F::Late => [d.deadline_ms, d.max_latency_ms, None],
+        F::Loss => [d.max_outage_ms, None, None],
+        _ => [None, None, None],
+    };
+    cands.into_iter().flatten().reduce(f64::min)
 }
 
 /// Whether a reaction covering these classes is started by `event`
@@ -516,6 +566,26 @@ pub fn event_serves(event: crate::QosEvent, facts: &ReactionFacts) -> bool {
         crate::QosEvent::DeadlineMissed => facts.covers_late || facts.covers_omission,
         crate::QosEvent::LivelinessLost => facts.covers_omission,
     }
+}
+
+/// The part of an event's detection time that falls after the subscriber
+/// has detected the fault (rlm #135): for each class the reaction covers and
+/// the event reports, `event − the subscriber's own detection` when that is
+/// positive, and the worst over those classes, since the hop must hold for
+/// whichever fault occurs. A class the subscriber has no other detector for
+/// is detected by the event itself, so it adds nothing.
+pub fn event_wait_ms(event: crate::QosEvent, event_ms: f64, facts: &ReactionFacts) -> f64 {
+    let wait = |d: Option<f64>| (event_ms - d.unwrap_or(event_ms)).max(0.0);
+    let omission = if facts.covers_omission {
+        wait(facts.omission_detection_ms)
+    } else {
+        0.0
+    };
+    let late = match event {
+        crate::QosEvent::DeadlineMissed if facts.covers_late => wait(facts.late_detection_ms),
+        _ => 0.0,
+    };
+    omission.max(late)
 }
 
 /// How `path`, named by `subscriber`'s `fault_reaction.reaction`, starts.
@@ -555,7 +625,10 @@ pub fn reaction_start(
                 crate::QosEvent::LivelinessLost => facts.lease_ms,
             };
             match detection {
-                Some(detection_ms) => ReactionStart::Event { detection_ms },
+                Some(detection_ms) => ReactionStart::Event {
+                    detection_ms,
+                    wait_ms: event_wait_ms(kind, detection_ms, &facts),
+                },
                 // No detection time: the event never fires
                 // (`event-trigger-qos-unstated`).
                 None => ReactionStart::Unreachable,
@@ -598,7 +671,7 @@ pub fn reaction_hop_reading_ms(
         ReactionStart::Triggered => Some(latency),
         ReactionStart::Polled { sampling_ms } => Some(latency + sampling_ms),
         ReactionStart::Read => read_wait_ms.map(|w| latency + w),
-        ReactionStart::Event { detection_ms } => Some(latency + detection_ms),
+        ReactionStart::Event { wait_ms, .. } => Some(latency + wait_ms),
         ReactionStart::Unreachable => None,
     }
 }
@@ -658,6 +731,8 @@ mod tests {
         lease_ms: None,
         covers_late: false,
         covers_omission: true,
+        omission_detection_ms: None,
+        late_detection_ms: None,
     };
 
     /// K34: a timer path is a reaction a subscription starts by being
@@ -694,11 +769,13 @@ mod tests {
     }
 
     /// Register K54 (v0.3.68): a path released by a QoS event of the
-    /// subscription is a reaction to its silence, charged the detection time
-    /// (the deadline, or the lease) on top of its `max_latency`; only for the
-    /// classes the event reports, and never without the QoS key.
+    /// subscription is a reaction to it; only for the classes the event
+    /// reports, and never without the QoS key. Since rlm #135 the hop is
+    /// charged only the part of the event's detection time that falls after
+    /// the subscriber's fastest detector, which the hazard's detection
+    /// interval already holds.
     #[test]
-    fn a_qos_event_path_is_a_reaction_charged_its_detection_time() {
+    fn a_qos_event_path_is_charged_only_the_wait_after_detection() {
         let m = crate::parse_manifest_str(
             "nodes:\n  gate:\n    sub:\n      cmd:\n        qos: { deadline: 100ms, lease_duration: 1s }\n        \
              fault_reaction: { on: late, reaction: stop, within: 200ms }\n    \
@@ -714,12 +791,14 @@ mod tests {
         assert_eq!(
             reaction_start(&node.paths["stop"], "cmd", late),
             ReactionStart::Event {
-                detection_ms: 100.0
+                detection_ms: 100.0,
+                wait_ms: 0.0
             }
         );
+        // The missed deadline is the detection: the hop is the path alone.
         assert_eq!(
             reaction_hop_ms(&node.paths["stop"], "cmd", late),
-            Some(102.0)
+            Some(2.0)
         );
         // A lost liveliness reports no late sample.
         assert_eq!(
@@ -731,13 +810,15 @@ mod tests {
             covers_omission: true,
             ..late
         };
+        // The deadline notices the silence at 100 ms; the lease fires 900 ms
+        // after that, and only those 900 ms are the hop's.
         assert_eq!(
             reaction_hop_ms(&node.paths["lost"], "cmd", omission),
-            Some(1003.0)
+            Some(903.0)
         );
         assert_eq!(
             reaction_hop_ms(&node.paths["stop"], "cmd", omission),
-            Some(102.0)
+            Some(2.0)
         );
         // No QoS key: the event never fires.
         let unstated = ReactionFacts {
@@ -753,6 +834,64 @@ mod tests {
             reaction_start(&node.paths["stop"], "other", late),
             ReactionStart::Unreachable
         );
+    }
+
+    /// rlm #135: a subscriber that detects by its own clock before the QoS
+    /// event fires has the event's remaining wait charged to the hop.
+    #[test]
+    fn an_event_after_an_earlier_detector_charges_the_rest() {
+        let m = crate::parse_manifest_str(
+            "nodes:\n  gate:\n    sub:\n      cmd:\n        qos: { deadline: 990ms }\n        \
+             max_outage: 200ms\n        \
+             fault_reaction: { on: omission, reaction: stop, within: 100ms }\n    \
+             pub:\n      out: {}\n    paths:\n      stop:\n        \
+             trigger: { event: { deadline_missed: [cmd] } }\n        output: [out]\n        \
+             max_latency: 2ms\n",
+        )
+        .unwrap();
+        let node = &m.nodes["gate"];
+        // Under `qos`, the default, the outage is not a detector, so the
+        // missed deadline is the detection and the hop is the path alone.
+        let qos = node.reaction_facts("cmd").unwrap();
+        assert_eq!(qos.omission_detection_ms, Some(990.0));
+        assert_eq!(reaction_hop_ms(&node.paths["stop"], "cmd", qos), Some(2.0));
+        // Under `application` (a platform file's realization) the node
+        // notices the silence at 200 ms, and the event comes 790 ms later.
+        let app = ReactionFacts {
+            omission_detection_ms: detection_ms(
+                crate::FaultKind::Omission,
+                &Detectors {
+                    deadline_ms: Some(990.0),
+                    max_outage_ms: Some(200.0),
+                    mechanism: crate::DetectMechanism::Application,
+                    ..Detectors::default()
+                },
+            ),
+            ..qos
+        };
+        assert_eq!(reaction_hop_ms(&node.paths["stop"], "cmd", app), Some(792.0));
+    }
+
+    #[test]
+    fn detection_reads_the_fdti_table() {
+        use crate::FaultKind as F;
+        let d = Detectors {
+            deadline_ms: Some(30.0),
+            lease_ms: Some(100.0),
+            max_outage_ms: Some(10.0),
+            max_latency_ms: Some(20.0),
+            mechanism: crate::DetectMechanism::Qos,
+        };
+        assert_eq!(detection_ms(F::Omission, &d), Some(30.0));
+        assert_eq!(detection_ms(F::Late, &d), Some(20.0));
+        assert_eq!(detection_ms(F::Loss, &d), Some(10.0));
+        assert_eq!(detection_ms(F::Reported, &d), None);
+        let app = Detectors {
+            mechanism: crate::DetectMechanism::Application,
+            ..d
+        };
+        assert_eq!(detection_ms(F::Omission, &app), Some(10.0));
+        assert_eq!(detection_ms(F::Omission, &Detectors::default()), None);
     }
 
     /// autoware-contract #123 (v0.3.61): an input-triggered path that reads

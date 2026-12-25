@@ -8,6 +8,21 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.69 (unreleased)
 
+- **An event-triggered reaction hop no longer charges the detection time
+  twice** (rlm #135). A path released by `deadline_missed` or
+  `liveliness_lost` (K54) was charged the deadline or the lease on top of its
+  `max_latency`, although the hazard's detection interval already holds that
+  time; a `fault_reaction.within` below the deadline could never hold. The
+  hop is now the path's `max_latency` plus the part of the event's detection
+  time that falls after the subscriber's own fastest detector for the
+  classes the reaction covers: 0 when the event is that detector, the rest
+  when another detector notices first (a lease that fires after the deadline,
+  or a `max_outage` under `application`). Hops and FTTI totals through such
+  paths shrink. **API:** `ReactionStart::Event` gains `wait_ms`;
+  `ReactionFacts` gains `omission_detection_ms` and `late_detection_ms` (a
+  struct literal needs them or `..Default::default()`); new `Detectors`,
+  `detection_ms` (the FDTI table as one function, for the consumer's
+  detector interval) and `event_wait_ms`.
 - **A QoS deadline detects omission** (FDTI, `hazard-unguarded`). A
   subscriber's effective `qos.deadline` now counts as a detector for
   `on: omission`, with the deadline as its detection time, as well as for
