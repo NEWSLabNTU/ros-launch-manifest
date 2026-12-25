@@ -8,6 +8,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **A platform file may state an execution cost per path** (rlm #143,
+  play_launch #291). `overrides.<node>.budgets: { <path>: <duration> }`
+  beside the node's `budget`: the longest CPU time of the callback the path
+  runs in, the executor's work around it included. A path with no entry
+  takes the node's `budget`, so a file without `budgets` means what it did;
+  `SCHED_DEADLINE` keeps reading `budget`. A node with two 8 ms callbacks
+  was charged its 16 ms budget for each; now each is charged 8 ms. A zero
+  entry is refused; a key naming a path the contract lacks is the
+  consumer's to refuse. **API:** `PosixOverride::budgets` (struct literals
+  need it or `..Default::default()`), `PosixOverride::path_budget`.
 - **Equal ranks on one level mean any order** (rlm #139, play_launch #234).
   A plain ROS 2 node with its own `main()` and several periodic callbacks
   under stock rclcpp states no order between them, and play_launch refused

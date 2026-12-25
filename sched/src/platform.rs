@@ -199,6 +199,29 @@ pub struct PosixOverride {
     /// platform file it was generated for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<ros_launch_manifest_types::duration::Duration>,
+    /// Declared execution cost per PATH of the node (since v0.3.70, rlm
+    /// #143): path name -> the longest CPU time of the callback the path
+    /// runs in, the executor's work around it included (a measured cost
+    /// includes the chores). Paths that run in one callback state the same
+    /// number, counted once for that callback. A path with no entry takes
+    /// [`Self::budget`] ([`Self::path_budget`]), so a file without `budgets`
+    /// means what it meant before. `SCHED_DEADLINE` keeps reading `budget`:
+    /// a reservation belongs to a thread, not to a path. A key naming a path
+    /// the node's contract does not have is the consumer's to refuse, since
+    /// only it holds the contract.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub budgets: BTreeMap<String, ros_launch_manifest_types::duration::Duration>,
+}
+
+impl PosixOverride {
+    /// The declared cost of `path`: its `budgets` entry, else the node's
+    /// `budget`. A consumer that splits a node's cost across its paths (as
+    /// `derive`'s `DeriveFacts::exec_ms_for` does) must not take the
+    /// fallback for a node with several paths, where `budget` is the
+    /// node's sum.
+    pub fn path_budget(&self, path: &str) -> Option<ros_launch_manifest_types::duration::Duration> {
+        self.budgets.get(path).copied().or(self.budget)
+    }
 }
 
 /// The parsed `resources:` block, typed for known targets and raw otherwise.
@@ -434,6 +457,12 @@ pub fn validate_posix_override(node: &str, ov: &PosixOverride) -> Result<(), Pla
              Absent and zero are different answers."
                 .to_string(),
         ));
+    }
+    if let Some((p, _)) = ov.budgets.iter().find(|(_, d)| d.as_micros() == 0) {
+        return Err(bad(format!(
+            "`budgets.{p}` 0 is not a cost — omit the entry to say the cost is unknown \
+             (the path then takes the node's `budget`)"
+        )));
     }
 
     Ok(())
@@ -928,6 +957,25 @@ overrides:
         parse_platform_file_yaml(&src)
             .expect_err("expected this override to be rejected")
             .to_string()
+    }
+
+    /// rlm #143: a cost per path beside the node's budget; a path without
+    /// an entry falls back to `budget`, and a zero entry is refused.
+    #[test]
+    fn a_path_budget_wins_over_the_node_budget() {
+        let src = "target: posix\npriority_assignment: chain_aware\noverrides:\n  n:\n    budget: 16ms\n    budgets: { on_scan: 8ms, tick: 8ms }\n";
+        let file = parse_platform_file_yaml(src).unwrap();
+        let PlatformOverrideEntry::Posix(ov) = file.overrides.get("n").unwrap() else {
+            panic!("posix override")
+        };
+        assert_eq!(ov.path_budget("on_scan").map(|d| d.as_micros()), Some(8000));
+        assert_eq!(ov.path_budget("other").map(|d| d.as_micros()), Some(16000));
+        let none = PosixOverride::default();
+        assert_eq!(none.path_budget("x"), None);
+        let e = override_err("    budgets: { tick: 0us }\n");
+        assert!(e.contains("budgets.tick"), "{e}");
+        let e = override_err("    budgets: { tick: 8 }\n");
+        assert!(!e.is_empty());
     }
 
     #[test]
