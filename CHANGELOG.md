@@ -18,6 +18,40 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   entry is refused; a key naming a path the contract lacks is the
   consumer's to refuse. **API:** `PosixOverride::budgets` (struct literals
   need it or `..Default::default()`), `PosixOverride::path_budget`.
+- **Each task's own tail on a level whose callbacks burst** (rlm #142).
+  **Proof change.** A format 4 or 5 case with `r_ends: "callback"` used to
+  answer `unanalysable burst` for every claim on a level where a callback may
+  take several messages in one dispatch, and every nano-ros subscription
+  does. Under `"check": "answerAll"` such a level is now judged. A burst
+  breaks rank order only while two jobs of one bursting task wait together,
+  and a job still running its tail is still waiting, so the check derives
+  each bursting task's bound to the end of its whole job, tail included, from
+  that task's own numbers (each end raised until the finish holds with the
+  tail charged), and asks it strictly below the task's period. Every bursting
+  job is then done before its next message arrives, the level is back in
+  rank order (or keeps the pass rules with no exception where a task of it
+  waits one more pass), and each claim is checked as on such a level, from
+  its own origin (`Rta.bursters_rank_order`, `Rta.bursters_passes`). The
+  single-claim form still answers `burst`, as `answer` does: it does not read
+  the bursting tasks' numbers. One statement serves both executors: option
+  C's starts out of turn are bursts in the model's sense, so its premises
+  imply whole drain's (`Rta.burstAt_of_optionCAt`,
+  `Check.RunsAllCut.of_optionC`). It judges no backlog, which only option C's
+  window bound could. `Check/OwnTailBurstExample.lean` judges a subscription
+  whose callback ends within its period while its tail does not (`not_shown`),
+  and meets the premises with a run of each executor. Every existing answer is
+  unchanged; the `otb-` cases pin the new ones.
+- **API (Lean):** `Check.answerAllUpTo`, `answerAllUpTo_sound_cut`,
+  `answerAllUpTo_sound`, `answerAllUpTo_of_noneOn`, `burstersDone`,
+  `tailFound`, `tailBound`, `tailEnd`, `finishAt`, `settle`,
+  `answerAllOwnTail_of_noneOn`, `answerAllOwnTail_sound_optionC`,
+  `RunsAllCut.of_optionC`, `excluded_eq_all` (in `Check/OwnTailBursts.lean`;
+  `answerAllOwnTail` and its soundness theorems moved there, statements
+  unchanged); `Rta.bursters_rank_order`, `bursters_passes`, `Passes.weaken`,
+  `burstAt_of_optionCAt`, `passes_burst_of_optionC`, `RankOrderUnlessOptionC`,
+  `rankOrderUnlessBurst_of_optionC`; `Rta.no_burst_of`, `no_two_waiting_of`,
+  `passes_drop_of`, `bounded_by_due_on` (`Rta/Bursts.lean`, reading only the
+  jobs of a bursting task; the old names are their corollaries).
 - **Equal ranks on one level mean any order** (rlm #139, play_launch #234).
   A plain ROS 2 node with its own `main()` and several periodic callbacks
   under stock rclcpp states no order between them, and play_launch refused

@@ -1,4 +1,4 @@
-import RlmProofs.Check.OwnTail
+import RlmProofs.Check.OwnTailBursts
 
 /-!
 # The own-tail premises can hold (rlm #129)

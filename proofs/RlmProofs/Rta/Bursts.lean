@@ -61,11 +61,13 @@ def BurstAt (r : CoreRun n) (bursts : Fin n → Bool) (y : Job n) (v : Nat) : Pr
     r.release y.task y.index ≤ u + 1 ∧ u < v ∧ r.pending z u
 
 /-- **No such start before `T`**, when each job of a bursting task due before
-`T` meets a bound below its period, counted from the nominal release. -/
-theorem no_burst (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU : l ≤ U)
+`T` meets a bound below its period, counted from the nominal release, and is
+done by then. Only the jobs of a task that bursts are read (rlm #142): a job of
+any other task of the level may end later. -/
+theorem no_burst_of (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU : l ≤ U)
     {R : Fin n → Nat}
     (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period)
-    (hdone : ∀ x : Job n, (c.task x.task).level = l → due r R x < T →
+    (hdone : ∀ x : Job n, (c.task x.task).level = l → bursts x.task = true → due r R x < T →
       r.schedule.completed_by x (due r R x))
     {j : Job n} {t : Nat} (htT : t < T) (hl : (c.task j.task).level = l) (hr : r.runs t = some j) :
     ¬ BurstAt r bursts j t := by
@@ -81,7 +83,8 @@ theorem no_burst (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU
       unfold due
       rw [hyt] at hap ⊢
       omega
-    exact hpy.2 (completed_mono hdy (hdone y (by rw [hyt]; exact hl) (by omega)))
+    exact hpy.2 (completed_mono hdy (hdone y (by rw [hyt]; exact hl) (by rw [hyt]; exact hb)
+      (by omega)))
   · exact hne (by cases y; cases j; simp_all)
   · -- `j` came first, so it is due before `y` was released, and has not run out
     have hap := nominal_apart h j.task hjU hgt
@@ -92,7 +95,28 @@ theorem no_burst (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU
       have := hpy.1
       rw [hyt] at this
       omega
-    exact (h.only_pending j t hr).2 (completed_mono (Nat.le_of_lt hdj) (hdone j hl (by omega)))
+    exact (h.only_pending j t hr).2 (completed_mono (Nat.le_of_lt hdj) (hdone j hl hb (by omega)))
+
+/-- **No such start before `T`**, when each job of a bursting task due before
+`T` meets a bound below its period, counted from the nominal release. -/
+theorem no_burst (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU : l ≤ U)
+    {R : Fin n → Nat}
+    (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period)
+    (hdone : ∀ x : Job n, (c.task x.task).level = l → due r R x < T →
+      r.schedule.completed_by x (due r R x))
+    {j : Job n} {t : Nat} (htT : t < T) (hl : (c.task j.task).level = l) (hr : r.runs t = some j) :
+    ¬ BurstAt r bursts j t :=
+  no_burst_of h hlU hbelow (fun x hx _ hd => hdone x hx hd) htT hl hr
+
+/-- `no_two_waiting`, reading only the jobs of a task that bursts (rlm #142). -/
+theorem no_two_waiting_of (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU : l ≤ U)
+    (hrun : RankOrderUnlessBurst c r bursts l) {R : Fin n → Nat}
+    (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period)
+    (hdone : ∀ x : Job n, (c.task x.task).level = l → bursts x.task = true → due r R x < T →
+      r.schedule.completed_by x (due r R x)) :
+    InRankOrderBefore c r l T := by
+  intro j j' t htT hr hns hp hl hl' hah
+  exact no_burst_of h hlU hbelow hdone htT hl hr (hrun j j' t hr hns hp hl hl' hah)
 
 /-- **No two jobs of a bursting task wait together before `T`**, when each
 one due before `T` meets a bound below its period. So rank order holds. -/
@@ -105,16 +129,17 @@ theorem no_two_waiting (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat
   intro j j' t htT hr hns hp hl hl' hah
   exact no_burst h hlU hbelow hdone htT hl hr (hrun j j' t hr hns hp hl hl' hah)
 
-/-- **Induction on the instant a job is due by**: every job of level `l`
-meets its bound if it does whenever `Q` holds before its due instant, and `Q`
-holds before an instant once every job of the level due earlier meets its own. -/
-theorem bounded_by_due {l : Nat} {R : Fin n → Nat} (Q : Nat → Prop)
-    (hQ : ∀ T, (∀ x : Job n, (c.task x.task).level = l → due r R x < T →
+/-- **Induction on the instant a job is due by**, over the jobs of the tasks
+`S` names: each meets its bound if it does whenever `Q` holds before its due
+instant, and `Q` holds before an instant once every such job due earlier meets
+its own (rlm #142). -/
+theorem bounded_by_due_on {S : Fin n → Prop} {R : Fin n → Nat} (Q : Nat → Prop)
+    (hQ : ∀ T, (∀ x : Job n, S x.task → due r R x < T →
       r.schedule.completed_by x (due r R x)) → Q T)
-    (hstep : ∀ x : Job n, (c.task x.task).level = l → Q (due r R x) →
+    (hstep : ∀ x : Job n, S x.task → Q (due r R x) →
       r.schedule.completed_by x (due r R x)) :
-    ∀ x : Job n, (c.task x.task).level = l → r.schedule.completed_by x (due r R x) := by
-  suffices hall : ∀ d, ∀ x : Job n, (c.task x.task).level = l → due r R x < d →
+    ∀ x : Job n, S x.task → r.schedule.completed_by x (due r R x) := by
+  suffices hall : ∀ d, ∀ x : Job n, S x.task → due r R x < d →
       r.schedule.completed_by x (due r R x) from
     fun x hx => hall _ x hx (Nat.lt_succ_self _)
   intro d
@@ -125,6 +150,17 @@ theorem bounded_by_due {l : Nat} {R : Fin n → Nat} (Q : Nat → Prop)
     rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hxd) with hlt | heq
     · exact ih x hx hlt
     · exact hstep x hx (hQ _ fun y hy hyd => ih y hy (by omega))
+
+/-- **Induction on the instant a job is due by**: every job of level `l`
+meets its bound if it does whenever `Q` holds before its due instant, and `Q`
+holds before an instant once every job of the level due earlier meets its own. -/
+theorem bounded_by_due {l : Nat} {R : Fin n → Nat} (Q : Nat → Prop)
+    (hQ : ∀ T, (∀ x : Job n, (c.task x.task).level = l → due r R x < T →
+      r.schedule.completed_by x (due r R x)) → Q T)
+    (hstep : ∀ x : Job n, (c.task x.task).level = l → Q (due r R x) →
+      r.schedule.completed_by x (due r R x)) :
+    ∀ x : Job n, (c.task x.task).level = l → r.schedule.completed_by x (due r R x) :=
+  bounded_by_due_on (S := fun m => (c.task m).level = l) Q hQ hstep
 
 /-- **Every job of level `l` meets its bound**, when each one does given rank
 order before its own due instant, and every task that bursts has a bound
@@ -164,6 +200,24 @@ pass. `Passes` allows exactly those starts as its exception `E`, and here `E`
 is `BurstAt`; `passes_drop` shows it never fires before `T` under the same
 condition as above, so the pass count holds there. -/
 
+/-- The pass rules, with no exception, before `T`, reading only the jobs of a
+task that bursts (rlm #142). -/
+def passes_drop_of (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU : l ≤ U)
+    {R : Fin n → Nat}
+    {slot : Fin n → Nat} (P : Passes c r l T (BurstAt r bursts) slot)
+    (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period)
+    (hdone : ∀ x : Job n, (c.task x.task).level = l → bursts x.task = true → due r R x < T →
+      r.schedule.completed_by x (due r R x)) :
+    Passes c r l T (fun _ _ => False) slot where
+  pass := P.pass
+  slot_same := P.slot_same
+  mono := P.mono
+  once := fun hx hy huv hvT hl ht hp =>
+    no_burst_of h hlU hbelow hdone hvT (ht ▸ hl) hy.1 (P.once hx hy huv hvT hl ht hp)
+  own := P.own
+  front := fun hx huT hl hfu hfp hfirst hpend hns hz hbeh =>
+    no_burst_of h hlU hbelow hdone huT hl hx.1 (P.front hx huT hl hfu hfp hfirst hpend hns hz hbeh)
+
 /-- The pass rules, with no exception, before `T`. -/
 def passes_drop (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU : l ≤ U)
     {R : Fin n → Nat}
@@ -171,15 +225,8 @@ def passes_drop (h : ObeysCut c r U) {bursts : Fin n → Bool} {l T : Nat} (hlU 
     (hbelow : ∀ m, (c.task m).level = l → bursts m = true → R m < (c.task m).period)
     (hdone : ∀ x : Job n, (c.task x.task).level = l → due r R x < T →
       r.schedule.completed_by x (due r R x)) :
-    Passes c r l T (fun _ _ => False) slot where
-  pass := P.pass
-  slot_same := P.slot_same
-  mono := P.mono
-  once := fun hx hy huv hvT hl ht hp =>
-    no_burst h hlU hbelow hdone hvT (ht ▸ hl) hy.1 (P.once hx hy huv hvT hl ht hp)
-  own := P.own
-  front := fun hx huT hl hfu hfp hfirst hpend hns hz hbeh =>
-    no_burst h hlU hbelow hdone huT hl hx.1 (P.front hx huT hl hfu hfp hfirst hpend hns hz hbeh)
+    Passes c r l T (fun _ _ => False) slot :=
+  passes_drop_of h hlU P hbelow fun x hx _ hd => hdone x hx hd
 
 /-- **From the nominal release, on a level that works in passes and whose
 subscriptions burst.** Every task of level `l` solves the pass check, and

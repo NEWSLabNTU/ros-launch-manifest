@@ -45,7 +45,9 @@ import RlmProofs.Rta.BurstExample
 import RlmProofs.Check.Response
 import RlmProofs.Check.Tail
 import RlmProofs.Check.OwnTail
+import RlmProofs.Check.OwnTailBursts
 import RlmProofs.Check.OwnTailExample
+import RlmProofs.Check.OwnTailBurstExample
 import RlmProofs.Check.TailLockExample
 import RlmProofs.Check.LockExample
 import RlmProofs.Check.PlainLockExample

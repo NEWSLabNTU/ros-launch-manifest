@@ -1,4 +1,4 @@
-import RlmProofs.Check.OwnTail
+import RlmProofs.Check.OwnTailBursts
 
 /-!
 # Tasks whose releases are not proved (format 5)

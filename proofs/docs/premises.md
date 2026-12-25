@@ -66,7 +66,7 @@ Every field is a premise. A field that is `none` counts as broken.
 | `locks` | core | `lock` | tasks share a lock. With `lockFacts` (format 3's `lock_facts`) and `nested = some false`, judged when every lock is under a ceiling protocol or priority inheritance, with a ceiling at least as urgent as every taker (under inheritance, the most urgent taker's level) and every taker's section stated. The blocking must then cover the longest lower section on a lock with a ceiling at the callback's level or more urgent; with any inheriting lock, the sum over every less urgent task of its cost, if it blocks by its threshold, or else its longest such section (`share`). A plain lock is judged only when every taker is on one level, as a ceiling lock at that level (rlm #138, `LockFacts.ceilingIn`, its stated ceiling not read), under the monitored premise `SingleLevelPlain`; a plain lock with takers on two levels or more, or with none, is refused |
 | `tail` | core | `tail` | a pass does work of its own after its callbacks. With each level's tail cost stated (`answerTail`, format 2's `tail_cost`), the tail is charged to every job of its level instead, and the core is judged; a level where a task's threshold is above its level is still refused. With each task's own tail cost stated (format 4), it is charged to that task's jobs only (`answerTaskTail`, or `answerOwnTail` for a bound to the end of the callback); a task with a tail cost whose threshold is above its level is refused |
 | `slot` | level | `queue` | which tasks share a queue; unstated, a level with two or more tasks is refused |
-| `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period |
+| `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period. With each task's own tail and `R` to the end of the callback, `answerAllOwnTail` judges it when each such task's job, its tail included, ends strictly within its period, a bound the check derives from that task's numbers (rlm #142); `answerOwnTail` refuses it |
 | `waits` | level | (switches to the pass count) | a job can wait one more pass of its level; `Rta/Passes.lean` bounds such a level by counting passes |
 | `rel` (format 5's `releases`) | the callback's level and the more urgent ones | `releases` | whether a task's releases are proved to keep its period and jitter (`Check/Releases.lean`); absent is proved. A less urgent unproved task refuses nothing. The cut is by level, so a task on the callback's level ranked behind it counts. Format 5 answers `invalid` first, then `releases`, then the refusals above in their order |
 
@@ -106,6 +106,28 @@ and a `TailSplit` of the run.
   earlier jobs of the same task included, is charged its tail.
 - A component that ticks once for several of its callbacks in one pass is
   charged once per callback. That is more than it does, and so passes.
+
+**On a level whose callbacks burst** (rlm #142, `Check/OwnTailBursts.lean`).
+`answerAllOwnTail_sound` takes `RunsAll` of the charged facts: on such a
+level, rank order except as a burst allows (`RankOrderUnlessBurst`), or the
+pass rules except as a burst allows (`Passes` with `BurstAt`) where a task of
+the level waits one more pass. A burst start is one of a task whose earlier
+job was still pending, tail included, at or after the burst job's release;
+the check asks each task that may burst to end its whole job, tail included,
+strictly within its period, so no such start happens, and the level is in
+order. Both executors meet these premises:
+- **Whole drain** (nano-ros today), one dispatch runs a subscription for every
+  waiting message: these are its premises as stated.
+- **Option C** (nano-ros from 2027-01-05), a dispatch runs only the messages
+  that waited when it began, giving way by rank: every start out of turn it
+  makes (`OptionCAt`) is a burst start, since the dispatch's first job was
+  pending when it began and the later one was released by then
+  (`Rta.burstAt_of_optionCAt`). `RunsAllCut.of_optionC` builds the premises
+  from option C's, and `answerAllOwnTail_sound_optionC` states the bound under
+  them. A level where option C keeps a backlog (a burster not done before its
+  next message) is `not_shown` here: only option C's window bound
+  (`Rta.response_from_nominal_passes_option_c`) judges a backlog, and no check
+  uses it yet, with or without a tail.
 
 **A tail under the executor's lock** (rlm #129, D5). Where the executor's
 levels share one lock and its tails run under it, the facts state that lock

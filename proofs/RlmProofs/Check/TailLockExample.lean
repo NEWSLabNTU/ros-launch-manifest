@@ -1,4 +1,4 @@
-import RlmProofs.Check.OwnTail
+import RlmProofs.Check.OwnTailBursts
 
 /-!
 # The tail-lock premises can hold (rlm #129, D5)

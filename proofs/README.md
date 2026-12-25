@@ -41,6 +41,8 @@ as predicates over σ.
 | `RlmProofs/Check/OwnTail.lean` | each task's own tail charged to its jobs, and the check of a bound to the end of the callback, which charges the analysed job no tail of its own |
 | `RlmProofs/Check/PlainLockExample.lean` | a plain lock whose takers share one level (rlm #138): answers equal to the same lock under a ceiling protocol at that level, and a run in which a more urgent callback preempts its holder, with the premises and `SingleLevelPlain` holding |
 | `RlmProofs/Check/TailLockExample.lean` | a run of nano-ros's case d5 in which a less urgent level's tail, held under the executor's lock, really blocks a more urgent callback, and the premises hold |
+| `RlmProofs/Check/OwnTailBursts.lean` | each task's own tail on a level whose callbacks burst (rlm #142): each burster's bound to the end of its job derived and asked below its period, which puts the level back in order under the whole-drain executor and option C alike |
+| `RlmProofs/Check/OwnTailBurstExample.lean` | own-tail claims on a level with a bursting subscription, judged; runs of both executors in which the premises hold |
 | `RlmProofs/Check/OwnTailExample.lean` | a run of nano-ros's case d2 in which the own-tail premises hold and a callback ends before its tail |
 | `RtaCheck.lean` | `lake exe rta-check`: reads cases in the format of `docs/rta-check-format.md` and prints `Check.answer`'s answer per claim; no logic of its own |
 | `simulate_rta.py` | random cores run by the same rules, each response compared with that bound; not part of CI |

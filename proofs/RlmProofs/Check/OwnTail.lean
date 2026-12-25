@@ -68,11 +68,14 @@ A task whose tail cost is not listed is charged nothing: `tc m = 0` says its
 jobs cause no tail. A tail stated (`tail = some true`) with no costs at all
 stays `unanalysable tail`.
 
-**What is not covered.** A level whose callbacks take several messages in one
-dispatch is refused (`unanalysable burst`) by both `answerOwnTail` and
-`answerAllOwnTail`: `answerAll`'s argument for such a level rests on every
-job of the level being done by its bound, and a bound to the end of the
-callback says nothing of the tail after it.
+**A level whose callbacks burst.** A level whose callbacks take several
+messages in one dispatch is refused (`unanalysable burst`) by `answerOwnTail`,
+as by `answer`. `answerAllOwnTail` (`Check/OwnTailBursts.lean`, rlm #142)
+judges it: `answerAll`'s argument for such a level rests on every job of a
+task that bursts being done, its tail included, before the next of its task
+is released, and a bound to the end of the callback says nothing of the tail
+after it, so that check derives each such task's bound to the end of its job
+from its numbers and asks it below its period.
 -/
 
 namespace RlmProofs.Check
@@ -290,18 +293,6 @@ def answerOwnTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (tl : Option (
     else .unanalysable .tail
   | _, _ => answer f i w o R
 
-/-- `answerOwnTail` over the whole core. With a tail charged it is
-`answerOwnTail` claim by claim, and a level with a burst is refused; with no
-tail it is `answerAll`, whose bound to the end of the job is one to the end of
-the callback. -/
-def answerAllOwnTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (tl : Option (TailLock n)) (w : Fin n → Found)
-    (o : Origin) (R : Fin n → Nat) (i : Fin n) : Answer :=
-  match f.tail, tc with
-  | some true, some t =>
-    if tailsHeld f t tl then answerUpTo (f.withTaskTail t) i (w i) o (R i) (f.task i).cost
-    else .unanalysable .tail
-  | _, _ => answerAll f w o R i
-
 /-- `answerTail` is `answerTaskTail` with each task charged its level's tail. -/
 theorem answerTail_eq_taskTail (f : CoreFacts n) (tc : Option (Nat → Nat)) (i : Fin n) (w : Found)
     (o : Origin) (R : Nat) :
@@ -466,40 +457,6 @@ theorem answerOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl 
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r →
       ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R) :=
   let ⟨c, hc, hall⟩ := answerOwnTail_sound_cut ha
-  ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
-
-/-- `answerOwnTail_sound_cut` over the whole core. Assumes `RunsAllCut` of the
-charged facts at the callback's level and `TailSplit`. -/
-theorem answerAllOwnTail_sound_cut {f : CoreFacts n} {tc : Option (Fin n → Nat)}
-    {tl : Option (TailLock n)} {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
-    (ha : answerAllOwnTail f tc tl w o R i = .bounded) :
-    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧
-      ∀ r, RunsAllCut (effectiveTask f tc) c r (c.task i).level →
-        ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) := by
-  unfold answerAllOwnTail at ha
-  unfold effectiveTask
-  revert ha
-  generalize f.tail = x
-  intro ha
-  have plain : answerAll f w o R i = .bounded → ∃ c : Core n, c.task = f.task ∧
-      ∀ r, RunsAllCut f c r (c.task i).level →
-        ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) :=
-    fun h => by
-      obtain ⟨c, hc, hall⟩ := answerAll_sound_cut h
-      exact ⟨c, hc, fun r hr S k => S.done_of (Or.inl (hall r hr k))⟩
-  rcases x with _ | _ | _ <;> rcases tc with _ | t <;> simp only at ha ⊢ <;> try exact plain ha
-  split at ha
-  · obtain ⟨c, hc, hall⟩ := answerUpTo_sound_cut ha
-    exact ⟨c, hc, fun r hr S k => S.done_of (hall r hr.toRunsCut k)⟩
-  · exact absurd ha (by simp)
-
-/-- `answerAllOwnTail_sound_cut` under `RunsAll`. -/
-theorem answerAllOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
-    {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
-    (ha : answerAllOwnTail f tc tl w o R i = .bounded) :
-    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, RunsAll (effectiveTask f tc) c r →
-      ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) :=
-  let ⟨c, hc, hall⟩ := answerAllOwnTail_sound_cut ha
   ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
 
 end RlmProofs.Check

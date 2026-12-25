@@ -2,6 +2,7 @@ import Lean.Data.Json
 import RlmProofs.Check.Response
 import RlmProofs.Check.Tail
 import RlmProofs.Check.OwnTail
+import RlmProofs.Check.OwnTailBursts
 import RlmProofs.Check.Releases
 
 /-!

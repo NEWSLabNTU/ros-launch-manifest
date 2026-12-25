@@ -96,8 +96,23 @@ required and says which event `R` ends at:
   deadlines on (`answerOwnTail`, `answerAllOwnTail`). Every job that can delay
   the claimed one carries its own tail, earlier jobs of the claimed task
   included; the claimed job's finish counts its callback's cost only. A level
-  whose callbacks may take several messages in one dispatch is
-  `unanalysable burst` in both modes of `check`.
+  whose callbacks may take several messages in one dispatch (`bursts`, or
+  unstated) is `unanalysable burst` under `"check": "answer"`, as for any
+  format, and is judged under `"answerAll"` (rlm #142,
+  `Check/OwnTailBursts.lean`): each task of the level that may burst has its
+  bound to the end of its job, tail included, derived from its own claim's
+  numbers (each end raised until the finish holds with its cost plus its tail
+  cost), checked from the nominal release, and asked strictly below its
+  period, so that its job is done before its next message arrives. The
+  claimed task's own finish is then checked as on a level in rank order (or
+  by the pass count where a task of the level `waits`), from its claim's own
+  `origin`. No field was added; a case that answered `burst` this way under
+  `answerAll` now answers `bounded` or `not_shown`, or `invalid` where its
+numbers make no core (checked first, as `answerAll` does). The bound holds of the
+  whole-drain executor and of option C alike: option C's out-of-turn starts
+  are bursts in the model's sense (`RunsAllCut.of_optionC`). It does not judge
+  a backlog (a burster's job not done before its next message), which only
+  option C's own window bound could.
 
 Format 4 may also name the lock the tails run under (rlm #129, D5):
 `facts.tail_lock` is `{ "lock", "hold", "handoff" }`. `lock` is the place in
