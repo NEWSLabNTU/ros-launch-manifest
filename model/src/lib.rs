@@ -405,6 +405,39 @@ pub struct Structure {
     pub actions: BTreeMap<String, ServiceWiring>,
 }
 
+/// Where an element of the model was written: the launch file and line of a
+/// node, an include or an arg (nano-ros #7730), or the contract file and key
+/// path of a contract entry (rlm #14).
+///
+/// `file` is the CANONICAL path, symlinks resolved, the spelling play_launch's
+/// `ScopeOrigin.path` uses: under `colcon build --symlink-install` a launch
+/// file in `install/share` resolves into `src/`, which is the file a reader
+/// opens. It is relative to the workspace when the file is under it, as the
+/// resolver records its inputs (`Meta::inputs`), so the model stays portable.
+/// It is never the `$(dirname)` spelling, which stays in `install/`.
+///
+/// A line is optional for every frontend, XML included, and an absent line is
+/// unknown, never a guess. A Python launch file is executed, so what it
+/// creates has a file and no line, and a resolver that runs stock `launch`
+/// (play_launch's `--parser python`) records no lines at all. A consumer must
+/// not rely on a line being present, and two models that differ only in
+/// whether a line is recorded describe the same system.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceOrigin {
+    /// The file the element was written in.
+    pub file: String,
+    /// The 1-based line of the element's opening tag or entry, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The dotted key path of a contract entry inside its contract file
+    /// (`nodes.planner.paths.plan`), for rlm #14's contract origins. A consumer
+    /// re-reads the file to turn it into a line, so it survives reformatting.
+    /// Launch elements (nodes, includes, args, in any frontend) leave it
+    /// absent and use `line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
 /// One launch-file scope in the resolved include tree (Phase 48: group scopes
 /// are folded into their file scope).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -432,6 +465,15 @@ pub struct ScopeInfo {
     /// `<arg>`s), for launch-tree inspection. File scopes only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub args: BTreeMap<String, String>,
+    /// Where this scope was included: the `<include>` (or
+    /// `IncludeLaunchDescription`) in the parent's file. `None` for the root,
+    /// and when the resolver did not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<SourceOrigin>,
+    /// Where each of `args` was written: the include's `<arg>`, keyed as
+    /// `args` is. An arg with no entry has no recorded origin.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub arg_origins: BTreeMap<String, SourceOrigin>,
 }
 
 /// One resolved node instance.
@@ -479,6 +521,10 @@ impl ExitCodes {
 pub struct NodeInstance {
     /// Owning scope id.
     pub scope: String,
+    /// Where the node was declared: its `<node>` / `<composable_node>` element
+    /// or `Node(...)` call, when the resolver recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<SourceOrigin>,
     /// ROS package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pkg: Option<String>,
@@ -3460,6 +3506,51 @@ mod tests {
         let none: HazardContract = serde_yaml_ng::from_str("ftti_ms: 5.0\n").unwrap();
         assert!(none.on.is_empty());
         assert!(!serde_yaml_ng::to_string(&none).unwrap().contains("on:"));
+    }
+
+    /// A node, an include and an arg carry where they were written, and a
+    /// model without origins reads as before.
+    #[test]
+    fn source_origins_round_trip_and_are_optional() {
+        let node = NodeInstance {
+            scope: "demo/bringup.launch.xml".into(),
+            origin: Some(SourceOrigin {
+                file: "src/demo/launch/bringup.launch.xml".into(),
+                line: Some(12),
+                key: None,
+            }),
+            ..Default::default()
+        };
+        let y = serde_yaml_ng::to_string(&node).unwrap();
+        assert!(y.contains("line: 12"), "{y}");
+        assert!(!y.contains("key:"), "{y}");
+        assert_eq!(serde_yaml_ng::from_str::<NodeInstance>(&y).unwrap(), node);
+
+        // A Python launch file is executed: the file is known, the line is not.
+        let scope = ScopeInfo {
+            parent: Some("demo/bringup.launch.xml".into()),
+            origin: Some(SourceOrigin {
+                file: "src/demo/launch/sensors.launch.py".into(),
+                ..Default::default()
+            }),
+            args: BTreeMap::from([("rate".into(), "10".into())]),
+            arg_origins: BTreeMap::from([(
+                "rate".into(),
+                SourceOrigin {
+                    file: "src/demo/launch/bringup.launch.xml".into(),
+                    line: Some(20),
+                    key: None,
+                },
+            )]),
+            ..Default::default()
+        };
+        let y = serde_yaml_ng::to_string(&scope).unwrap();
+        assert!(!y.contains("line: null"), "{y}");
+        assert_eq!(serde_yaml_ng::from_str::<ScopeInfo>(&y).unwrap(), scope);
+
+        let bare: NodeInstance = serde_yaml_ng::from_str("scope: s\n").unwrap();
+        assert_eq!(bare.origin, None);
+        assert!(!serde_yaml_ng::to_string(&bare).unwrap().contains("origin"));
     }
 
     /// A schema-6 model wrote a global as an `Inline` head. It still loads,

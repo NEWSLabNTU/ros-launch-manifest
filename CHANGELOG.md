@@ -6,6 +6,22 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.70 (unreleased)
+
+- **The model records where a node, an include and an arg were written**
+  (nano-ros #7730, rlm #14). `SourceOrigin { file, line, key }` is the
+  canonical file (symlinks resolved, as play_launch's `ScopeOrigin.path`;
+  relative to the workspace when under it), plus an optional 1-based line, or
+  for a contract entry its key path. `NodeInstance::origin` points at the
+  node's declaration, `ScopeInfo::origin` at the include in the parent file,
+  and `ScopeInfo::arg_origins` at each of the include's args. A line is
+  optional for every frontend and an absent one is unknown, never a guess: a
+  Python launch file is executed, and a resolver that runs stock `launch`
+  records no lines at all. Additive for the serialized model (schema 7 stays);
+  in Rust the new pub fields break struct literals of `NodeInstance` and
+  `ScopeInfo` that do not end in `..Default::default()`.
+
+
 ## v0.3.69 - 2026-12-25
 
 GRAMMAR_VERSION moves to 0.3.69 and the workspace version to 0.42.0, for the
