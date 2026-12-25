@@ -88,8 +88,24 @@ required and says which event `R` ends at:
   whose callbacks may take several messages in one dispatch is
   `unanalysable burst` in both modes of `check`.
 
-In both, a task with a nonzero tail cost whose threshold is not its level is
-`unanalysable tail`, and so is `tail: true` with no `tail_cost`. A format 1
+Format 4 may also name the lock the tails run under (rlm #129, D5):
+`facts.tail_lock` is `{ "lock", "hold", "handoff" }`. `lock` is the place in
+`lock_facts` of the executor's lock, stated there as an ordinary lock: its
+ceiling the most urgent level that shares the executor, its takers every
+task with a nonzero tail cost, each with its longest hold as its `section`.
+`hold` is `"per_piece"` (the lock is let go after each piece of the tail) or
+`"whole_tail"`, and `handoff` whether letting it go hands it to the most
+urgent job waiting. Per piece with a handoff, a section is the hold work plus
+one piece, as stated. Otherwise the section must cover the task's `cost`
+plus its tail cost, the callback in progress and the whole tail; a smaller
+one is `unanalysable tail`. So is an absent or `null` `hold` or `handoff`, a
+task with a tail cost that is no taker, and a taker whose threshold is more
+urgent than the lock's ceiling. The blocking a claim states must cover the
+section of each less urgent taker, as for any lock under format 3.
+
+Without `tail_lock`, a task with a nonzero tail cost whose threshold is not
+its level is `unanalysable tail`, and with or without it so is `tail: true`
+with no `tail_cost`. A format 1
 to 3 case that names `r_ends` is a decode error, and formats 1 to 3 keep
 their answers.
 
@@ -123,6 +139,7 @@ unit-free. A negative or fractional number is a decode error.
 | `facts.lock_facts[k].protocol`, `ceiling`, `takers` | `CoreFacts.lockFacts : List LockFacts` | formats 3 and 4; `protocol` is `"ceiling"`, `"inherit"` or `"plain"`; `takers` a list of `{ "task", "section" }`, `section` a natural or absent / `null` (not stated); absent means no lock facts |
 | `facts.nested` | `CoreFacts.nested` | formats 3 and 4; `bool` or absent |
 | `format` | none | `1`, `2`, `3` or `4`; required |
+| `facts.tail_lock.lock`, `hold`, `handoff` | `TailLock` of `answerTaskTail` / `answerOwnTail` (`Check/OwnTail.lean`) | format 4 only; `lock` a place in `lock_facts`; `hold` `"per_piece"` or `"whole_tail"`, `handoff` a `bool`, each absent / `null` when not stated; absent means the tails hold their own level |
 | `r_ends` | which checker | format 4 only, and required there: `"tail"` or `"callback"` |
 | `id` | none | a join key, unique per producer run |
 | `producer.name`, `producer.version` | none | provenance, never parsed out of `id` |

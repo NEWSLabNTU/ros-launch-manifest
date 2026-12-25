@@ -43,3 +43,12 @@
 {"answer":"bounded","id":"d2-per-component-tick.callback","task":2}
 {"answer":"not_shown","id":"d2-per-component-tick.callback-below","task":2}
 {"error":"r_ends: missing","id":"format4-r-ends-missing"}
+{"answer":"bounded","id":"d5-tail-lock-whole.callback","task":0}
+{"answer":"bounded","id":"d5-tail-lock-whole.callback","task":1}
+{"answer":"bounded","id":"d5-tail-lock-whole.tail","task":0}
+{"answer":"bounded","id":"d5-tail-lock-whole.tail","task":1}
+{"answer":"not_shown","id":"d5-tail-lock-whole.callback-below","task":0}
+{"answer":"bounded","id":"d5-tail-lock-per-piece-handoff.callback","task":0}
+{"answer":"bounded","id":"d5-tail-lock-per-piece-handoff.callback","task":1}
+{"answer":{"unanalysable":"tail"},"id":"d5-tail-lock-per-piece-no-handoff-refused","task":0}
+{"answer":{"unanalysable":"tail"},"id":"d5-tail-lock-handoff-unstated-refused","task":0}

@@ -183,6 +183,23 @@ def check (line : String) : Decode (Json × Array Json) := do
         out := out.push (t, ← nat a[x] p "cost")
       let costs := out
       pure (some fun (i : Fin n) => ((costs.find? (·.1 == i.val)).map (·.2)).getD 0)
+  -- Format 4 (rlm #129, D5): `facts.tail_lock`, the executor's lock the
+  -- tails run under, as a place in `lock_facts` with how it is held.
+  let tl : Option (TailLock n) ← match facts.getObjVal? "tail_lock" with
+    | .error _ | .ok .null => pure none
+    | .ok v => do
+      unless fmt == 4 do throw "facts.tail_lock: formats 1 to 3 have no tail lock; state format 4"
+      let p := "facts.tail_lock."
+      let lock ← nat v p "lock"
+      unless lock < lockFacts.length do
+        throw s!"{p}lock: {lock} is not < {lockFacts.length}, the number of lock_facts"
+      let hold ← match v.getObjVal? "hold" with
+        | .error _ | .ok .null => pure none
+        | .ok h => match h.getStr? with
+          | .ok "per_piece" => pure (some TailHold.perPiece)
+          | .ok "whole_tail" => pure (some TailHold.wholeTail)
+          | _ => throw s!"{p}hold: not \"per_piece\" or \"whole_tail\""
+      pure (some { lock, hold, handoff := ← optBool v p "handoff" })
   let toCallback ← match j.getObjVal? "r_ends" with
     | .error _ | .ok .null =>
       if fmt == 4 then throw "r_ends: missing" else pure false
@@ -221,16 +238,16 @@ def check (line : String) : Decode (Json × Array Json) := do
     let r (i : Fin n) : Nat := ((byTask i).map (·.2.1)).getD 0
     if fmt == 4 then
       if toCallback then
-        pure (id, claims.map fun (i, _, _) => line i (answerAllOwnTail f tcTask w origin r i))
+        pure (id, claims.map fun (i, _, _) => line i (answerAllOwnTail f tcTask tl w origin r i))
       else
-        pure (id, claims.map fun (i, _, _) => line i (answerAllTaskTail f tcTask w origin r i))
+        pure (id, claims.map fun (i, _, _) => line i (answerAllTaskTail f tcTask tl w origin r i))
     else
       pure (id, claims.map fun (i, _, _) => line i (answerAllTail f tc w origin r i))
   else if fmt == 4 then
     if toCallback then
-      pure (id, claims.map fun (i, r, w) => line i (answerOwnTail f tcTask i w origin r))
+      pure (id, claims.map fun (i, r, w) => line i (answerOwnTail f tcTask tl i w origin r))
     else
-      pure (id, claims.map fun (i, r, w) => line i (answerTaskTail f tcTask i w origin r))
+      pure (id, claims.map fun (i, r, w) => line i (answerTaskTail f tcTask tl i w origin r))
   else
     pure (id, claims.map fun (i, r, w) => line i (answerTail f tc i w origin r))
 

@@ -46,4 +46,5 @@ import RlmProofs.Check.Response
 import RlmProofs.Check.Tail
 import RlmProofs.Check.OwnTail
 import RlmProofs.Check.OwnTailExample
+import RlmProofs.Check.TailLockExample
 import RlmProofs.Check.LockExample

@@ -28,6 +28,23 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   to 3 read and answer as before. Goldens: nano-ros's cases d1 and d2 of
   rlm #129 with its own bounds (10; 90, 60 and 70), both bounded, and one
   below each least bound, not shown.
+- **A tail under the executor's lock blocks more urgent levels** (rlm #129,
+  D5). Format 4's `facts.tail_lock` names one of `lock_facts` as the lock an
+  executor's tails run under, with its ceiling at the most urgent level that
+  shares the executor, and states whether the lock is held per piece or over
+  the whole tail and whether letting it go hands it to the most urgent
+  waiter; either left unstated is refused. Its blocking is charged once per
+  busy period by the existing lock rules: the hold work plus one piece with a
+  handoff, otherwise the callback in progress plus the whole tail, which the
+  check asks the stated section to cover. Such a tail may hold a threshold
+  other than its task's level. Both `r_ends` values take it. **Premise
+  change:** `Obeys.sections` is now asked only while a job of the section's
+  level or a more urgent one waits, which a lock let go per piece with a
+  handoff meets; every earlier theorem keeps its statement with this weaker
+  premise. Goldens: nano-ros's case d5, held whole (`/h/h` 80, `/l/l` 30 to
+  its callback's end and 80 to its tail's), per piece with a handoff
+  (`/h/h` 60), one below the least bound, and two refusals. A run of d5 meets
+  the premises (`Check.TailLockExample`).
 - **Premises:** request pieces of set-parameter and lifecycle services are
   ordinary sporadic tasks at their level (rlm #129, D3); `premises.md` says so.
 

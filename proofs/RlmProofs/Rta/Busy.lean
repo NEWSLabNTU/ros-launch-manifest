@@ -159,8 +159,9 @@ theorem frozen_unelevated (hn : ∀ j t, r.elevated j t = none) :
 theorem sections_unelevated (hn : ∀ j t, r.elevated j t = none) :
     ∀ (x : Job n) (l u v : Nat), l < (c.task x.task).threshold →
       (∀ t, u ≤ t → t < v → r.runs t = some x → held c r x t ≤ l) →
+      (∀ t, u ≤ t → t < v → ∃ p : Job n, r.pending p t ∧ (c.task p.task).level ≤ l) →
       r.schedule.service x v ≤ r.schedule.service x u + c.critical x.task l := by
-  intro x l u v hl hh
+  intro x l u v hl hh _
   refine Nat.le_trans (service_le_of_not_runs fun w h₁ h₂ hw => ?_) (Nat.le_add_right _ _)
   have := hh w h₁ h₂ hw
   rw [held_of_none (hn x w)] at this

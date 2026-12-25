@@ -106,7 +106,11 @@ theorem Busy.early_behind_share (h : Obeys c r) {j : Job n} {a b Δ : Nat} (hb :
         have := h.preempt l p t hr (started_mono h₁ hs) hpend
         have := level_le_of_competing hp
         omega
-    have hsec := h.sections l (c.task j.task).level a (a + Δ) (by omega) hheld
+    have hwait : ∀ t, a ≤ t → t < a + Δ → ∃ p : Job n, r.pending p t ∧
+        (c.task p.task).level ≤ (c.task j.task).level := fun t h₁ h₂ => by
+      obtain ⟨p, hp, _, hpend⟩ := hb.waiting h h₁ (by omega)
+      exact ⟨p, hpend, level_le_of_competing hp⟩
+    have hsec := h.sections l (c.task j.task).level a (a + Δ) (by omega) hheld hwait
     have := cnt_isRun_add_service (r := r) l a Δ
     omega
 

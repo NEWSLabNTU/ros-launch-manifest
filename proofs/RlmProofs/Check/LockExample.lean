@@ -224,7 +224,7 @@ theorem obeys : Obeys core run where
         · simp only [true_and]
           rw [ite_eq_right h₁, ite_eq_right h₂]
   sections := by
-    rintro ⟨i, k⟩ l u v hl hh
+    rintro ⟨i, k⟩ l u v hl hh _
     rcases fin2 i with rfl | rfl
     · exact absurd hl (by simp [core, facts])
     · have hl0 : l = 0 := by

@@ -30,7 +30,7 @@ urgent, and rank 0 inside a level. A run obeys rules 1 to 6, the fields of
 | 3 | `preempt` | a started job is preempted at once by a level more urgent than the level it holds: its threshold, or the ceiling of a lock it holds (`held`) | assumed |
 | 3, 4 | `hold` | and by no other: while it is unfinished, only jobs of a level more urgent than the level it holds run | assumed |
 | locks | `frozen` | the ceiling protocol: the level a job holds changes only while it runs, as it takes or lets go of a lock. Asked only of a core with no priority-inheriting lock (`Core.inherit = false`) | host |
-| locks | `sections` | a stretch at a held level more urgent than its threshold is one critical section, no longer than the stated one (`Core.critical`); sections taken back to back count as one. Under priority inheritance it rests on: sections do not nest, a holder's level rises only while it holds a lock and does not run, and a lock is let go only while its holder runs | host |
+| locks | `sections` | a stretch at a held level more urgent than its threshold, while a job of that level or a more urgent one waits, is one critical section, no longer than the stated one (`Core.critical`); sections taken back to back count as one. A lock let go per piece with a handoff to the most urgent waiter meets it with one piece as the section. Under priority inheritance it rests on: sections do not nest, a holder's level rises only while it holds a lock and does not run, and a lock is let go only while its holder runs | host |
 
 `hold` with `threshold ≤ level` means **a job runs to completion against the
 jobs of its own level**. A scheduler that can preempt a started job in favour
@@ -93,6 +93,23 @@ and a `TailSplit` of the run.
   earlier jobs of the same task included, is charged its tail.
 - A component that ticks once for several of its callbacks in one pass is
   charged once per callback. That is more than it does, and so passes.
+
+**A tail under the executor's lock** (rlm #129, D5). Where the executor's
+levels share one lock and its tails run under it, the facts state that lock
+as an ordinary lock (format 4's `tail_lock`, naming one of `lock_facts`):
+ceiling at the most urgent level sharing the executor, every task with a tail
+cost a taker. Its blocking is the longest hold of a less urgent taker, once
+per busy period, through the lock rules above.
+- The executor states how it holds the lock over a tail, per piece or the
+  whole tail, and whether letting it go hands it to the most urgent waiter.
+  Unstated, either is a missing fact, and the check refuses (`tail`).
+- Per piece with a handoff, a taker's section is its hold work plus its
+  longest piece, stated. Otherwise it is the callback in progress plus the
+  whole tail, and the check refuses a section below `C + tc`.
+- While inside the lock the tail holds its ceiling. A task with a tail cost may
+  then have a threshold other than its level, as long as it is no more urgent
+  than the ceiling; every other task with a tail cost still needs its
+  threshold at its level.
 
 **Request pieces** (rlm #129, D3). A set-parameter or lifecycle request's
 piece of work runs at most once per request, and requests are at least the

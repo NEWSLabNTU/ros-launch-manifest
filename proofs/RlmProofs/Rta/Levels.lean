@@ -24,8 +24,9 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
 * **A shared lock is under a ceiling protocol** (rlm #124): a job inside a
   critical section holds the lock's ceiling (`CoreRun.elevated`, `held`),
   changes the level it holds only while it runs (`Obeys.frozen`), and runs at
-  most its stated section at a stretch at that level (`Obeys.sections`). A run
-  with no lock meets both. Priority inheritance breaks `frozen`, a waiting job
+  most its stated section at a stretch at that level while a job of that level
+  or a more urgent one waits (`Obeys.sections`). A run with no lock meets
+  both. Priority inheritance breaks `frozen`, a waiting job
   raising the holder's level while the holder does not run, so a core with an
   inheriting lock (`Core.inherit`) is not asked it; several jobs behind can
   then block, one per task, and the blocking covers their sum.
@@ -186,9 +187,16 @@ structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
   inheritance the ceiling is the most urgent level of any taker, and this
   holds when sections do not nest, a holder's level rises only while it holds
   a lock, and it lets a lock go only while it runs: once out of its section it
-  holds its threshold, and takes the next lock only by running at it. -/
+  holds its threshold, and takes the next lock only by running at it.
+
+  Asked only of a stretch in which, at every instant, a job of level `l` or a
+  more urgent one waits (rlm #129, D5): a lock released piece by piece with a
+  handoff to the most urgent waiter is then let go after each piece, while
+  with nobody waiting its pieces may run back to back. Two pieces taken back
+  to back while such a job waits are one section. -/
   sections : ∀ (x : Job n) (l u v : Nat), l < (c.task x.task).threshold →
     (∀ t, u ≤ t → t < v → r.runs t = some x → held c r x t ≤ l) →
+    (∀ t, u ≤ t → t < v → ∃ p : Job n, r.pending p t ∧ (c.task p.task).level ≤ l) →
     r.schedule.service x v ≤ r.schedule.service x u + c.critical x.task l
 
 /-- **Rule 5, inside level `l`**: its jobs start in the order of `ahead`. A

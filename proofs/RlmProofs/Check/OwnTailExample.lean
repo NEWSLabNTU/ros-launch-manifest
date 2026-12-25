@@ -63,24 +63,24 @@ def bound : Fin 3 → Nat
   | 1 => 60
   | _ => 70
 
-example : answerOwnTail facts (some tc) 0 (found 0) .nominal 90 = .bounded := by decide
-example : answerOwnTail facts (some tc) 1 (found 1) .nominal 60 = .bounded := by decide
-example : answerOwnTail facts (some tc) 2 (found 2) .nominal 70 = .bounded := by decide
-example : answerAllOwnTail facts (some tc) found .nominal bound 0 = .bounded := by decide
-example : answerAllOwnTail facts (some tc) found .nominal bound 1 = .bounded := by decide
-example : answerAllOwnTail facts (some tc) found .nominal bound 2 = .bounded := by decide
+example : answerOwnTail facts (some tc) none 0 (found 0) .nominal 90 = .bounded := by decide
+example : answerOwnTail facts (some tc) none 1 (found 1) .nominal 60 = .bounded := by decide
+example : answerOwnTail facts (some tc) none 2 (found 2) .nominal 70 = .bounded := by decide
+example : answerAllOwnTail facts (some tc) none found .nominal bound 0 = .bounded := by decide
+example : answerAllOwnTail facts (some tc) none found .nominal bound 1 = .bounded := by decide
+example : answerAllOwnTail facts (some tc) none found .nominal bound 2 = .bounded := by decide
 /-- One below each least R is not shown. -/
-example : answerOwnTail facts (some tc) 0 (found 0) .nominal 29 = .not_shown := by decide
-example : answerOwnTail facts (some tc) 1 (found 1) .nominal 59 = .not_shown := by decide
-example : answerOwnTail facts (some tc) 2 (found 2) .nominal 69 = .not_shown := by decide
+example : answerOwnTail facts (some tc) none 0 (found 0) .nominal 29 = .not_shown := by decide
+example : answerOwnTail facts (some tc) none 1 (found 1) .nominal 59 = .not_shown := by decide
+example : answerOwnTail facts (some tc) none 2 (found 2) .nominal 69 = .not_shown := by decide
 /-- To the end of the tail, `/x/a`'s own job carries its tail, and 30 is not
 shown. -/
-example : answerTaskTail facts (some tc) 0 (found 0) .nominal 30 = .not_shown := by decide
+example : answerTaskTail facts (some tc) none 0 (found 0) .nominal 30 = .not_shown := by decide
 /-- A task with a tail that holds a more urgent level than its own is refused. -/
 example : answerOwnTail { facts with task := fun m => if m = 2 then ⟨1, 0, 0, 10, 400, 0⟩ else facts.task m }
-    (some fun _ => 5) 0 (found 0) .nominal 90 = .unanalysable .tail := by decide
+    (some fun _ => 5) none 0 (found 0) .nominal 90 = .unanalysable .tail := by decide
 /-- With no tail costs, a stated tail stays refused. -/
-example : answerOwnTail facts none 0 (found 0) .nominal 90 = .unanalysable .tail := by decide
+example : answerOwnTail facts none none 0 (found 0) .nominal 90 = .unanalysable .tail := by decide
 
 /-- The facts the check judges. -/
 abbrev charged : CoreFacts 3 := facts.withTaskTail tc
@@ -291,7 +291,7 @@ example : split.callbackDone ⟨0, 0⟩ 30 ∧ ¬ run.schedule.completed_by ⟨0
 /-- So the bound the check gives is a statement about this run: every job of
 `/x/a`'s callback has ended within 90 of its nominal release. -/
 example : ∀ k, split.callbackDone ⟨0, k⟩ (run.nominal 0 k + 90) := by
-  have ha : answerOwnTail facts (some tc) 0 (found 0) .nominal 90 = .bounded := by decide
+  have ha : answerOwnTail facts (some tc) none 0 (found 0) .nominal 90 = .bounded := by decide
   obtain ⟨c, hc, hall⟩ := answerOwnTail_sound ha
   exact hall run (runs hc) split
 

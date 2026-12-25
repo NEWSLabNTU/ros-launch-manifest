@@ -34,10 +34,11 @@ charged once per callback, which is more than it does and so passes.
   callback, and the worker takes no other job before it is done: the job in
   `Runs` of the charged facts is the callback followed by its tail
   (`TailSplit.split`), so the scheduler's rules hold of the two together.
-* While the tail runs, the worker holds the level the callback held. The check
-  asks that every task with a tail cost has its threshold at its level, so
-  that held level is its own (`taskTailsHold`); a task that holds a more
-  urgent level is refused (`unanalysable tail`).
+* While the tail runs, the worker holds the level the callback held, or the
+  ceiling of the lock the facts name as the tails' lock while inside it. With
+  no such lock the check asks that every task with a tail cost has its
+  threshold at its level, so that held level is its own (`taskTailsHold`); a
+  task that holds a more urgent level is refused (`unanalysable tail`).
 * The callback runs first in its job, so it has ended once the job has had as
   much service as the callback needs (`TailSplit.callbackDone`).
 
@@ -45,6 +46,23 @@ A release that arrives while a tail of its own level is under way waits for
 it: that tail's job is ahead of it (an earlier job of a more urgent rank, or
 of its own task) and counts in its start, or is behind it in rank and counts
 in the blocking, at `C_m + tc m`.
+
+**A tail under the executor's lock** (D5). On an executor whose levels share
+one lock, a less urgent level's tail, run under that lock, blocks a more
+urgent level's dispatch. The facts state that lock as an ordinary lock of
+`CoreFacts.lockFacts`, ceiling at the most urgent level sharing it, each task
+whose jobs cause a tail among its takers, and name it as the tails' lock
+(`TailLock`), with how it is held. The lock rules of `Obeys` (rlm #124) then
+charge its blocking: once per busy period, the longest stated section of a
+less urgent taker. That section is the hold work plus one piece when the
+lock is let go per piece with a handoff to the most urgent waiter, which
+`Obeys.sections` takes as: while such a waiter waits, a stretch of pieces
+back to back is one section. Otherwise the callback in progress and the whole
+tail are one hold, and `tailLockOk` asks the section to cover `C_m + tc m`.
+How the lock is held and whether a release hands off are stated or the core
+is refused. Under such a lock the tail holds the lock's ceiling, so a task's
+threshold need not be its level, only no more urgent than the ceiling
+(`tailLockOk` in place of `taskTailsHold`).
 
 A task whose tail cost is not listed is charged nothing: `tc m = 0` says its
 jobs cause no tail. A tail stated (`tail = some true`) with no costs at all
@@ -181,6 +199,52 @@ def taskTailsHold (f : CoreFacts n) (tc : Fin n → Nat) : Bool :=
   (List.finRange n).all fun m =>
     decide (tc m = 0) || decide ((f.task m).threshold = (f.task m).level)
 
+/-- How the executor holds its lock over a tail (rlm #129, D5). -/
+inductive TailHold where
+  /-- The lock is let go after each piece of the tail. -/
+  | perPiece
+  /-- The lock is held over the whole tail. -/
+  | wholeTail
+  deriving DecidableEq, Repr
+
+/-- **The lock a core's tails run under** (rlm #129, D5): one executor's lock,
+shared by the levels it serves, stated as one of `CoreFacts.lockFacts` with
+its ceiling at the most urgent level that shares it and each task whose jobs
+cause a tail among its takers. A field that is `none` is not stated. -/
+structure TailLock (n : Nat) where
+  /-- Its place in `CoreFacts.lockFacts`. -/
+  lock : Nat
+  /-- Per piece, or the whole tail. -/
+  hold : Option TailHold
+  /-- Whether letting the lock go hands it to the most urgent job that waits
+  for it. -/
+  handoff : Option Bool
+
+/-- Each task's longest hold of the tail lock is covered by its stated section:
+with the lock let go per piece and a handoff, the section is the hold work
+plus one piece, which the facts state; otherwise the job's whole tail and the
+callback in progress are one hold, and the section must cover `C_m + tc m`.
+Every task with a tail cost is a taker, and holds the lock's ceiling, as
+urgent as its threshold or more, while it runs its tail; `hold` and `handoff`
+are stated. -/
+def tailLockOk (f : CoreFacts n) (tc : Fin n → Nat) (tl : TailLock n) : Bool :=
+  match f.lockFacts[tl.lock]?, tl.hold, tl.handoff with
+  | some K, some hold, some handoff =>
+    (List.finRange n).all fun m =>
+      decide (tc m = 0) ||
+        match (K.takers.find? fun p => decide (p.1 = m)).bind (·.2) with
+        | none => false
+        | some sec => decide (K.ceiling ≤ (f.task m).threshold) &&
+          (decide (hold = .perPiece ∧ handoff = true) || decide ((f.task m).cost + tc m ≤ sec))
+  | _, _, _ => false
+
+/-- The tails are held as the check can judge them: each at its own task's
+level, or, where the facts state the lock the tails run under, under that
+lock as `tailLockOk` asks. -/
+def tailsHeld (f : CoreFacts n) (tc : Fin n → Nat) : Option (TailLock n) → Bool
+  | none => taskTailsHold f tc
+  | some tl => tailLockOk f tc tl
+
 /-- The facts the per-task checks judge: with each task's tail charged where a
 tail is stated with its costs, as given otherwise. -/
 def effectiveTask (f : CoreFacts n) (tc : Option (Fin n → Nat)) : CoreFacts n :=
@@ -189,29 +253,29 @@ def effectiveTask (f : CoreFacts n) (tc : Option (Fin n → Nat)) : CoreFacts n 
   | _, _ => f
 
 /-- **The check with each task's own tail, `R` to the end of the tail.** -/
-def answerTaskTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (i : Fin n) (w : Found)
+def answerTaskTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (tl : Option (TailLock n)) (i : Fin n) (w : Found)
     (o : Origin) (R : Nat) : Answer :=
   match f.tail, tc with
   | some true, some t =>
-    if taskTailsHold f t then answer (f.withTaskTail t) i w o R else .unanalysable .tail
+    if tailsHeld f t tl then answer (f.withTaskTail t) i w o R else .unanalysable .tail
   | _, _ => answer f i w o R
 
 /-- `answerAll` with each task's own tail, `R` to the end of the tail. -/
-def answerAllTaskTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (w : Fin n → Found)
+def answerAllTaskTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (tl : Option (TailLock n)) (w : Fin n → Found)
     (o : Origin) (R : Fin n → Nat) (i : Fin n) : Answer :=
   match f.tail, tc with
   | some true, some t =>
-    if taskTailsHold f t then answerAll (f.withTaskTail t) w o R i else .unanalysable .tail
+    if tailsHeld f t tl then answerAll (f.withTaskTail t) w o R i else .unanalysable .tail
   | _, _ => answerAll f w o R i
 
 /-- **The check with each task's own tail, `R` to the end of the callback.**
 Every job is charged its tail, and the analysed job's finish asks only for its
 callback's cost. -/
-def answerOwnTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (i : Fin n) (w : Found)
+def answerOwnTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (tl : Option (TailLock n)) (i : Fin n) (w : Found)
     (o : Origin) (R : Nat) : Answer :=
   match f.tail, tc with
   | some true, some t =>
-    if taskTailsHold f t then answerUpTo (f.withTaskTail t) i w o R (f.task i).cost
+    if tailsHeld f t tl then answerUpTo (f.withTaskTail t) i w o R (f.task i).cost
     else .unanalysable .tail
   | _, _ => answer f i w o R
 
@@ -219,18 +283,18 @@ def answerOwnTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (i : Fin n) (w
 `answerOwnTail` claim by claim, and a level with a burst is refused; with no
 tail it is `answerAll`, whose bound to the end of the job is one to the end of
 the callback. -/
-def answerAllOwnTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (w : Fin n → Found)
+def answerAllOwnTail (f : CoreFacts n) (tc : Option (Fin n → Nat)) (tl : Option (TailLock n)) (w : Fin n → Found)
     (o : Origin) (R : Fin n → Nat) (i : Fin n) : Answer :=
   match f.tail, tc with
   | some true, some t =>
-    if taskTailsHold f t then answerUpTo (f.withTaskTail t) i (w i) o (R i) (f.task i).cost
+    if tailsHeld f t tl then answerUpTo (f.withTaskTail t) i (w i) o (R i) (f.task i).cost
     else .unanalysable .tail
   | _, _ => answerAll f w o R i
 
 /-- `answerTail` is `answerTaskTail` with each task charged its level's tail. -/
 theorem answerTail_eq_taskTail (f : CoreFacts n) (tc : Option (Nat → Nat)) (i : Fin n) (w : Found)
     (o : Origin) (R : Nat) :
-    answerTail f tc i w o R = answerTaskTail f (tc.map fun t m => t (f.task m).level) i w o R := by
+    answerTail f tc i w o R = answerTaskTail f (tc.map fun t m => t (f.task m).level) none i w o R := by
   unfold answerTail answerTaskTail
   rcases f.tail with _ | _ | _ <;> rcases tc with _ | t <;> rfl
 
@@ -238,7 +302,7 @@ theorem answerTail_eq_taskTail (f : CoreFacts n) (tc : Option (Nat → Nat)) (i 
 tail. -/
 theorem answerAllTail_eq_taskTail (f : CoreFacts n) (tc : Option (Nat → Nat)) (w : Fin n → Found)
     (o : Origin) (R : Fin n → Nat) (i : Fin n) :
-    answerAllTail f tc w o R i = answerAllTaskTail f (tc.map fun t m => t (f.task m).level) w o R i := by
+    answerAllTail f tc w o R i = answerAllTaskTail f (tc.map fun t m => t (f.task m).level) none w o R i := by
   unfold answerAllTail answerAllTaskTail
   rcases f.tail with _ | _ | _ <;> rcases tc with _ | t <;> rfl
 
@@ -275,8 +339,8 @@ theorem TailSplit.done_of {f : CoreFacts n} {tc : Fin n → Nat} {r : CoreRun n}
 
 /-- A `bounded` of `answerTaskTail` is a `bounded` of `answer` over the facts
 it judged. -/
-theorem answerTaskTail_effective {f : CoreFacts n} {tc : Option (Fin n → Nat)} {i : Fin n}
-    {w : Found} {o : Origin} {R : Nat} (ha : answerTaskTail f tc i w o R = .bounded) :
+theorem answerTaskTail_effective {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
+    {w : Found} {o : Origin} {R : Nat} (ha : answerTaskTail f tc tl i w o R = .bounded) :
     answer (effectiveTask f tc) i w o R = .bounded := by
   unfold answerTaskTail at ha
   unfold effectiveTask
@@ -288,9 +352,9 @@ theorem answerTaskTail_effective {f : CoreFacts n} {tc : Option (Fin n → Nat)}
   · exact ha
   · exact absurd ha (by simp)
 
-theorem answerAllTaskTail_effective {f : CoreFacts n} {tc : Option (Fin n → Nat)}
+theorem answerAllTaskTail_effective {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
     {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
-    (ha : answerAllTaskTail f tc w o R i = .bounded) :
+    (ha : answerAllTaskTail f tc tl w o R i = .bounded) :
     answerAll (effectiveTask f tc) w o R i = .bounded := by
   unfold answerAllTaskTail at ha
   unfold effectiveTask
@@ -306,24 +370,24 @@ theorem answerAllTaskTail_effective {f : CoreFacts n} {tc : Option (Fin n → Na
 the tail it causes included, is done within `R` of the release the claim
 counts from, in every run of the core whose costs carry each task's tail.
 Assumes `Runs` of the charged facts. -/
-theorem answerTaskTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {i : Fin n}
-    {w : Found} {o : Origin} {R : Nat} (ha : answerTaskTail f tc i w o R = .bounded) :
+theorem answerTaskTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
+    {w : Found} {o : Origin} {R : Nat} (ha : answerTaskTail f tc tl i w o R = .bounded) :
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) :=
   answer_sound (answerTaskTail_effective ha)
 
 /-- `answerAll_sound` with each task's own tail. -/
-theorem answerAllTaskTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)}
+theorem answerAllTaskTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
     {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
-    (ha : answerAllTaskTail f tc w o R i = .bounded) :
+    (ha : answerAllTaskTail f tc tl w o R i = .bounded) :
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, RunsAll (effectiveTask f tc) c r → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R i) :=
   answerAll_sound (answerAllTaskTail_effective ha)
 
 /-- A `bounded` of `answerOwnTail`: done, or the analysed task's callback cost
 served, in every run of the facts it judged. -/
-theorem answerOwnTail_progress {f : CoreFacts n} {tc : Option (Fin n → Nat)} {i : Fin n}
-    {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc i w o R = .bounded) :
+theorem answerOwnTail_progress {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
+    {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc tl i w o R = .bounded) :
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
         (f.task i).cost ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) := by
@@ -347,8 +411,8 @@ task `i` has ended within `R` of the release the claim counts from, in every
 run of the core whose costs carry each task's tail, and in which each job is
 its callback followed by the tail it causes. Assumes `Runs` of the charged
 facts and `TailSplit`: the premises in this file's header. -/
-theorem answerOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {i : Fin n}
-    {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc i w o R = .bounded) :
+theorem answerOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
+    {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc tl i w o R = .bounded) :
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r →
       ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R) := by
   obtain ⟨c, hc, hall⟩ := answerOwnTail_progress ha
@@ -356,9 +420,9 @@ theorem answerOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {i :
 
 /-- `answerOwnTail_sound` over the whole core. Assumes `RunsAll` of the
 charged facts and `TailSplit`. -/
-theorem answerAllOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)}
+theorem answerAllOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
     {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
-    (ha : answerAllOwnTail f tc w o R i = .bounded) :
+    (ha : answerAllOwnTail f tc tl w o R i = .bounded) :
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, RunsAll (effectiveTask f tc) c r →
       ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) := by
   unfold answerAllOwnTail at ha
