@@ -164,6 +164,19 @@ def ahead {n : Nat} (c : Core n) (j j' : Job n) : Prop :=
   let t' := c.task j'.task
   t.level < t'.level ∨ t.level = t'.level ∧ (t.rank < t'.rank ∨ j.task = j'.task ∧ j.index < j'.index)
 
+/-- **Equal ranks state no order** (rlm #139): of two jobs of different tasks
+with one level and one rank, neither is ahead of the other. So `InRankOrder`
+lets the executor start them in either order, a different one in each pass if
+it likes, and every bound built on it holds for each such order. What a bound
+charges for such a task is what it charges for one ranked ahead
+(`before_of_equal_rank`), and never a blocking (`not_blocks_of_equal_rank`). -/
+theorem not_ahead_of_equal_rank {n : Nat} (c : Core n) {j j' : Job n}
+    (hl : (c.task j.task).level = (c.task j'.task).level)
+    (hr : (c.task j.task).rank = (c.task j'.task).rank) (hne : j.task ≠ j'.task) : ¬ ahead c j j' := by
+  unfold ahead
+  dsimp only
+  omega
+
 /-- **The rules of the scheduler**, 1 to 6. A bound for a task reads rule 6's
 `releases` only of its own level and the more urgent ones (`ObeysCut`). -/
 structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
@@ -282,6 +295,15 @@ def blocks {n : Nat} (c : Core n) (i b : Fin n) : Prop :=
     ((c.task i).level < (c.task b).level ∨
       (c.task i).level = (c.task b).level ∧ (c.task i).rank < (c.task b).rank)
 
+/-- **A task of `i`'s level and rank blocks it by no rule** (rlm #139): it is
+not behind `i`, so the bound charges its jobs as it charges those ranked
+ahead, never as a blocking. -/
+theorem not_blocks_of_equal_rank {n : Nat} (c : Core n) {i m : Fin n}
+    (hl : (c.task m).level = (c.task i).level) (hr : (c.task m).rank = (c.task i).rank) :
+    ¬ blocks c i m := by
+  unfold blocks
+  omega
+
 /-- The tasks whose critical sections may block task `i` (rlm #124): not to
 start before its jobs, and holding a level less urgent than `i`'s outside a
 section, so they hold `i` back only from inside one. -/
@@ -289,6 +311,13 @@ def lockBlocks {n : Nat} (c : Core n) (i b : Fin n) : Prop :=
   (c.task i).level < (c.task b).threshold ∧
     ((c.task i).level < (c.task b).level ∨
       (c.task i).level = (c.task b).level ∧ (c.task i).rank < (c.task b).rank)
+
+/-- Nor through a critical section (rlm #139). -/
+theorem not_lockBlocks_of_equal_rank {n : Nat} (c : Core n) {i m : Fin n}
+    (hl : (c.task m).level = (c.task i).level) (hr : (c.task m).rank = (c.task i).rank) :
+    ¬ lockBlocks c i m := by
+  unfold lockBlocks
+  omega
 
 /-- **At most one job blocks.** Two started, unfinished jobs that both hold a
 level at least as urgent as `ℓ` while not being more urgent than `ℓ`

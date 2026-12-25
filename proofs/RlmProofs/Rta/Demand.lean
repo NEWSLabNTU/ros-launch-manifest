@@ -17,6 +17,15 @@ def before (c : Core n) (i m : Fin n) : Bool :=
   decide (m ≠ i ∧ ((c.task m).level < (c.task i).level ∨
     (c.task m).level = (c.task i).level ∧ (c.task m).rank ≤ (c.task i).rank))
 
+/-- **A task of `i`'s level and rank counts as ahead of it** (rlm #139): its
+jobs are in what may start before a job of `i`, as those of a task ranked
+ahead are, so a bound holds whichever of the two the executor serves first. -/
+theorem before_of_equal_rank (c : Core n) {i m : Fin n} (hne : m ≠ i)
+    (hl : (c.task m).level = (c.task i).level) (hr : (c.task m).rank = (c.task i).rank) :
+    before c i m = true := by
+  unfold before
+  exact decide_eq_true ⟨hne, Or.inr ⟨hl, Nat.le_of_eq hr⟩⟩
+
 /-- Tasks that preempt a started job of `i`. -/
 def preempts (c : Core n) (i m : Fin n) : Bool :=
   decide (m ≠ i ∧ (c.task m).level < (c.task i).threshold)
@@ -43,6 +52,13 @@ def share (c : Core n) (i m : Fin n) : Nat :=
 def behindTask (c : Core n) (i m : Fin n) : Bool :=
   decide ((c.task i).level < (c.task m).level ∨
     (c.task i).level = (c.task m).level ∧ (c.task i).rank < (c.task m).rank)
+
+/-- And not behind it (rlm #139). -/
+theorem behindTask_of_equal_rank (c : Core n) {i m : Fin n}
+    (hl : (c.task m).level = (c.task i).level) (hr : (c.task m).rank = (c.task i).rank) :
+    behindTask c i m = false := by
+  unfold behindTask
+  exact decide_eq_false (by omega)
 
 /-- **What a blocking term `B` covers** for task `i`: the cost of a task that
 blocks, and the longest section, on a lock whose ceiling is `i`'s level or

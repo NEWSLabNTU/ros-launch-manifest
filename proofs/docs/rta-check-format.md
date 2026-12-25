@@ -140,6 +140,17 @@ level or a more urgent one (`answerTaskTailRel_sound`). A format 1 to 4 case
 that names `releases` is a decode error, and formats 1 to 4 keep their
 answers.
 
+**Equal ranks** (rlm #139, every format, no new field): tasks of one level
+with the same `rank` in different slots are served in any order, possibly a
+different one in each pass, and an answer holds for every such order. A
+claim about task `k` is charged each other task of its level and rank as one
+ranked ahead of it, its releases up to each start of `k`, and never as a
+blocking, so it is answered exactly as with `k` ranked last among them
+(`answer_congr_behind`). This is how a plain node whose callbacks stock rclcpp
+serves in no stated order is stated. The `eqrank-` cases show it; distinct
+ranks are answered as before. (Tasks of one slot still share a rank, as
+before.)
+
 A section is the longest the task holds the lock in any run, stated, kernel
 overheads included. The largest hold time seen in runs is evidence about
 the lock, not a bound on it, and is not a section.

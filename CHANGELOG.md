@@ -8,6 +8,28 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **Equal ranks on one level mean any order** (rlm #139, play_launch #234).
+  A plain ROS 2 node with its own `main()` and several periodic callbacks
+  under stock rclcpp states no order between them, and play_launch refused
+  such a node because nothing said what equal ranks mean. The model already
+  had no rule between two tasks of one level and one rank, and the check
+  already charged each such task as one ranked ahead; this states it and
+  proves what it amounts to. The executor may serve tasks of equal rank in
+  any order, a different one in each pass, and every soundness theorem holds
+  for each such order (`Rta.not_ahead_of_equal_rank`: `InRankOrder` asks no
+  order between them). A claim about a task is charged every other task of
+  its level and rank up to each of its starts and never as a blocking, so it
+  is answered exactly as with the task ranked last among them, the bound of
+  the worst order (`Check.answer_congr_behind`). `Check/EqualRankExample.lean`
+  serves two such tasks in both orders across passes, with the premises
+  holding and the bound of 2 tight for both. `rta-check` reads no new field
+  and every answer is unchanged: equal ranks were judged before, and the
+  `eqrank-` cases now pin how.
+- **API (Lean):** `Rta.not_ahead_of_equal_rank`, `not_blocks_of_equal_rank`,
+  `not_lockBlocks_of_equal_rank`, `before_of_equal_rank`,
+  `behindTask_of_equal_rank`; `Check.SameButRanks`, `solves_congr_behind`,
+  `passCountMin_congr_behind`, `CoreFacts.withRanks`, `behindIn`,
+  `answer_congr_behind` (in `Check/EqualRanks.lean`).
 - **A plain lock whose takers all share one level is judged** (rlm #138,
   play_launch #244). **Proof change.** The response check used to refuse
   any `plain` lock (no ceiling, no inheritance) with `unanalysable lock`.

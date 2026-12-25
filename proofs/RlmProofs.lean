@@ -51,3 +51,5 @@ import RlmProofs.Check.LockExample
 import RlmProofs.Check.PlainLockExample
 import RlmProofs.Check.Releases
 import RlmProofs.Check.ReleasesExample
+import RlmProofs.Check.EqualRanks
+import RlmProofs.Check.EqualRankExample

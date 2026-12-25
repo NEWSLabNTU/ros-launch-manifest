@@ -42,8 +42,17 @@ threads of one priority is such a scheduler: at slice expiry it requeues the
 running thread behind its equals. No theorem here covers it.
 
 Inside a level, rule 5 is `InRankOrder`: jobs start in the order of `ahead`
-(rank, then index). Between tasks of equal rank there is no rule, so any order
-is covered.
+(rank, then index). **Equal ranks mean any order** (rlm #139): between tasks
+of one level and one rank there is no rule (`not_ahead_of_equal_rank`), so the
+executor may serve them in any order, a different one in each pass, and every
+bound holds for each such order. A plain node whose periodic callbacks stock
+rclcpp serves in no stated order is stated that way. The check charges a task
+every other task of its level and rank as it charges one ranked ahead (their
+jobs up to each of its starts, never a blocking), so a claim is answered
+exactly as with the task ranked last among them (`answer_congr_behind`): the
+bound of the worst order. `Check/EqualRankExample.lean` has a run that serves
+two such tasks in both orders, with the premises holding of it. Distinct
+ranks are answered as before.
 
 ## Premises the checker reads (`CoreFacts`)
 

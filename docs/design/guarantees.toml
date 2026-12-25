@@ -69,6 +69,9 @@ evidence = [
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Rta.response_from_nominal_passes_option_c" },
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Rta.OptionCExample.premises" },
   { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Rta.OptionCExample.passes" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Rta.not_ahead_of_equal_rank" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.answer_congr_behind" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.EqualRankExample.runs" },
 ]
 [property.static]
 status = "partial"
