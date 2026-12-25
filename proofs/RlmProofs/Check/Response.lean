@@ -294,11 +294,29 @@ structure Runs (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop where
   in_passes : ∀ l, noneOn f.task f.bursts l = true → orderly f l = false →
     ∀ T, Nonempty (Passes c r l T (fun _ _ => False) f.slotFn)
 
+/-- **`Runs`, with releases kept only up to level `U`** (`ObeysCut`): the
+period and jitter are asked only of the tasks of level `U` or a more urgent
+one. A claim about a task of level `U` needs no more (`answer_sound_cut`). -/
+structure RunsCut (f : CoreFacts n) (c : Core n) (r : CoreRun n) (U : Nat) : Prop where
+  rules : (∀ m, f.budgeted m = some false) → (∀ m, f.suspends m = some false) →
+    locksOk f = true → f.tail = some false → ObeysCut c r U
+  in_order : ∀ l, orderly f l = true → InRankOrder c r l
+  in_passes : ∀ l, noneOn f.task f.bursts l = true → orderly f l = false →
+    ∀ T, Nonempty (Passes c r l T (fun _ _ => False) f.slotFn)
+
+/-- `Runs` keeps every cut. -/
+theorem Runs.cut {f : CoreFacts n} {c : Core n} {r : CoreRun n} (h : Runs f c r) (U : Nat) :
+    RunsCut f c r U :=
+  ⟨fun h₁ h₂ h₃ h₄ => (h.rules h₁ h₂ h₃ h₄).cut U, h.in_order, h.in_passes⟩
+
 /-- **What `bounded` means**: every job of the callback is done within `R` of
-the release the claim counts from, in every run of that core. Assumes `Runs`. -/
-theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
+the release the claim counts from, in every run of that core. Assumes
+`RunsCut` at the callback's level: the releases of a less urgent task are never
+read, so a task whose releases nothing bounds, less urgent than the callback,
+costs its bound nothing. -/
+theorem answer_sound_cut {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
     (ha : answer f i w o R = .bounded) :
-    ∃ c : Core n, c.task = f.task ∧ ∀ r, Runs f c r → ∀ k,
+    ∃ c : Core n, c.task = f.task ∧ ∀ r, RunsCut f c r (c.task i).level → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) := by
   unfold answer at ha
   split at ha
@@ -349,6 +367,14 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
             obtain ⟨P⟩ := hr.in_passes _ hnb hor (r.release i k + R)
             exact response_from_release_passes_min hrun P hsol hR
       · exact absurd ha (by simp)
+
+/-- **What `bounded` means**, under `Runs`: every task's releases kept. -/
+theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
+    (ha : answer f i w o R = .bounded) :
+    ∃ c : Core n, c.task = f.task ∧ ∀ r, Runs f c r → ∀ k,
+      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) :=
+  let ⟨c, hc, hall⟩ := answer_sound_cut ha
+  ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
 
 /-! ## The check over a whole core
 
@@ -409,6 +435,19 @@ structure RunsAll (f : CoreFacts n) (c : Core n) (r : CoreRun n) : Prop extends 
   in_burst_passes : ∀ l, noneOn f.task f.bursts l = false → calm f l = false →
     ∀ T, Nonempty (Passes c r l T (BurstAt r (maybeBursts f)) f.slotFn)
 
+/-- `RunsAll`, with releases kept only up to level `U`. -/
+structure RunsAllCut (f : CoreFacts n) (c : Core n) (r : CoreRun n) (U : Nat) : Prop
+    extends RunsCut f c r U where
+  in_bursts : ∀ l, noneOn f.task f.bursts l = false → calm f l = true →
+    RankOrderUnlessBurst c r (maybeBursts f) l
+  in_burst_passes : ∀ l, noneOn f.task f.bursts l = false → calm f l = false →
+    ∀ T, Nonempty (Passes c r l T (BurstAt r (maybeBursts f)) f.slotFn)
+
+/-- `RunsAll` keeps every cut. -/
+theorem RunsAll.cut {f : CoreFacts n} {c : Core n} {r : CoreRun n} (h : RunsAll f c r) (U : Nat) :
+    RunsAllCut f c r U :=
+  { toRunsCut := h.toRuns.cut U, in_bursts := h.in_bursts, in_burst_passes := h.in_burst_passes }
+
 theorem excluded_of_all {f : CoreFacts n} {i : Fin n} (h : excludedAll f i = none)
     (hb : noneOn f.task f.bursts (f.task i).level = true) : excluded f i = none := by
   unfold excludedAll at h
@@ -417,10 +456,12 @@ theorem excluded_of_all {f : CoreFacts n} {i : Fin n} (h : excludedAll f i = non
 
 /-- **What `bounded` means, over the whole core**: every job of the callback
 is done within `R i` of the release the claim counts from, in every run of
-that core. Assumes `RunsAll`. -/
-theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R : Fin n → Nat}
+that core. Assumes `RunsAllCut` at the callback's level: each claim is judged
+with its own cut, and what it reads of the other claims, on a level with a
+burst, is of tasks of its own level. -/
+theorem answerAll_sound_cut {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R : Fin n → Nat}
     {i : Fin n} (ha : answerAll f w o R i = .bounded) :
-    ∃ c : Core n, c.task = f.task ∧ ∀ r, RunsAll f c r → ∀ k,
+    ∃ c : Core n, c.task = f.task ∧ ∀ r, RunsAllCut f c r (c.task i).level → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R i) := by
   unfold answerAll at ha
   split at ha
@@ -442,14 +483,14 @@ theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R 
           rw [excluded_of_all hex hnb]
           simp only [hc]
           exact ha
-        obtain ⟨c', ht, hall⟩ := answer_sound hans
-        exact ⟨c', ht, fun r hr => hall r hr.toRuns⟩
+        obtain ⟨c', ht, hall⟩ := answer_sound_cut hans
+        exact ⟨c', ht, fun r hr => hall r hr.toRunsCut⟩
       · next hnb =>
         split at ha
         · next hpass =>
           refine ⟨c, htask, fun r hr k => ?_⟩
           -- the executor's rules, from what `excludedAll` let through
-          have hrun : Obeys c r := by
+          have hrun : ObeysCut c r (c.task i).level := by
             unfold excludedAll at hex
             (repeat' split at hex) <;> first | (cases hex; done) | skip
             next h₁ h₂ h₃ h₄ _ _ =>
@@ -502,8 +543,17 @@ theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R 
           cases o with
           | nominal => exact hall
           | actual =>
-            exact completed_mono (Nat.add_le_add_right ((hrun.releases i).not_early k) _) hall
+            exact completed_mono
+              (Nat.add_le_add_right ((hrun.releases i (Nat.le_refl _)).not_early k) _) hall
         · exact absurd ha (by simp)
+
+/-- **What `bounded` means, over the whole core**, under `RunsAll`. -/
+theorem answerAll_sound {f : CoreFacts n} {w : Fin n → Found} {o : Origin} {R : Fin n → Nat}
+    {i : Fin n} (ha : answerAll f w o R i = .bounded) :
+    ∃ c : Core n, c.task = f.task ∧ ∀ r, RunsAll f c r → ∀ k,
+      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R i) :=
+  let ⟨c, hc, hall⟩ := answerAll_sound_cut ha
+  ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
 
 /-! ## The example of `Rta/Response.lean`, checked -/
 

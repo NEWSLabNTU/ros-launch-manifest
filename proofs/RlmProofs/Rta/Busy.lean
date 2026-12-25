@@ -20,7 +20,7 @@ before it. From a quiet instant on, until the next one:
 
 namespace RlmProofs.Rta
 
-variable {n : Nat} {c : Core n} {r : CoreRun n}
+variable {n : Nat} {c : Core n} {r : CoreRun n} {U : Nat}
 
 /-- `l` comes after `j` by level and rank. -/
 def Behind (c : Core n) (j l : Job n) : Prop :=
@@ -64,7 +64,7 @@ theorem service_mono (r : CoreRun n) (j : Job n) {a b : Nat} (h : a ≤ b) :
     r.schedule.service j a ≤ r.schedule.service j b := sumTo_mono _ h
 
 /-- No job gets more than its cost. -/
-theorem service_le_cost (h : Obeys c r) (j : Job n) (t : Nat) : r.schedule.service j t ≤ r.cost j := by
+theorem service_le_cost (h : ObeysCut c r U) (j : Job n) (t : Nat) : r.schedule.service j t ≤ r.cost j := by
   induction t with
   | zero => exact Nat.zero_le _
   | succ t ih =>
@@ -104,10 +104,10 @@ theorem completed_mono {j : Job n} {a b : Nat} (h : a ≤ b) (hs : r.schedule.co
     r.schedule.completed_by j b := Schedule.completed_mono h hs
 
 /-- A job that runs at `t` was not done at any earlier instant. -/
-theorem not_done_before (h : Obeys c r) {j : Job n} {u t : Nat} (hu : u ≤ t) (hr : r.runs t = some j) :
+theorem not_done_before (h : ObeysCut c r U) {j : Job n} {u t : Nat} (hu : u ≤ t) (hr : r.runs t = some j) :
     ¬ r.schedule.completed_by j u := fun hc => (h.only_pending j t hr).2 (completed_mono hu hc)
 
-theorem release_le_of_started (h : Obeys c r) {j : Job n} {t : Nat} (hs : r.started j t) :
+theorem release_le_of_started (h : ObeysCut c r U) {j : Job n} {t : Nat} (hs : r.started j t) :
     r.release j.task j.index < t := by
   obtain ⟨u, _, hut, hr, _⟩ := first_service (a := 0) (Nat.lt_irrefl _) hs
   exact Nat.lt_of_le_of_lt (h.only_pending j u hr).1 hut
@@ -125,7 +125,7 @@ theorem next_run {x : Job n} {u t : Nat} (ht : r.runs t = some x) (hut : u ≤ t
 
 /-- Under the ceiling protocol a job that does not run in `[u, v)` holds at `v`
 what it held at `u`. -/
-theorem frozen_between (h : Obeys c r) (hc : c.inherit = false) {x : Job n} {u v : Nat} (huv : u ≤ v)
+theorem frozen_between (h : ObeysCut c r U) (hc : c.inherit = false) {x : Job n} {u v : Nat} (huv : u ≤ v)
     (hn : ∀ w, u ≤ w → w < v → r.runs w ≠ some x) : r.elevated x v = r.elevated x u := by
   induction v with
   | zero =>
@@ -192,7 +192,7 @@ namespace Busy
 variable {j : Job n} {a b : Nat}
 
 /-- Some competing job, released since `a`, is not done at any instant. -/
-theorem waiting (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b) :
+theorem waiting (h : ObeysCut c r U) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b) :
     ∃ p, ¬ Behind c j p ∧ a ≤ r.release p.task p.index ∧ r.pending p t := by
   rcases Nat.lt_or_eq_of_le h₁ with hlt | rfl
   · obtain ⟨p, hp⟩ := Classical.not_forall.mp (hb.inside t hlt h₂)
@@ -207,12 +207,12 @@ theorem waiting (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t)
     omega
 
 /-- A competing job that runs in the interval was released in it. -/
-theorem released_since (h : Obeys c r) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) {p : Job n}
+theorem released_since (h : ObeysCut c r U) (hb : Busy c r j a b) {t : Nat} (h₁ : a ≤ t) {p : Job n}
     (hr : r.runs t = some p) (hp : ¬ Behind c j p) : a ≤ r.release p.task p.index :=
   Nat.not_lt.mp fun hlt => not_done_before h h₁ hr (hb.quiet p hp hlt)
 
 /-- A job behind `j` that runs in the interval had started before it. -/
-theorem behind_started {T : Nat} (h : Obeys c r) (ho : InRankOrderBefore c r (c.task j.task).level T)
+theorem behind_started {T : Nat} (h : ObeysCut c r U) (ho : InRankOrderBefore c r (c.task j.task).level T)
     (hb : Busy c r j a b) (hbT : b ≤ T) {t : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     {l : Job n} (hr : r.runs t = some l) (hl : Behind c j l) : r.started l a := by
   -- it does not start inside
@@ -238,7 +238,7 @@ job preempted by another's start holds the same level until it runs again
 (`Obeys.frozen`), and it cannot run while that other one is unfinished. Under
 priority inheritance this fails: chained blocking lets several run, one per
 task (`one_early_of_task`). -/
-theorem one_early_behind (h : Obeys c r) (hc : c.inherit = false) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
+theorem one_early_behind (h : ObeysCut c r U) (hc : c.inherit = false) (hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t) (h₂ : t < b)
     (h₁' : a ≤ t') (h₂' : t' < b) {l l' : Job n} (hr : r.runs t = some l) (hr' : r.runs t' = some l')
     (hl : Behind c j l) (hl' : Behind c j l') (hs : r.started l a) (hs' : r.started l' a) :
     l = l' := by
@@ -297,7 +297,7 @@ theorem one_early_behind (h : Obeys c r) (hc : c.inherit = false) (hb : Busy c r
 interval began, only one runs in it, under any lock protocol. The one that
 started later did so while the other was unfinished, so it is of a level more
 urgent than the other one holds, which is no more urgent than their level. -/
-theorem one_early_of_task (h : Obeys c r) (_hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t)
+theorem one_early_of_task (h : ObeysCut c r U) (_hb : Busy c r j a b) {t t' : Nat} (h₁ : a ≤ t)
     (h₁' : a ≤ t') {l l' : Job n} (hr : r.runs t = some l) (hr' : r.runs t' = some l')
     (ht : l.task = l'.task) (hs : r.started l a) (hs' : r.started l' a) : l = l' := by
   have clash : ∀ {tx : Nat} {x y : Job n}, a ≤ tx → r.runs tx = some x → x.task = y.task → x ≠ y →

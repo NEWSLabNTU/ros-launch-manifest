@@ -12,11 +12,11 @@ a level with a burst could be vacuously sound.
 
 namespace RlmProofs.Rta
 
-variable {n : Nat} {c : Core n} {r : CoreRun n}
+variable {n : Nat} {c : Core n} {r : CoreRun n} {U : Nat}
 
 /-- **Each instant its own pass**: a run that keeps rank order but for bursts
 keeps the pass rules but for bursts. -/
-def passes_of_unless_burst (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
+def passes_of_unless_burst (h : ObeysCut c r U) {bursts : Fin n → Bool} {l : Nat}
     (hrun : RankOrderUnlessBurst c r bursts l) (hown : ∀ i, (c.task i).level = l → OwnInOrder r i)
     (T : Nat) : Passes c r l T (BurstAt r bursts) where
   pass t := t
@@ -194,7 +194,7 @@ theorem own (i : Fin 2) : OwnInOrder run i := by
 
 /-- And the pass rules with the burst exception. -/
 def passes (T : Nat) : Passes core run 0 T (BurstAt run bursts) :=
-  passes_of_unless_burst obeys unless_burst (fun i _ => own i) T
+  passes_of_unless_burst (obeys.cut 0) unless_burst (fun i _ => own i) T
 
 end BurstExample
 

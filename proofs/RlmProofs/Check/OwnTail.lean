@@ -130,10 +130,11 @@ def answerUpTo (f : CoreFacts n) (i : Fin n) (w : Found) (o : Origin) (R p : Nat
 
 /-- **What `bounded` of `answerUpTo` means**: every job of the callback is done
 within `R` of the release the claim counts from, or has had `p` units of
-service by then, in every run of that core. Assumes `Runs`. -/
-theorem answerUpTo_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R p : Nat}
+service by then, in every run of that core. Assumes `RunsCut` at the
+callback's level. -/
+theorem answerUpTo_sound_cut {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R p : Nat}
     (ha : answerUpTo f i w o R p = .bounded) :
-    ∃ c : Core n, c.task = f.task ∧ ∀ r, Runs f c r → ∀ k,
+    ∃ c : Core n, c.task = f.task ∧ ∀ r, RunsCut f c r (c.task i).level → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
         p ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) := by
   unfold answerUpTo at ha
@@ -180,11 +181,20 @@ theorem answerUpTo_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} 
           cases o with
           | nominal =>
             obtain ⟨P⟩ := hr.in_passes _ hnb hor (r.nominal i k + R)
-            exact response_from_nominal_upto hrun (order_of_passes_min hrun P _) hsol hR
+            exact response_from_nominal_upto hrun (order_of_passes_min hrun (Nat.le_refl _) P _) hsol hR
           | actual =>
             obtain ⟨P⟩ := hr.in_passes _ hnb hor (r.release i k + R)
-            exact response_from_release_upto hrun (order_of_passes_min hrun P _) hsol hR
+            exact response_from_release_upto hrun (order_of_passes_min hrun (Nat.le_refl _) P _) hsol hR
       · exact absurd ha (by simp)
+
+/-- `answerUpTo_sound_cut` under `Runs`. -/
+theorem answerUpTo_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R p : Nat}
+    (ha : answerUpTo f i w o R p = .bounded) :
+    ∃ c : Core n, c.task = f.task ∧ ∀ r, Runs f c r → ∀ k,
+      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
+        p ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) :=
+  let ⟨c, hc, hall⟩ := answerUpTo_sound_cut ha
+  ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
 
 /-! ## Each task's own tail -/
 
@@ -369,12 +379,29 @@ theorem answerAllTaskTail_effective {f : CoreFacts n} {tc : Option (Fin n → Na
 /-- **What `bounded` of `answerTaskTail` means**: every job of the callback,
 the tail it causes included, is done within `R` of the release the claim
 counts from, in every run of the core whose costs carry each task's tail.
-Assumes `Runs` of the charged facts. -/
+Assumes `RunsCut` of the charged facts at the callback's level. -/
+theorem answerTaskTail_sound_cut {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
+    {i : Fin n} {w : Found} {o : Origin} {R : Nat} (ha : answerTaskTail f tc tl i w o R = .bounded) :
+    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧
+      ∀ r, RunsCut (effectiveTask f tc) c r (c.task i).level → ∀ k,
+        r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) :=
+  answer_sound_cut (answerTaskTail_effective ha)
+
+/-- `answerTaskTail_sound_cut` under `Runs`. -/
 theorem answerTaskTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
     {w : Found} {o : Origin} {R : Nat} (ha : answerTaskTail f tc tl i w o R = .bounded) :
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) :=
   answer_sound (answerTaskTail_effective ha)
+
+/-- `answerAll_sound_cut` with each task's own tail. -/
+theorem answerAllTaskTail_sound_cut {f : CoreFacts n} {tc : Option (Fin n → Nat)}
+    {tl : Option (TailLock n)} {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
+    (ha : answerAllTaskTail f tc tl w o R i = .bounded) :
+    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧
+      ∀ r, RunsAllCut (effectiveTask f tc) c r (c.task i).level → ∀ k,
+        r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R i) :=
+  answerAll_sound_cut (answerAllTaskTail_effective ha)
 
 /-- `answerAll_sound` with each task's own tail. -/
 theorem answerAllTaskTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
@@ -386,59 +413,92 @@ theorem answerAllTaskTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} 
 
 /-- A `bounded` of `answerOwnTail`: done, or the analysed task's callback cost
 served, in every run of the facts it judged. -/
-theorem answerOwnTail_progress {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
+theorem answerOwnTail_progress_cut {f : CoreFacts n} {tc : Option (Fin n → Nat)}
+    {tl : Option (TailLock n)} {i : Fin n}
     {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc tl i w o R = .bounded) :
-    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r → ∀ k,
-      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
-        (f.task i).cost ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) := by
+    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧
+      ∀ r, RunsCut (effectiveTask f tc) c r (c.task i).level → ∀ k,
+        r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
+          (f.task i).cost ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) := by
   unfold answerOwnTail at ha
   unfold effectiveTask
   revert ha
   generalize f.tail = x
   intro ha
-  have plain : answer f i w o R = .bounded → ∃ c : Core n, c.task = f.task ∧ ∀ r, Runs f c r → ∀ k,
-      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
-        (f.task i).cost ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) := fun h => by
-    obtain ⟨c, hc, hall⟩ := answer_sound h
+  have plain : answer f i w o R = .bounded → ∃ c : Core n, c.task = f.task ∧
+      ∀ r, RunsCut f c r (c.task i).level → ∀ k,
+        r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
+          (f.task i).cost ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) := fun h => by
+    obtain ⟨c, hc, hall⟩ := answer_sound_cut h
     exact ⟨c, hc, fun r hr k => Or.inl (hall r hr k)⟩
   rcases x with _ | _ | _ <;> rcases tc with _ | t <;> simp only at ha ⊢ <;> try exact plain ha
   split at ha
-  · exact answerUpTo_sound ha
+  · exact answerUpTo_sound_cut ha
   · exact absurd ha (by simp)
+
+/-- `answerOwnTail_progress_cut` under `Runs`. -/
+theorem answerOwnTail_progress {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
+    {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc tl i w o R = .bounded) :
+    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r → ∀ k,
+      r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) ∨
+        (f.task i).cost ≤ r.schedule.service ⟨i, k⟩ (o.of r i k + R) :=
+  let ⟨c, hc, hall⟩ := answerOwnTail_progress_cut ha
+  ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
 
 /-- **What `bounded` of `answerOwnTail` means**: the callback of every job of
 task `i` has ended within `R` of the release the claim counts from, in every
 run of the core whose costs carry each task's tail, and in which each job is
 its callback followed by the tail it causes. Assumes `Runs` of the charged
-facts and `TailSplit`: the premises in this file's header. -/
+facts, at the callback's level, and `TailSplit`: the premises in this file's
+header. -/
+theorem answerOwnTail_sound_cut {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
+    {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc tl i w o R = .bounded) :
+    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧
+      ∀ r, RunsCut (effectiveTask f tc) c r (c.task i).level →
+        ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R) := by
+  obtain ⟨c, hc, hall⟩ := answerOwnTail_progress_cut ha
+  exact ⟨c, hc, fun r hr S k => S.done_of (hall r hr k)⟩
+
+/-- `answerOwnTail_sound_cut` under `Runs`. -/
 theorem answerOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)} {i : Fin n}
     {w : Found} {o : Origin} {R : Nat} (ha : answerOwnTail f tc tl i w o R = .bounded) :
     ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, Runs (effectiveTask f tc) c r →
-      ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R) := by
-  obtain ⟨c, hc, hall⟩ := answerOwnTail_progress ha
-  exact ⟨c, hc, fun r hr S k => S.done_of (hall r hr k)⟩
+      ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R) :=
+  let ⟨c, hc, hall⟩ := answerOwnTail_sound_cut ha
+  ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
 
-/-- `answerOwnTail_sound` over the whole core. Assumes `RunsAll` of the
-charged facts and `TailSplit`. -/
-theorem answerAllOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
-    {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
+/-- `answerOwnTail_sound_cut` over the whole core. Assumes `RunsAllCut` of the
+charged facts at the callback's level and `TailSplit`. -/
+theorem answerAllOwnTail_sound_cut {f : CoreFacts n} {tc : Option (Fin n → Nat)}
+    {tl : Option (TailLock n)} {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
     (ha : answerAllOwnTail f tc tl w o R i = .bounded) :
-    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, RunsAll (effectiveTask f tc) c r →
-      ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) := by
+    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧
+      ∀ r, RunsAllCut (effectiveTask f tc) c r (c.task i).level →
+        ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) := by
   unfold answerAllOwnTail at ha
   unfold effectiveTask
   revert ha
   generalize f.tail = x
   intro ha
-  have plain : answerAll f w o R i = .bounded → ∃ c : Core n, c.task = f.task ∧ ∀ r, RunsAll f c r →
-      ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) :=
+  have plain : answerAll f w o R i = .bounded → ∃ c : Core n, c.task = f.task ∧
+      ∀ r, RunsAllCut f c r (c.task i).level →
+        ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) :=
     fun h => by
-      obtain ⟨c, hc, hall⟩ := answerAll_sound h
+      obtain ⟨c, hc, hall⟩ := answerAll_sound_cut h
       exact ⟨c, hc, fun r hr S k => S.done_of (Or.inl (hall r hr k))⟩
   rcases x with _ | _ | _ <;> rcases tc with _ | t <;> simp only at ha ⊢ <;> try exact plain ha
   split at ha
-  · obtain ⟨c, hc, hall⟩ := answerUpTo_sound ha
-    exact ⟨c, hc, fun r hr S k => S.done_of (hall r hr.toRuns k)⟩
+  · obtain ⟨c, hc, hall⟩ := answerUpTo_sound_cut ha
+    exact ⟨c, hc, fun r hr S k => S.done_of (hall r hr.toRunsCut k)⟩
   · exact absurd ha (by simp)
+
+/-- `answerAllOwnTail_sound_cut` under `RunsAll`. -/
+theorem answerAllOwnTail_sound {f : CoreFacts n} {tc : Option (Fin n → Nat)} {tl : Option (TailLock n)}
+    {w : Fin n → Found} {o : Origin} {R : Fin n → Nat} {i : Fin n}
+    (ha : answerAllOwnTail f tc tl w o R i = .bounded) :
+    ∃ c : Core n, c.task = (effectiveTask f tc).task ∧ ∀ r, RunsAll (effectiveTask f tc) c r →
+      ∀ S : TailSplit f (tc.getD fun _ => 0) r, ∀ k, S.callbackDone ⟨i, k⟩ (o.of r i k + R i) :=
+  let ⟨c, hc, hall⟩ := answerAllOwnTail_sound_cut ha
+  ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
 
 end RlmProofs.Check

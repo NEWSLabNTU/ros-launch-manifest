@@ -124,12 +124,28 @@ theorem answerTail_sound {f : CoreFacts n} {tc : Option (Nat → Nat)} {i : Fin 
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) :=
   answer_sound (answerTail_effective ha)
 
+/-- `answerTail_sound`, with releases kept only up to the callback's level. -/
+theorem answerTail_sound_cut {f : CoreFacts n} {tc : Option (Nat → Nat)} {i : Fin n} {w : Found}
+    {o : Origin} {R : Nat} (ha : answerTail f tc i w o R = .bounded) :
+    ∃ c : Core n, c.task = (effective f tc).task ∧
+      ∀ r, RunsCut (effective f tc) c r (c.task i).level → ∀ k,
+        r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) :=
+  answer_sound_cut (answerTail_effective ha)
+
 /-- `answerAll_sound` with tails. -/
 theorem answerAllTail_sound {f : CoreFacts n} {tc : Option (Nat → Nat)} {w : Fin n → Found}
     {o : Origin} {R : Fin n → Nat} {i : Fin n} (ha : answerAllTail f tc w o R i = .bounded) :
     ∃ c : Core n, c.task = (effective f tc).task ∧ ∀ r, RunsAll (effective f tc) c r → ∀ k,
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R i) :=
   answerAll_sound (answerAllTail_effective ha)
+
+/-- `answerAllTail_sound`, with releases kept only up to the callback's level. -/
+theorem answerAllTail_sound_cut {f : CoreFacts n} {tc : Option (Nat → Nat)} {w : Fin n → Found}
+    {o : Origin} {R : Fin n → Nat} {i : Fin n} (ha : answerAllTail f tc w o R i = .bounded) :
+    ∃ c : Core n, c.task = (effective f tc).task ∧
+      ∀ r, RunsAllCut (effective f tc) c r (c.task i).level → ∀ k,
+        r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R i) :=
+  answerAll_sound_cut (answerAllTail_effective ha)
 
 /-! ## The example of `Rta/Response.lean`, with a tail -/
 

@@ -251,7 +251,7 @@ theorem window_sum {C T R a b : Nat} {x : Nat → Nat} (hT : 0 < T) (hCT : C ≤
 
 /-! ## The schedule -/
 
-variable {n : Nat} {c : Core n} {r : CoreRun n}
+variable {n : Nat} {c : Core n} {r : CoreRun n} {U : Nat}
 
 /-- Instants of `[a, a + Δ)` at which `p` holds, all inside `[lo, hi)`: no more
 than that part of `[lo, hi)` the window reaches. -/
@@ -271,7 +271,7 @@ theorem cnt_le_inside {p : Nat → Bool} {a lo hi : Nat} :
 /-- **What task `m` runs in a window `[a, b)` that ends by `T₀`**, when every
 job of `m` due before `T₀` is done by its due instant `nominal + R`: at most
 `within C T R (b − a)`. `R` counts from the nominal release. -/
-theorem burst_work (h : Obeys c r) (m : Fin n) {R T₀ a b : Nat}
+theorem burst_work (h : ObeysCut c r U) (m : Fin n) (hm : (c.task m).level ≤ U) {R T₀ a b : Nat}
     (hCR : (c.task m).cost ≤ R) (hCT : (c.task m).cost ≤ (c.task m).period)
     (hab : a ≤ b) (hbT : b ≤ T₀)
     (hdone : ∀ k, r.nominal m k + R < T₀ → r.schedule.completed_by ⟨m, k⟩ (r.nominal m k + R))
@@ -285,7 +285,7 @@ theorem burst_work (h : Obeys c r) (m : Fin n) {R T₀ a b : Nat}
       fun e he hpe => by
         obtain ⟨k, hk⟩ := hp e he hpe
         have hpend := h.only_pending _ _ hk
-        have hidx := index_le_release h m k
+        have hidx := index_le_release h m hm k
         exact ⟨k, List.mem_range.mpr (by have := hpend.1; dsimp only at this; omega),
           by simp [isRun, hk]⟩
     refine Nat.le_trans hcover ?_
@@ -300,7 +300,7 @@ theorem burst_work (h : Obeys c r) (m : Fin n) {R T₀ a b : Nat}
         (b - a) fun e he hr => by
           have hr' : r.runs (a + e) = some ⟨m, k⟩ := by simpa [isRun] using hr
           have := (h.only_pending _ _ hr').1
-          have := (h.releases m).not_early k
+          have := (h.releases m hm).not_early k
           dsimp only at *
           omega
       -- It runs only before its due instant, or the window ends first.
@@ -318,7 +318,7 @@ theorem burst_work (h : Obeys c r) (m : Fin n) {R T₀ a b : Nat}
       omega
     refine Nat.le_trans (sum_le _ hper) ?_
     rw [range_sum_eq]
-    exact window_sum hT hCT hab hM (fun k => hTm ▸ (h.releases m).apart k) b 0
+    exact window_sum hT hCT hab hM (fun k => hTm ▸ (h.releases m hm).apart k) b 0
   · -- A window with `R` shorter than two costs: no more than its length.
     have hlen := cnt_le_length p a (b - a)
     have hD : b - a + R - C < T := by omega
@@ -328,12 +328,13 @@ theorem burst_work (h : Obeys c r) (m : Fin n) {R T₀ a b : Nat}
 
 /-- **The jobs behind `j` of a task `m`** that had not started at `a` run, in
 `[a, b)`, at most `within`: `burst_work` for `lateBehind`. -/
-theorem lateBehind_within (h : Obeys c r) (j : Job n) (m : Fin n) {R T₀ a b : Nat}
+theorem lateBehind_within (h : ObeysCut c r U) (j : Job n) (m : Fin n) (hm : (c.task m).level ≤ U)
+    {R T₀ a b : Nat}
     (hCR : (c.task m).cost ≤ R) (hCT : (c.task m).cost ≤ (c.task m).period)
     (hab : a ≤ b) (hbT : b ≤ T₀)
     (hdone : ∀ k, r.nominal m k + R < T₀ → r.schedule.completed_by ⟨m, k⟩ (r.nominal m k + R)) :
     cnt (lateBehind c r j a m) a (b - a) ≤ within (c.task m).cost (c.task m).period R (b - a) :=
-  burst_work h m hCR hCT hab hbT hdone fun e _ he => by
+  burst_work h m hm hCR hCT hab hbT hdone fun e _ he => by
     obtain ⟨x, hx, -, -, hxm⟩ := runsSome_iff.mp he
     exact ⟨x.index, by rw [hx, ← hxm]⟩
 
@@ -363,7 +364,7 @@ every task that bursts costs no more than its period and no more than its own
 bound. Assumes that the executor schedules by rules 1 to 4 and 6 (`Obeys`)
 and, inside level `l`, by `Passes` except as `E` allows, before every instant,
 where `E` names only a task that bursts. -/
-theorem response_from_nominal_passes_option_c (h : Obeys c r) {bursts : Fin n → Bool} {l : Nat}
+theorem response_from_nominal_passes_option_c {l : Nat} (h : ObeysCut c r l) {bursts : Fin n → Bool}
     {E : Job n → Nat → Prop} {slot : Fin n → Nat} (P : ∀ T, Passes c r l T E slot)
     (hE : ∀ y v, E y v → bursts y.task = true)
     {B L R : Fin n → Nat} {s f : Fin n → Nat → Nat}
@@ -381,11 +382,11 @@ theorem response_from_nominal_passes_option_c (h : Obeys c r) {bursts : Fin n �
       r.schedule.completed_by x (due r R x))
     (fun _ hd => hd) (fun x hx hd => ?_) ⟨i, k⟩ hi
   subst hx
-  have O := order_of_passes_min_with h (P (due r R x)) (L x.task) bursts hE
+  have O := order_of_passes_min_with h (Nat.le_refl _) (P (due r R x)) (L x.task) bursts hE
     (fun m => within (c.task m).cost (c.task m).period (R m) (L x.task))
     (fun j a b _ _ hbL hbT m hm => by
       by_cases hab : a ≤ b
-      · refine Nat.le_trans (lateBehind_within h j m (hCR m hm) (hCT m hm) hab hbT
+      · refine Nat.le_trans (lateBehind_within h j m (Nat.le_of_eq (hbl m hm)) (hCR m hm) (hCT m hm) hab hbT
           fun k hk => hd ⟨m, k⟩ (hbl m hm) hk) ?_
         exact within_mono (c.period_pos m) (hCT m hm) (by omega)
       · rw [show b - a = 0 by omega]

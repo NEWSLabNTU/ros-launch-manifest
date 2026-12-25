@@ -46,6 +46,10 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
   `Bursts.lean` replaces it with `RankOrderUnlessBurst`, which allows exactly
   that, and recovers rank order where every task that bursts responds within
   less than its period (`response_from_nominal_bursts`).
+* **Releases are read only up to the bounded task's level** (`ObeysCut`): a
+  less urgent task holds the task up only by blocking, so how often it is
+  released, which nothing may bound for a callback released by messages, is
+  never read.
 * **The executor schedules by rules 1 to 6**: the fields of `Obeys`, and
   `InRankOrder` for the level. Nothing here proves it. Its evidence is nano-ros's: the dispatch rule settled in
   nano-ros #7191 and the tests that pin it.
@@ -151,7 +155,8 @@ def ahead {n : Nat} (c : Core n) (j j' : Job n) : Prop :=
   let t' := c.task j'.task
   t.level < t'.level ∨ t.level = t'.level ∧ (t.rank < t'.rank ∨ j.task = j'.task ∧ j.index < j'.index)
 
-/-- **The rules of the scheduler**, 1 to 6. -/
+/-- **The rules of the scheduler**, 1 to 6. A bound for a task reads rule 6's
+`releases` only of its own level and the more urgent ones (`ObeysCut`). -/
 structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
   /-- Rule 6. Releases keep the period and the jitter. -/
   releases : ∀ i, Releases (c.task i).period (c.task i).jitter (r.nominal i) (r.release i)
@@ -199,6 +204,51 @@ structure Obeys {n : Nat} (c : Core n) (r : CoreRun n) : Prop where
     (∀ t, u ≤ t → t < v → ∃ p : Job n, r.pending p t ∧ (c.task p.task).level ≤ l) →
     r.schedule.service x v ≤ r.schedule.service x u + c.critical x.task l
 
+/-- **The rules of the scheduler, with releases kept only up to level `U`**:
+`Obeys`, except that rule 6's period and jitter are asked only of the tasks of
+level `U` or a more urgent one. A bound for a task of level `U` needs no more
+(`Response.lean`): a less urgent task holds it up only by blocking, through
+`start`, `preempt`, `hold` and `sections`, never by what it releases. So a
+task whose releases nothing bounds, a callback released by messages, costs
+the bounds of the more urgent levels nothing. Its fields are those of
+`Obeys`; see there. -/
+structure ObeysCut {n : Nat} (c : Core n) (r : CoreRun n) (U : Nat) : Prop where
+  releases : ∀ i, (c.task i).level ≤ U →
+    Releases (c.task i).period (c.task i).jitter (r.nominal i) (r.release i)
+  in_order : ∀ i k, r.release i k ≤ r.release i (k + 1)
+  cost_le : ∀ j, r.cost j ≤ (c.task j.task).cost
+  only_pending : ∀ j t, r.runs t = some j → r.pending j t
+  never_idle : ∀ j t, r.pending j t → r.runs t ≠ none
+  start : ∀ j j' t, r.runs t = some j → ¬ r.started j t → r.pending j' t →
+    ¬ (c.task j'.task).level < (c.task j.task).level
+  preempt : ∀ j j' t, r.runs t = some j → r.started j t → r.pending j' t →
+    ¬ (c.task j'.task).level < held c r j t
+  hold : ∀ j j' t, r.runs t = some j' → j ≠ j' → r.started j t → r.pending j t →
+    (c.task j'.task).level < held c r j t
+  frozen : c.inherit = false → ∀ j t, r.runs t ≠ some j → r.elevated j (t + 1) = r.elevated j t
+  sections : ∀ (x : Job n) (l u v : Nat), l < (c.task x.task).threshold →
+    (∀ t, u ≤ t → t < v → r.runs t = some x → held c r x t ≤ l) →
+    (∀ t, u ≤ t → t < v → ∃ p : Job n, r.pending p t ∧ (c.task p.task).level ≤ l) →
+    r.schedule.service x v ≤ r.schedule.service x u + c.critical x.task l
+
+/-- **Every task's releases keep their period and jitter: every cut.** -/
+theorem Obeys.cut {n : Nat} {c : Core n} {r : CoreRun n} (h : Obeys c r) (U : Nat) :
+    ObeysCut c r U :=
+  ⟨fun i _ => h.releases i, h.in_order, h.cost_le, h.only_pending, h.never_idle, h.start,
+    h.preempt, h.hold, h.frozen, h.sections⟩
+
+/-- A cut keeps every less urgent cut. -/
+theorem ObeysCut.mono {n : Nat} {c : Core n} {r : CoreRun n} {U U' : Nat} (h : ObeysCut c r U)
+    (hU : U' ≤ U) : ObeysCut c r U' :=
+  ⟨fun i hi => h.releases i (Nat.le_trans hi hU), h.in_order, h.cost_le, h.only_pending,
+    h.never_idle, h.start, h.preempt, h.hold, h.frozen, h.sections⟩
+
+/-- With every task under the cut, it is `Obeys`. -/
+theorem ObeysCut.obeys {n : Nat} {c : Core n} {r : CoreRun n} {U : Nat} (h : ObeysCut c r U)
+    (hU : ∀ i, (c.task i).level ≤ U) : Obeys c r :=
+  ⟨fun i => h.releases i (hU i), h.in_order, h.cost_le, h.only_pending, h.never_idle, h.start,
+    h.preempt, h.hold, h.frozen, h.sections⟩
+
 /-- **Rule 5, inside level `l`**: its jobs start in the order of `ahead`. A
 level needs it only for the bounds of its own tasks, so a level that breaks
 it costs the other levels nothing. -/
@@ -234,7 +284,7 @@ def lockBlocks {n : Nat} (c : Core n) (i b : Fin n) : Prop :=
 /-- **At most one job blocks.** Two started, unfinished jobs that both hold a
 level at least as urgent as `ℓ` while not being more urgent than `ℓ`
 themselves cannot be: the second could not have started. -/
-theorem one_blocker {n : Nat} {c : Core n} {r : CoreRun n} (h : Obeys c r) {i : Fin n} {j j' : Job n}
+theorem one_blocker {n : Nat} {c : Core n} {r : CoreRun n} {U : Nat} (h : ObeysCut c r U) {i : Fin n} {j j' : Job n}
     {t : Nat} (hb : blocks c i j.task) (hb' : blocks c i j'.task) (hne : j ≠ j')
     (hrun : r.runs t = some j') (hs : r.started j t) (hp : r.pending j t) : False := by
   have hold := Nat.lt_of_lt_of_le (h.hold j j' t hrun hne hs hp) (held_le_threshold c r j t)
