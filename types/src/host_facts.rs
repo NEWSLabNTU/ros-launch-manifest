@@ -31,12 +31,13 @@
 //! # Reserved names
 //!
 //! The target is a key chosen by the author (`host` on play_launch's Linux
-//! target, the board's name on nano-ros). So that a user's board name can
-//! never collide with a key rlm adds later, rlm never adds another direct
-//! child of `measured:` or `requires:`. A new category goes inside a target
-//! section (`measured.<target>.callbacks`, say) or into an existing one. The
-//! keys that were direct children of `measured:` before host facts
-//! ([`RESERVED`]) cannot name a target in either section.
+//! target, the board's name on nano-ros). So that a user's board name
+//! rarely collides with a key rlm adds later, a new host category goes inside
+//! a target section (`measured.<target>.callbacks`, say) or into an existing
+//! one. The direct children of `measured:` that are not targets
+//! ([`RESERVED`]) are entity measurements and cannot name a target in either
+//! section. A new reserved name comes only with a CHANGELOG entry and a
+//! refusal of the target it now excludes (`discovery`, v0.3.70).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -52,7 +53,8 @@ use serde::{
 use crate::duration::Duration;
 
 /// Keys of `measured:` that are not targets. No target may take one of these
-/// names, in `measured:` or in `requires:`, and the list never grows.
+/// names, in `measured:` or in `requires:`. A name is added only with a
+/// CHANGELOG entry and that refusal (`discovery`, v0.3.70).
 pub const RESERVED: &[&str] = &["links", "timers", "paths", "ages", "discovery"];
 
 /// What an analysis does with a host fact: the shape it must have and the
