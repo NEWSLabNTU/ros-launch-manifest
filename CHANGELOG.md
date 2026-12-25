@@ -8,6 +8,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **A target's measured time to match, against its discovery allowance**
+  (play_launch #264). `measured.discovery.<node>/<subscriber>` in a
+  platform file is a fifth reserved section of `measured:`, an `Observed`
+  like `ages` (`max`, `n`, `run`, optionally `min`): how long the
+  subscription took to match its publishers on this target, as an upper
+  bound with no margin (play_launch's `measure` is the first producer). The
+  new rule `discovery-measured-exceeds` (warning, `judge_discovery_on_target`)
+  reports a subscriber whose measured `max` is over the target's
+  `discovery.allowance`; with no allowance stated it reports nothing. A
+  target named `discovery` is now refused, as the other reserved names are.
 - **With `miss` stated, a single late job is a counted miss, not a breach**
   (play_launch #278). A path's or chain's `max_latency` is then a weakly-hard
   deadline for run-time monitors: a late job is counted and reported at
@@ -35,24 +45,12 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
   in Rust the new pub fields break struct literals of `NodeInstance` and
   `ScopeInfo` that do not end in `..Default::default()`.
 
-
 ## v0.3.69 - 2026-12-25
 
 GRAMMAR_VERSION moves to 0.3.69 and the workspace version to 0.42.0, for the
 API breaks below (`ReactionStart::Event` gains `wait_ms`; `ReactionFacts`
 gains `omission_detection_ms` and `late_detection_ms`). No grammar change:
 rta-check reads format 4 (`facts.tail_cost`, `facts.tail_lock`, `r_ends`).
-
-- **A target's measured time to match, against its discovery allowance**
-  (play_launch #264). `measured.discovery.<node>/<subscriber>` in a
-  platform file is a fifth reserved section of `measured:`, an `Observed`
-  like `ages` (`max`, `n`, `run`, optionally `min`): how long the
-  subscription took to match its publishers on this target, as an upper
-  bound with no margin (play_launch's `measure` is the first producer). The
-  new rule `discovery-measured-exceeds` (warning, `judge_discovery_on_target`)
-  reports a subscriber whose measured `max` is over the target's
-  `discovery.allowance`; with no allowance stated it reports nothing. A
-  target named `discovery` is now refused, as the other reserved names are.
 
 - **An event-triggered reaction hop no longer charges the detection time
   twice** (rlm #135). A path released by `deadline_missed` or
