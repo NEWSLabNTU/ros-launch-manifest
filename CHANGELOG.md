@@ -8,6 +8,17 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.69 (unreleased)
 
+- **A target's measured time to match, against its discovery allowance**
+  (play_launch #264). `measured.discovery.<node>/<subscriber>` in a
+  platform file is a fifth reserved section of `measured:`, an `Observed`
+  like `ages` (`max`, `n`, `run`, optionally `min`): how long the
+  subscription took to match its publishers on this target, as an upper
+  bound with no margin (play_launch's `measure` is the first producer). The
+  new rule `discovery-measured-exceeds` (warning, `judge_discovery_on_target`)
+  reports a subscriber whose measured `max` is over the target's
+  `discovery.allowance`; with no allowance stated it reports nothing. A
+  target named `discovery` is now refused, as the other reserved names are.
+
 - **An event-triggered reaction hop no longer charges the detection time
   twice** (rlm #135). A path released by `deadline_missed` or
   `liveliness_lost` (K54) was charged the deadline or the lease on top of its

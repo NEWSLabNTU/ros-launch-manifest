@@ -13,7 +13,12 @@
 //! reports a link's:
 //!
 //! - `path-measured-exceeds` (warning);
-//! - `age-measured-exceeds` (warning).
+//! - `age-measured-exceeds` (warning);
+//! - `discovery-measured-exceeds` (warning, v0.3.70): a subscriber's measured
+//!   time to match, `measured.discovery.<node>/<subscriber>` (an upper bound),
+//!   over the target's `discovery.allowance`. With no allowance stated nothing
+//!   is reported: a first interval then counts from the subscription's
+//!   creation, the strict reading.
 //!
 //! An absent measurement says nothing: unlike a best-effort link, a path's
 //! response and an age can be bounded by analysis, so no `*-unsourced`
@@ -99,6 +104,53 @@ pub fn judge_measured_on_target(
     out
 }
 
+/// `discovery-measured-exceeds` (v0.3.70, play_launch #264): each
+/// subscriber of `manifest` whose measured time to match on `target` is over
+/// the target's discovery allowance (`allowance_ms`, the platform file's
+/// `discovery.allowance`). The measurement is an upper bound with no margin.
+/// No allowance stated: nothing.
+pub fn judge_discovery_on_target(
+    manifest: &Manifest,
+    target: &str,
+    measured: &Measured,
+    allowance_ms: Option<f64>,
+    ns: &str,
+) -> Vec<Diagnostic> {
+    let Some(allowance) = allowance_ms else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (node, decl) in &manifest.nodes {
+        let fqn = qualify(ns, node);
+        for e in decl.subscribers.keys() {
+            let Some(obs) = Measured::lookup(&measured.discovery, &fqn, e) else {
+                continue;
+            };
+            let max = obs.max.as_millis_f64();
+            if max > allowance {
+                out.push(Diagnostic {
+                    rule_id: "discovery-measured-exceeds".to_string(),
+                    severity: Severity::Warning,
+                    message: format!(
+                        "subscriber '{node}/{e}' took up to {max}ms to match on target \
+                         '{target}'{}, over the discovery allowance of {allowance}ms \
+                         ({:.2}ms over): its first interval is not covered. Raise \
+                         `discovery.allowance` on this target, or make discovery faster",
+                        obs.run
+                            .as_deref()
+                            .map(|r| format!(" (run {r})"))
+                            .unwrap_or_default(),
+                        max - allowance
+                    ),
+                    path: format!("nodes.{node}.sub.{e}"),
+                    span: None,
+                });
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +178,26 @@ mod tests {
             "{d:?}"
         );
         assert!(d[0].message.contains("2.00ms over"), "{}", d[0].message);
+    }
+
+    fn judge_discovery(measured: &str, allowance: Option<f64>) -> Vec<Diagnostic> {
+        let m = parse_manifest_str("nodes:\n  ctrl:\n    sub: { odom: {} }\n").unwrap();
+        let measured: Measured = serde_json::from_str(measured).unwrap();
+        judge_discovery_on_target(&m, "orin", &measured, allowance, "")
+    }
+
+    #[test]
+    fn a_discovery_slower_than_the_allowance_is_named() {
+        let slow = r#"{"discovery": {"ctrl/odom": {"max": "180ms", "n": 1, "run": "r1"}}}"#;
+        let d = judge_discovery(slow, Some(100.0));
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].rule_id, "discovery-measured-exceeds");
+        assert!(d[0].message.contains("(run r1)"), "{}", d[0].message);
+        assert!(d[0].message.contains("80.00ms over"), "{}", d[0].message);
+        // An allowance that covers it, none stated, or nothing measured.
+        assert!(judge_discovery(slow, Some(200.0)).is_empty());
+        assert!(judge_discovery(slow, None).is_empty());
+        assert!(judge_discovery("{}", Some(1.0)).is_empty());
     }
 
     #[test]

@@ -609,7 +609,10 @@ depends on the publisher's rate:
   clock, with no **on-time** take (one within `max_latency`). The clock
   starts when the subscription is **created**, so a missing first sample
   counts; the target's platform file may state `discovery: { allowance }`,
-  added to that first interval only. It accrues only while the current
+  added to that first interval only. A run on the target may write how long
+  each subscriber took to match, `measured.discovery.<node>/<subscriber>:
+  { max, n, run }` (an upper bound, since v0.3.70), and a measured `max`
+  over the allowance is `discovery-measured-exceeds` (a warning). It accrues only while the current
   mode's contract has a path publishing the topic, so a dead or hung
   publisher still accrues it, and outside such modes nothing does. A
   topic whose every publisher is `aperiodic`, `once`, or external with no

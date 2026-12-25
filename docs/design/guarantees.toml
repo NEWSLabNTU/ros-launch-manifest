@@ -569,9 +569,10 @@ title = "Startup and discovery transients"
 status = "planned"
 [property.static]
 status = "partial"
-note = "The startup horizon is bounded and a late creation is reported; the discovery allowance is accepted as stated."
+note = "The startup horizon is bounded and a late creation is reported. The discovery allowance is judged against a target's measured time to match (`measured.discovery`, an upper bound, v0.3.70) where one is written; otherwise it is accepted as stated."
 evidence = [
   { repo = "nano-ros", kind = "rule", ref = "rt-late-creation" },
+  { repo = "rlm", kind = "rule", ref = "discovery-measured-exceeds" },
 ]
 [property.runtime]
 status = "planned"
