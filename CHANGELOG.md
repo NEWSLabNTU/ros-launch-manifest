@@ -6,7 +6,12 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.69 (unreleased)
+## v0.3.69 - 2026-12-25
+
+GRAMMAR_VERSION moves to 0.3.69 and the workspace version to 0.42.0, for the
+API breaks below (`ReactionStart::Event` gains `wait_ms`; `ReactionFacts`
+gains `omission_detection_ms` and `late_detection_ms`). No grammar change:
+rta-check reads format 4 (`facts.tail_cost`, `facts.tail_lock`, `r_ends`).
 
 - **An event-triggered reaction hop no longer charges the detection time
   twice** (rlm #135). A path released by `deadline_missed` or
