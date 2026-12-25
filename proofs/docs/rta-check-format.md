@@ -68,9 +68,20 @@ Priority inheritance (`"inherit"`, the ceiling stated as the most urgent
 taker's level) is judged the same way, and where any lock inherits, the
 blocking must also cover the sum over every task behind the claim of its
 cost, if it blocks by its threshold, or else its longest such section.
-Otherwise `locks: true` stays `unanalysable lock`, as in formats 1 and 2,
-and so do plain locks (`"plain"`). A format 1 or 2 case that names `lock_facts` or `nested` is a decode
-error. Every format 1 and 2 case has the same answer under format 3.
+A plain lock (`"plain"`) is judged only when every taker is on one level
+`l` (rlm #138): it is then analysed as a ceiling lock with ceiling `l`, its
+stated ceiling not read, so its sections add nothing to the blocking of a
+more urgent level, and a claim gets the answer it would with the lock stated
+as `"ceiling"` at `l`. That rests on a premise the realizer monitors
+(`Rta.SingleLevelPlain`): one CPU, no critical section that suspends, no yield
+to a job of the same level while holding, and no mutex shared with another
+process (`meta.middleware_env` is the evidence for the last). A plain lock with
+takers on two levels or more, or with none, stays `unanalysable lock`.
+Otherwise `locks: true` stays `unanalysable lock`, as in formats 1 and 2. A
+format 1 or 2 case that names `lock_facts` or `nested` is a decode error.
+Every format 1 and 2 case has the same answer under format 3. A format 3 to
+5 case with a single-level plain lock answered `unanalysable lock` before
+v0.3.70 and is judged since; no field was added.
 
 **Format 4** (rlm #129) is format 3 with each task's own tail and a choice
 of where `R` ends. `facts.tail_cost` lists, per **task**, the tail its job

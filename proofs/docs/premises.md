@@ -5,13 +5,15 @@ when the numbers pass and every premise below holds. This page collects the
 premises in one place. The Lean sources stay the authority: where this page
 and a docstring disagree, the docstring is right and this page is stale.
 
-A premise is in one of three states:
+A premise is in one of four states:
 - **checked**: the checker reads a fact for it and refuses (`unanalysable`)
   when the fact is broken or not stated;
 - **assumed**: nothing reads it, and `bounded` is true only of runs that meet
   it;
 - **host**: a property of the platform, stated through the facts but not
-  observable to the checker.
+  observable to the checker;
+- **monitored**: nothing in the checker reads it, the realizer watches runs
+  for it, and `bounded` covers only runs where the monitor saw it kept.
 
 ## The scheduling model (`Rta/Levels.lean`)
 
@@ -31,6 +33,7 @@ urgent, and rank 0 inside a level. A run obeys rules 1 to 6, the fields of
 | 3, 4 | `hold` | and by no other: while it is unfinished, only jobs of a level more urgent than the level it holds run | assumed |
 | locks | `frozen` | the ceiling protocol: the level a job holds changes only while it runs, as it takes or lets go of a lock. Asked only of a core with no priority-inheriting lock (`Core.inherit = false`) | host |
 | locks | `sections` | a stretch at a held level more urgent than its threshold, while a job of that level or a more urgent one waits, is one critical section, no longer than the stated one (`Core.critical`); sections taken back to back count as one. A lock let go per piece with a handoff to the most urgent waiter meets it with one piece as the section. Under priority inheritance it rests on: sections do not nest, a holder's level rises only while it holds a lock and does not run, and a lock is let go only while its holder runs | host |
+| locks | `SingleLevelPlain` (`PlainTaken`) | a plain lock whose takers are all on one level `l` (rlm #138): only a job of a stated taker holds it, and only while it is released and not done, from its first instant on. Under `hold` no job of level `l` then runs while another holds it (`SingleLevelPlain.runs_more_urgent`), so no taker waits for it (`never_waits`), and the check analyses it as a ceiling lock at `l`, which raises nobody (`ceiling_at_own_level`). A real run meets it only on one CPU, with no critical section that suspends, no yield to a job of the same level while holding, and no mutex shared with another process; the realizer **monitors** these, and `answer_sound_plain` covers only runs where they were seen kept | monitored |
 
 `hold` with `threshold ≤ level` means **a job runs to completion against the
 jobs of its own level**. A scheduler that can preempt a started job in favour
@@ -51,7 +54,7 @@ Every field is a premise. A field that is `none` counts as broken.
 | `task` | core | (wrong answer, not a refusal) | **everything that runs on the core**: callbacks, the RMW backend's tasks, interrupt handlers, the kernel tick, the session drain. The check cannot see a missing task, and without it `bounded` can be false |
 | `budgeted` | core | `budget` | a budget (a server, or real-time throttling) holds a task back |
 | `suspends` | core | `suspension` | a job waits mid-run |
-| `locks` | core | `lock` | tasks share a lock. With `lockFacts` (format 3's `lock_facts`) and `nested = some false`, judged when every lock is under a ceiling protocol or priority inheritance, with a ceiling at least as urgent as every taker (under inheritance, the most urgent taker's level) and every taker's section stated. The blocking must then cover the longest lower section on a lock with a ceiling at the callback's level or more urgent; with any inheriting lock, the sum over every less urgent task of its cost, if it blocks by its threshold, or else its longest such section (`share`). Plain locks are refused |
+| `locks` | core | `lock` | tasks share a lock. With `lockFacts` (format 3's `lock_facts`) and `nested = some false`, judged when every lock is under a ceiling protocol or priority inheritance, with a ceiling at least as urgent as every taker (under inheritance, the most urgent taker's level) and every taker's section stated. The blocking must then cover the longest lower section on a lock with a ceiling at the callback's level or more urgent; with any inheriting lock, the sum over every less urgent task of its cost, if it blocks by its threshold, or else its longest such section (`share`). A plain lock is judged only when every taker is on one level, as a ceiling lock at that level (rlm #138, `LockFacts.ceilingIn`, its stated ceiling not read), under the monitored premise `SingleLevelPlain`; a plain lock with takers on two levels or more, or with none, is refused |
 | `tail` | core | `tail` | a pass does work of its own after its callbacks. With each level's tail cost stated (`answerTail`, format 2's `tail_cost`), the tail is charged to every job of its level instead, and the core is judged; a level where a task's threshold is above its level is still refused. With each task's own tail cost stated (format 4), it is charged to that task's jobs only (`answerTaskTail`, or `answerOwnTail` for a bound to the end of the callback); a task with a tail cost whose threshold is above its level is refused |
 | `slot` | level | `queue` | which tasks share a queue; unstated, a level with two or more tasks is refused |
 | `bursts` | level | `burst` | one dispatch can run several jobs of a task; `answerAll` judges such a level when each such task responds within strictly less than its period |
@@ -156,4 +159,6 @@ theorem about Linux.
 | `SCHED_OTHER` | not analysed (`Priority::Default`) |
 | a mutex shared between threads, `PTHREAD_PRIO_PROTECT`, ceiling set to the most urgent taker's priority | `answer_sound` with `lockFacts`, protocol `ceiling`: the holder runs at the ceiling (`held`), and changes it only while it runs (`frozen`) |
 | a mutex shared between threads, `PTHREAD_PRIO_INHERIT`, sections not nested | `answer_sound` with `lockFacts`, protocol `inherit`: several less urgent threads can block, one job per task (`one_early_of_task`), each for its `share`; the blocking covers their sum. The tighter per-lock sum is not proved |
-| a mutex shared between threads, `PTHREAD_PRIO_NONE` | not covered: unbounded priority inversion |
+| a mutex shared between threads, `PTHREAD_PRIO_NONE`, every taker on one level, on one CPU, with no suspension or same-level yield while holding (monitored) | `answer_sound_plain` with `lockFacts`, protocol `plain`: analysed as a ceiling lock at the takers' level, which blocks no other level (rlm #138) |
+| a mutex shared between threads, `PTHREAD_PRIO_NONE`, takers on two levels or more | not covered: unbounded priority inversion |
+| a mutex shared with another process (Fast DDS shared-memory transport, play_launch #244) | not covered: its other takers are no task of the core. `meta.middleware_env` is the evidence that none is in use |

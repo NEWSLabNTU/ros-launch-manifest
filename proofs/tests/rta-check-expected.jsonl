@@ -78,3 +78,15 @@
 {"answer":"bounded","id":"rel-format4-unchanged","task":1}
 {"answer":"bounded","id":"rel-format4-unchanged","task":2}
 {"answer":"bounded","id":"rel-format4-unchanged","task":3}
+{"answer":"bounded","id":"lock1-plain-one-level","task":0}
+{"answer":"bounded","id":"lock1-plain-one-level","task":1}
+{"answer":"bounded","id":"lock1-plain-one-level","task":2}
+{"answer":"bounded","id":"lock1-ceiling-one-level","task":0}
+{"answer":"bounded","id":"lock1-ceiling-one-level","task":1}
+{"answer":"bounded","id":"lock1-ceiling-one-level","task":2}
+{"answer":"not_shown","id":"lock1-plain-one-level-tighter","task":1}
+{"answer":{"unanalysable":"lock"},"id":"lock1-plain-two-levels","task":0}
+{"answer":{"unanalysable":"lock"},"id":"lock1-plain-two-levels","task":1}
+{"answer":{"unanalysable":"lock"},"id":"lock1-plain-two-levels","task":2}
+{"answer":"bounded","id":"lock1-plain-beside-urgent","task":0}
+{"answer":"bounded","id":"lock1-no-lock-beside-urgent","task":0}

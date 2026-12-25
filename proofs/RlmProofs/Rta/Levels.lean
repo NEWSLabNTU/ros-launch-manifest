@@ -30,6 +30,15 @@ through `lo`, and no blocking term counts that (nros 241's review of rlm
   raising the holder's level while the holder does not run, so a core with an
   inheriting lock (`Core.inherit`) is not asked it; several jobs behind can
   then block, one per task, and the blocking covers their sum.
+* **A plain lock is judged only when every taker is on one level `l`**
+  (rlm #138), and then as a ceiling lock with ceiling `l`, which raises no
+  taker (`ceiling_at_own_level`). That rests on `SingleLevelPlain`: a job
+  holds it only while it is released and not done, and from its first instant
+  on, so a level-`l` job never runs while another holds it
+  (`SingleLevelPlain.runs_more_urgent`) and no taker ever waits for it
+  (`SingleLevelPlain.never_waits`). The realizer monitors what makes a real
+  run meet it: one CPU, no suspension while holding, no yield to a job of the
+  same level while holding, and no mutex shared with another process.
 * **No callback of the level waits one more pass of it** (`InRankOrder`).
   That breaks rule 5 inside the level: less urgent jobs start while it waits.
   It happens to a timer that comes due during a pass, and to any callback
@@ -291,5 +300,70 @@ theorem one_blocker {n : Nat} {c : Core n} {r : CoreRun n} {U : Nat} (h : ObeysC
   obtain ⟨h₁, h₂⟩ := hb
   obtain ⟨_, h₄⟩ := hb'
   omega
+
+/-! ## A plain lock whose takers share one level (rlm #138) -/
+
+/-- **A plain lock all of whose holders are of level `l`** (rlm #138): the
+premise under which the check analyses such a lock as a ceiling lock with
+ceiling `l` (`Check.LockFacts.ceilingIn`). `holds j t` is that job `j` holds
+the lock in `[t, t + 1)`.
+
+* `level`: only jobs of level `l` ever hold it; the takers the facts state are
+  all of that level, and every job that takes it is of a task stated among them.
+* `inside`: a job holds it only while it is released and not done, and only
+  once it has run or while it runs. So the lock is let go before the callback
+  ends: it is never held across the executor's yield between callbacks, while
+  another job of the level starts.
+
+**The realizer monitors it, and the result covers only runs where it held.**
+The model has one CPU and no job that suspends, so a real run is one of its
+runs, with this premise, only when: the unit is pinned to one CPU; no
+critical section suspends (a holder that sleeps lets a job of its level run);
+nothing yields to a job of the same level while holding the lock (nano-ros's
+ranked executor yields between callbacks); and no mutex is shared with
+another process, whose threads are no task of the core (play_launch #244
+measured Fast DDS's shared-memory transport taking interprocess mutexes
+without priority inheritance; `meta.middleware_env` is the evidence that none
+is in use). Under the rules of `ObeysCut` it then follows that no job of level
+`l` runs while another holds the lock (`runs_more_urgent`), so no taker ever
+waits for it (`never_waits`). -/
+structure SingleLevelPlain {n : Nat} (c : Core n) (r : CoreRun n) (holds : Job n → Nat → Prop)
+    (l : Nat) : Prop where
+  level : ∀ j t, holds j t → (c.task j.task).level = l
+  inside : ∀ j t, holds j t → r.pending j t ∧ (r.started j t ∨ r.runs t = some j)
+
+/-- **A ceiling at a taker's own level raises it to nothing**: a job of level
+`l` holds at most its threshold, at least as urgent as `l`, so the ceiling `l`
+leaves `held` as it is. A plain lock analysed with that ceiling is charged as
+a lock that elevates nobody, which a plain lock is. -/
+theorem ceiling_at_own_level {n : Nat} (c : Core n) {i : Fin n} {l : Nat}
+    (hl : (c.task i).level = l) : min l (c.task i).threshold = (c.task i).threshold :=
+  Nat.min_eq_right (hl ▸ c.threshold_le i)
+
+/-- **While a job holds the lock, only a more urgent level runs** (rlm #138):
+whatever else runs is of a level more urgent than `l`, so never a taker. -/
+theorem SingleLevelPlain.runs_more_urgent {n : Nat} {c : Core n} {r : CoreRun n}
+    {holds : Job n → Nat → Prop} {l U : Nat} (hp : SingleLevelPlain c r holds l)
+    (h : ObeysCut c r U) {j j' : Job n} {t : Nat} (hh : holds j t) (hrun : r.runs t = some j')
+    (hne : j ≠ j') : (c.task j'.task).level < l := by
+  obtain ⟨hpend, hs | hr⟩ := hp.inside j t hh
+  · have h₁ := h.hold j j' t hrun hne hs hpend
+    have h₂ := held_le_level c r j t
+    rw [hp.level j t hh] at h₂
+    omega
+  · rw [hr] at hrun
+    exact absurd (Option.some.inj hrun) hne
+
+/-- **No taker waits for the lock** (rlm #138): a job that holds it at some
+instant never runs while another job holds it. So the lock holds up no job,
+of its level or of any other, and its sections block only as a ceiling-`l`
+lock's do. -/
+theorem SingleLevelPlain.never_waits {n : Nat} {c : Core n} {r : CoreRun n}
+    {holds : Job n → Nat → Prop} {l U : Nat} (hp : SingleLevelPlain c r holds l)
+    (h : ObeysCut c r U) {j j' : Job n} {t t' : Nat} (hh : holds j t) (hrun : r.runs t = some j')
+    (hne : j ≠ j') : ¬ holds j' t' := fun hh' => by
+  have := hp.runs_more_urgent h hh hrun hne
+  rw [hp.level j' t' hh'] at this
+  exact Nat.lt_irrefl _ this
 
 end RlmProofs.Rta

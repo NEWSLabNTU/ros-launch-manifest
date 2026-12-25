@@ -8,6 +8,34 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **A plain lock whose takers all share one level is judged** (rlm #138,
+  play_launch #244). **Proof change.** The response check used to refuse
+  any `plain` lock (no ceiling, no inheritance) with `unanalysable lock`.
+  It now judges one whose takers are all on one level `l`, as a ceiling lock
+  with ceiling `l`: a more urgent level never takes it, so never waits for
+  it, and its stated ceiling is not read. A plain lock with takers on two
+  levels or more, or with none, is still refused. The premise is
+  `Rta.SingleLevelPlain`: a job holds the lock only while it is released and
+  not done, from its first instant on; under the scheduler's rules no job of
+  level `l` then runs while another holds it, so no taker ever waits for it
+  (`answer_sound_plain`). A real run meets that only on one CPU, with no
+  critical section that suspends, no yield to a job of the same level while
+  holding, and no mutex shared with another process, so the realizer
+  monitors it and the bound covers only runs where the monitor saw it kept.
+  play_launch measured Fast DDS's shared-memory transport taking
+  interprocess mutexes without priority inheritance, and holders that slept
+  under graph changes; `meta.middleware_env` is the evidence for the
+  no-interprocess-mutex premise. `rta-check` reads no new field: a format 3
+  to 5 case with such a lock, `unanalysable lock` before, is now judged, and
+  every other answer is unchanged. A tail lock (`tail_lock`) that is such a
+  plain lock is held to the same ceiling.
+- **API (Lean):** `Rta.SingleLevelPlain`, `SingleLevelPlain.runs_more_urgent`,
+  `SingleLevelPlain.never_waits`, `ceiling_at_own_level`;
+  `Check.LockFacts.oneLevel`, `LockFacts.ceilingIn`, `LockFacts.oneLevel_spec`,
+  `locksJudged_plain`, `PlainTaken`, `PlainTaken.single_level`,
+  `answer_rules`, `answer_sound_plain`. `locksJudged`, `criticalOf` and
+  `tailLockOk` read a lock's ceiling through `LockFacts.ceilingIn`, the
+  stated one for every protocol but such a plain lock.
 - **`measured.<target>.overheads.pass_chores` is deprecated** (play_launch
   #284). The executor's work between two callbacks depends on what it holds
   (measured 45, 69 and 118 µs at p50 for 1, 4 and 10 nodes on one host), so a

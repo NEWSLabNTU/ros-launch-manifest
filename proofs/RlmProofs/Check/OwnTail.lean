@@ -234,7 +234,8 @@ structure TailLock (n : Nat) where
 with the lock let go per piece and a handoff, the section is the hold work
 plus one piece, which the facts state; otherwise the job's whole tail and the
 callback in progress are one hold, and the section must cover `C_m + tc m`.
-Every task with a tail cost is a taker, and holds the lock's ceiling, as
+Every task with a tail cost is a taker, and holds the lock's ceiling (as the
+check analyses it, `LockFacts.ceilingIn`), as
 urgent as its threshold or more, while it runs its tail; `hold` and `handoff`
 are stated. -/
 def tailLockOk (f : CoreFacts n) (tc : Fin n → Nat) (tl : TailLock n) : Bool :=
@@ -244,7 +245,7 @@ def tailLockOk (f : CoreFacts n) (tc : Fin n → Nat) (tl : TailLock n) : Bool :
       decide (tc m = 0) ||
         match (K.takers.find? fun p => decide (p.1 = m)).bind (·.2) with
         | none => false
-        | some sec => decide (K.ceiling ≤ (f.task m).threshold) &&
+        | some sec => decide (K.ceilingIn f.task ≤ (f.task m).threshold) &&
           (decide (hold = .perPiece ∧ handoff = true) || decide ((f.task m).cost + tc m ≤ sec))
   | _, _, _ => false
 

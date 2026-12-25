@@ -21,8 +21,9 @@ inequalities of `Rta.Solves`, once. `answer_sound` is what a passed test means.
 
 **What makes a callback unanalysable**
 * anywhere on its core: a budget (a server), a callback that waits mid-run, a
-  shared lock that is not under a ceiling protocol or priority inheritance
-  with its sections stated and none nested (`locksJudged`, rlm #124), work after a pass (unless its cost is stated:
+  shared lock that is not under a ceiling protocol or priority inheritance,
+  nor plain with every taker on one level (rlm #138), with its sections stated
+  and none nested (`locksJudged`, rlm #124), work after a pass (unless its cost is stated:
   `Check/Tail.lean` charges it to the jobs before it);
 * on its own level only: tasks that may share a queue, where which do is not
   stated (`CoreFacts.slot`, nano-ros #7564), or tasks stated to share one that
@@ -65,7 +66,8 @@ inductive Protocol where
   most urgent level of any taker. -/
   | inherit
   /-- A plain lock: a holder keeps its own level, so a job of a middle level
-  can keep a more urgent one waiting without bound. -/
+  can keep a more urgent one waiting without bound. Judged only when every
+  taker is on one level (rlm #138, `LockFacts.ceilingIn`). -/
   | plain
   deriving DecidableEq, Repr
 
@@ -202,21 +204,46 @@ messages in one dispatch, and none waits one more pass. -/
 def orderly (f : CoreFacts n) (l : Nat) : Bool :=
   noneOn f.task f.bursts l && calm f l
 
+/-- **The one level every taker of lock `L` is on** (rlm #138): `none` for a
+lock with no taker, or with takers on two levels or more. -/
+def LockFacts.oneLevel (task : Fin n → Task) (L : LockFacts n) : Option Nat :=
+  match L.takers with
+  | [] => none
+  | p :: _ =>
+    if L.takers.all fun q => decide ((task q.1).level = (task p.1).level) then some (task p.1).level
+    else none
+
+/-- **The ceiling the check analyses lock `L` with**: the stated one, except a
+plain lock whose takers are all on one level `l` (rlm #138), which is analysed
+as a ceiling lock with ceiling `l`. A more urgent level never takes it, so it
+never waits for it; a ceiling of `l` raises no taker, every one of level `l`
+and so of threshold `l` or more urgent (`ceiling_at_own_level`); and a job of
+level `l` finds it held only if the holder let it start while holding, which
+`Rta.SingleLevelPlain`'s premise forbids. The stated ceiling of such a lock is
+not read. -/
+def LockFacts.ceilingIn (task : Fin n → Task) (L : LockFacts n) : Nat :=
+  match L.protocol, L.oneLevel task with
+  | .plain, some l => l
+  | _, _ => L.ceiling
+
 /-- The locks are judged (rlm #124): stated, none nested, each under a ceiling
 protocol or priority inheritance with a ceiling at least as urgent as every
-taker, and every taker's section stated. -/
+taker, or plain with every taker on one level (rlm #138, `LockFacts.ceilingIn`),
+and every taker's section stated. -/
 def locksJudged (f : CoreFacts n) : Bool :=
   decide (f.locks = some true) && !f.lockFacts.isEmpty && decide (f.nested = some false) &&
-    f.lockFacts.all fun L => decide (L.protocol = .ceiling ∨ L.protocol = .inherit) &&
-      L.takers.all fun p => p.2.isSome && decide (L.ceiling ≤ (f.task p.1).level)
+    f.lockFacts.all fun L => (decide (L.protocol = .ceiling ∨ L.protocol = .inherit) ||
+        decide (L.protocol = .plain) && (L.oneLevel f.task).isSome) &&
+      L.takers.all fun p => p.2.isSome && decide (L.ceilingIn f.task ≤ (f.task p.1).level)
 
 /-- No lock, or locks the check judges. -/
 def locksOk (f : CoreFacts n) : Bool := decide (f.locks = some false) || locksJudged f
 
 /-- The longest section of task `m` on a lock whose ceiling is level `l` or
-more urgent (`Core.critical`). -/
+more urgent (`Core.critical`), the ceiling as the check analyses it
+(`LockFacts.ceilingIn`). -/
 def criticalOf (f : CoreFacts n) (m : Fin n) (l : Nat) : Nat :=
-  ((f.lockFacts.filter fun L => decide (L.ceiling ≤ l)).flatMap fun L =>
+  ((f.lockFacts.filter fun L => decide (L.ceilingIn f.task ≤ l)).flatMap fun L =>
     (L.takers.filter fun p => decide (p.1 = m)).map fun p => p.2.getD 0).foldl max 0
 
 /-- Some lock is priority-inheriting (`Core.inherit`). -/
@@ -378,6 +405,99 @@ theorem answer_sound {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R :
       r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R) :=
   let ⟨c, hc, hall⟩ := answer_sound_cut ha
   ⟨c, hc, fun r hr => hall r (hr.cut _)⟩
+
+/-! ## A plain lock whose takers share one level (rlm #138) -/
+
+theorem LockFacts.oneLevel_spec {task : Fin n → Task} {L : LockFacts n} {l : Nat}
+    (h : L.oneLevel task = some l) : ∀ p ∈ L.takers, (task p.1).level = l := by
+  unfold LockFacts.oneLevel at h
+  split at h
+  · exact absurd h (by simp)
+  · next p ps hL =>
+    split at h
+    · next hall =>
+      intro q hq
+      rw [← Option.some.inj h]
+      rw [hL] at hall hq
+      simpa using List.all_eq_true.mp hall q hq
+    · exact absurd h (by simp)
+
+/-- **A judged plain lock has its takers on one level**, the ceiling the check
+analyses it with. -/
+theorem locksJudged_plain {f : CoreFacts n} (hj : locksJudged f = true) {L : LockFacts n}
+    (hL : L ∈ f.lockFacts) (hp : L.protocol = .plain) :
+    ∃ l, L.oneLevel f.task = some l ∧ L.ceilingIn f.task = l := by
+  unfold locksJudged at hj
+  simp only [Bool.and_eq_true, List.all_eq_true] at hj
+  have h := (hj.2 L hL).1
+  rw [hp] at h
+  simp only [reduceCtorEq, or_self, decide_false, decide_true, Bool.true_and, Bool.false_or] at h
+  obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp h
+  refine ⟨l, hl, ?_⟩
+  unfold LockFacts.ceilingIn
+  rw [hp, hl]
+
+/-- **Which jobs hold each plain lock** (rlm #138): `holds L j t`, that job
+`j` holds lock `L` in `[t, t + 1)`. The realizer's premise, monitored: only a
+job of a task the facts state as a taker holds it, and only while it is
+released and not done, once it has run or while it runs (`Rta.SingleLevelPlain`
+says what a real run must keep for this, and that the result covers only runs
+where it was seen kept). -/
+def PlainTaken (f : CoreFacts n) (r : CoreRun n) (holds : LockFacts n → Job n → Nat → Prop) : Prop :=
+  ∀ L ∈ f.lockFacts, L.protocol = .plain → ∀ j t, holds L j t →
+    j.task ∈ L.takers.map Prod.fst ∧ r.pending j t ∧ (r.started j t ∨ r.runs t = some j)
+
+/-- **Every judged plain lock meets `SingleLevelPlain`** at the level the check
+analyses it with, in a run where it is taken as `PlainTaken` says. -/
+theorem PlainTaken.single_level {f : CoreFacts n} {c : Core n} {r : CoreRun n}
+    {holds : LockFacts n → Job n → Nat → Prop} (ht : PlainTaken f r holds)
+    (hj : locksJudged f = true) (hc : c.task = f.task) {L : LockFacts n} (hL : L ∈ f.lockFacts)
+    (hp : L.protocol = .plain) : SingleLevelPlain c r (holds L) (L.ceilingIn f.task) := by
+  obtain ⟨l, hl, hce⟩ := locksJudged_plain hj hL hp
+  rw [hce]
+  refine ⟨fun j t hh => ?_, fun j t hh => (ht L hL hp j t hh).2⟩
+  obtain ⟨p, hpm, hpj⟩ := List.mem_map.mp (ht L hL hp j t hh).1
+  rw [hc, ← hpj]
+  exact LockFacts.oneLevel_spec hl p hpm
+
+/-- `answer` lets through only a core whose budgets, waits, locks and tail
+`Runs.rules` asks about are as it needs. -/
+theorem answer_rules {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
+    (ha : answer f i w o R = .bounded) :
+    (∀ m, f.budgeted m = some false) ∧ (∀ m, f.suspends m = some false) ∧ locksOk f = true ∧
+      f.tail = some false := by
+  unfold answer at ha
+  split at ha
+  · exact absurd ha (by simp)
+  · next hex =>
+    unfold excluded at hex
+    (repeat' split at hex) <;> first | (cases hex; done) | skip
+    next h₁ h₂ h₃ h₄ _ _ _ =>
+    exact ⟨Classical.not_not.mp h₁, Classical.not_not.mp h₂, by simpa using h₃,
+      Classical.not_not.mp h₄⟩
+
+/-- **What `bounded` means on a core with a plain lock** (rlm #138):
+`answer_sound_cut`'s bound, and, in every run that also takes each plain lock
+as `PlainTaken` says, no job of a plain lock's level runs while another holds
+it, so no taker ever waits for it. A plain lock the check judges has every
+taker on one level (`locksJudged_plain`) and is analysed as a ceiling lock at
+that level; this is why that is sound. Assumes the facts state that tasks
+share a lock: with `locks = some false` no lock is read. -/
+theorem answer_sound_plain {f : CoreFacts n} {i : Fin n} {w : Found} {o : Origin} {R : Nat}
+    (ha : answer f i w o R = .bounded) (hl : f.locks = some true) :
+    ∃ c : Core n, c.task = f.task ∧ ∀ r holds, RunsCut f c r (c.task i).level →
+      PlainTaken f r holds →
+      (∀ k, r.schedule.completed_by ⟨i, k⟩ (o.of r i k + R)) ∧
+      ∀ L ∈ f.lockFacts, L.protocol = .plain → ∀ j j' t, holds L j t → r.runs t = some j' →
+        j ≠ j' → (c.task j'.task).level < L.ceilingIn f.task := by
+  obtain ⟨c, hc, hall⟩ := answer_sound_cut ha
+  obtain ⟨h₁, h₂, h₃, h₄⟩ := answer_rules ha
+  have hj : locksJudged f = true := by
+    unfold locksOk at h₃
+    rw [hl] at h₃
+    simpa using h₃
+  refine ⟨c, hc, fun r holds hr ht => ⟨hall r hr, fun L hL hp j j' t hh hrun hne => ?_⟩⟩
+  exact (ht.single_level hj hc hL hp).runs_more_urgent (hr.rules h₁ h₂ h₃ h₄) hh hrun hne
 
 /-! ## The check over a whole core
 
