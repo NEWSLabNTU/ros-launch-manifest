@@ -73,10 +73,9 @@ pub struct ObservedJitter {
 /// Its five reserved keys (`links`, `timers`, `paths`, `ages`, `discovery`)
 /// hold what runs observed of the contract's entities; any other key is a target section
 /// (`measured.<target>`, host-facts.md section 3), the host terms an analysis
-/// charges on that target. rlm never adds another direct child of
-/// `measured:`, so a target's name can never collide with a future key
-/// ([`crate::host_facts::RESERVED`]). `discovery` (v0.3.70) is the one
-/// exception so far: a target named `discovery` is refused from then on.
+/// charges on that target. A reserved key is added only with a CHANGELOG
+/// entry and a refusal of the target name it takes
+/// ([`crate::host_facts::RESERVED`]; `discovery`, v0.3.70).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measured {
     /// Link name -> publish-to-take time across it.
