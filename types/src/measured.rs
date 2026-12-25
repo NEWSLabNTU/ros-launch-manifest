@@ -70,12 +70,13 @@ pub struct ObservedJitter {
 
 /// A platform file's `measured:` section.
 ///
-/// Its four reserved keys (`links`, `timers`, `paths`, `ages`) hold what runs
-/// observed of the contract's entities; any other key is a target section
+/// Its five reserved keys (`links`, `timers`, `paths`, `ages`, `discovery`)
+/// hold what runs observed of the contract's entities; any other key is a target section
 /// (`measured.<target>`, host-facts.md section 3), the host terms an analysis
 /// charges on that target. rlm never adds another direct child of
 /// `measured:`, so a target's name can never collide with a future key
-/// ([`crate::host_facts::RESERVED`]).
+/// ([`crate::host_facts::RESERVED`]). `discovery` (v0.3.70) is the one
+/// exception so far: a target named `discovery` is refused from then on.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measured {
     /// Link name -> publish-to-take time across it.
@@ -91,6 +92,13 @@ pub struct Measured {
     pub paths: BTreeMap<String, Observed>,
     /// `<node>/<subscriber>` -> data age at the take.
     pub ages: BTreeMap<String, Observed>,
+    /// `<node>/<subscriber>` -> how long the subscription took to match its
+    /// publishers, as an upper bound (v0.3.70, play_launch #264): from when
+    /// both ends existed to the publish of the first sample it took (a
+    /// volatile sample is delivered only once matched). Raw, with no margin;
+    /// judged against the platform file's `discovery.allowance`
+    /// (`discovery-measured-exceeds`).
+    pub discovery: BTreeMap<String, Observed>,
     /// `<target>` -> the host terms measured or stated on it.
     pub targets: BTreeMap<String, crate::host_facts::HostTerms>,
 }
@@ -111,6 +119,9 @@ impl Serialize for Measured {
         if !self.ages.is_empty() {
             m.serialize_entry("ages", &self.ages)?;
         }
+        if !self.discovery.is_empty() {
+            m.serialize_entry("discovery", &self.discovery)?;
+        }
         crate::host_facts::serialize_targets(&mut m, &self.targets)?;
         m.end()
     }
@@ -123,7 +134,8 @@ impl<'de> Deserialize<'de> for Measured {
             type Value = Measured;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(
-                    "`measured:` with `links`, `timers`, `paths`, `ages` and target sections",
+                    "`measured:` with `links`, `timers`, `paths`, `ages`, `discovery` and target \
+                     sections",
                 )
             }
             fn visit_map<A: serde::de::MapAccess<'de>>(
@@ -144,6 +156,7 @@ impl<'de> Deserialize<'de> for Measured {
                         "timers" => out.timers = m.next_value()?,
                         "paths" => out.paths = m.next_value()?,
                         "ages" => out.ages = m.next_value()?,
+                        "discovery" => out.discovery = m.next_value()?,
                         target => {
                             let terms = crate::host_facts::next_target(&mut m, target)?;
                             out.targets.insert(key, terms);
@@ -163,6 +176,7 @@ impl Measured {
             && self.timers.is_empty()
             && self.paths.is_empty()
             && self.ages.is_empty()
+            && self.discovery.is_empty()
             && self.targets.is_empty()
     }
 
@@ -255,6 +269,22 @@ mod tests {
         assert_eq!(m.link_max_ms("host_serial"), Some(46.42));
         assert_eq!(m.timer_jitter_ms("/ctrl/loop", "tick"), Some(2.0));
         assert_eq!(m.timer_jitter_ms("/ctrl/other", "tick"), None);
+    }
+
+    /// v0.3.70: `measured.discovery` is a reserved section of subscriber
+    /// entries, written back as read, and no longer a target's name.
+    #[test]
+    fn discovery_is_a_reserved_section_of_subscriber_entries() {
+        let m: Measured = serde_json::from_str(
+            r#"{"discovery": {"/ctrl/odom": {"max": "180ms", "n": 3, "run": "r1"}}}"#,
+        )
+        .unwrap();
+        let o = Measured::lookup(&m.discovery, "/ctrl", "odom").unwrap();
+        assert_eq!((o.max.as_millis_f64(), o.n), (180.0, Some(3)));
+        assert!(m.targets.is_empty() && !m.is_empty());
+        let back: Measured = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+        assert!(crate::host_facts::RESERVED.contains(&"discovery"));
     }
 
     // The types crate has no YAML-to-serde bridge of its own; go through

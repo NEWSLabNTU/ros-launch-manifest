@@ -53,7 +53,7 @@ use crate::duration::Duration;
 
 /// Keys of `measured:` that are not targets. No target may take one of these
 /// names, in `measured:` or in `requires:`, and the list never grows.
-pub const RESERVED: &[&str] = &["links", "timers", "paths", "ages"];
+pub const RESERVED: &[&str] = &["links", "timers", "paths", "ages", "discovery"];
 
 /// What an analysis does with a host fact: the shape it must have and the
 /// bound it must state.
