@@ -8,6 +8,12 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **The guarantees ledger states two nano-ros run-time checks it missed.**
+  P2b's run-time cell is partial: FreeRTOS and Zephyr images report at boot a
+  sched task at or above the transport band. P16's run-time note now says
+  that nano-ros refuses, at registration, a subscription whose QoS history
+  depth differs from the declared one (it still refuses no undeclared
+  endpoint). Docs only.
 - **A path can be released by E2E verdicts** (nano-ros #7776). **Grammar
   addition.** `trigger: { event: { e2e_verdict: { topics: all | [/t, ...],
   depth: N } } }`, a third alternative under `event:`: the path runs on the

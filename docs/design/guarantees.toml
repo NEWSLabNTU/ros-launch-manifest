@@ -216,7 +216,11 @@ evidence = [
   { repo = "rlm", kind = "symbol", ref = "band_violations" },
 ]
 [property.runtime]
-status = "planned"
+status = "partial"
+note = "At boot, nano-ros's FreeRTOS and Zephyr images report every sched task whose priority meets or passes the transport band, naming both numbers. It is a report, not a refusal, since a task may preempt transport on purpose. Nothing watches the bands after boot."
+evidence = [
+  { repo = "nano-ros", kind = "symbol", ref = "report_sched_tasks_above_transport" },
+]
 [property.monitor]
 status = "planned"
 
@@ -650,9 +654,10 @@ evidence = [
 ]
 [property.runtime]
 status = "partial"
-note = "With `--block-unauthorized-endpoints` (off by default) play_launch refuses a publisher or subscription on a topic the plan does not name, when the node creates it; services are not covered. nano-ros prevents nothing at run time. Applied scheduling is P19."
+note = "With `--block-unauthorized-endpoints` (off by default) play_launch refuses a publisher or subscription on a topic the plan does not name, when the node creates it; services are not covered. nano-ros refuses, at registration, a subscription whose QoS history depth differs from the declared one, since the image was sized for the declared depth; it does not refuse an undeclared endpoint. Applied scheduling is P19."
 evidence = [
   { repo = "play_launch", kind = "test", ref = "block_unauthorized_endpoints_writes_allowlist_file" },
+  { repo = "nano-ros", kind = "symbol", ref = "declared_qos::check" },
 ]
 [property.monitor]
 status = "partial"
