@@ -543,7 +543,9 @@ pub struct Detectors {
 /// contract-theory.md). `omission`: the deadline, the lease, and
 /// `max_outage` only under `diagnostics` or `application` (under `qos` only
 /// middleware events fire). `late`: the deadline and `max_latency`. `loss`:
-/// `max_outage`. `None` for any other class (`reported` is timed by the
+/// `max_outage`, gated on the mechanism like `omission`'s (since v0.3.70:
+/// under `qos` nothing in the node times the gap since its last on-time
+/// take, so a stated `max_outage` is a requirement, not a detector). `None` for any other class (`reported` is timed by the
 /// publishing path; the others have no subscriber detector here),
 /// and where nothing counts. One function, so the hazard's FDTI and the
 /// event hop of [`reaction_hop_reading_ms`] read the same detectors.
@@ -556,7 +558,7 @@ pub fn detection_ms(kind: crate::FaultKind, d: &Detectors) -> Option<f64> {
     let cands: [Option<f64>; 3] = match kind {
         F::Omission => [d.deadline_ms, d.lease_ms, outage],
         F::Late => [d.deadline_ms, d.max_latency_ms, None],
-        F::Loss => [d.max_outage_ms, None, None],
+        F::Loss => [outage, None, None],
         _ => [None, None, None],
     };
     cands.into_iter().flatten().reduce(f64::min)
@@ -1053,13 +1055,20 @@ mod tests {
         };
         assert_eq!(detection_ms(F::Omission, &d), Some(30.0));
         assert_eq!(detection_ms(F::Late, &d), Some(20.0));
-        assert_eq!(detection_ms(F::Loss, &d), Some(10.0));
+        // Under `qos` nothing evaluates `max_outage` (play_launch #233's gate).
+        assert_eq!(detection_ms(F::Loss, &d), None);
         assert_eq!(detection_ms(F::Reported, &d), None);
         let app = Detectors {
             mechanism: crate::DetectMechanism::Application,
             ..d
         };
         assert_eq!(detection_ms(F::Omission, &app), Some(10.0));
+        assert_eq!(detection_ms(F::Loss, &app), Some(10.0));
+        let diag = Detectors {
+            mechanism: crate::DetectMechanism::Diagnostics,
+            ..d
+        };
+        assert_eq!(detection_ms(F::Loss, &diag), Some(10.0));
         assert_eq!(detection_ms(F::Omission, &Detectors::default()), None);
     }
 

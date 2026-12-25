@@ -693,6 +693,8 @@ subscriber's publish age upstream and names each missing fact
 only copies an input's stamp (`source-latency-forwarder`). `lifespan-age` compares
 a topic's QoS `lifespan` with `max_latency + max_outage`. The
 fault-reaction derivation reads `max_outage` as a detector's interval
+where the node evaluates it (`fault_reaction.mechanism: diagnostics` or
+`application`)
 (see [Fault detection and reaction](#fault-detection-and-reaction)).
 
 See [Nodes](#nodes) for the subscriber field table and

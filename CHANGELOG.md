@@ -8,6 +8,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **`max_outage` detects a loss only where the node evaluates it.**
+  `consequence::detection_ms(Loss, ..)` read `max_outage` under every
+  `fault_reaction.mechanism`; it is now gated as `omission` is, counting only
+  under `diagnostics` or `application`. Under `qos` only middleware events
+  fire, and nothing in the node checks whether an on-time sample arrived
+  within `max_outage`, so it is a requirement there, not a detector. A `qos`
+  subscriber stating only `max_outage` now has no `loss` detector. play_launch's
+  resolver has always gated it this way, so the two now agree.
+  contract-theory.md's detector table says so.
+
 - **A platform file may state an execution cost per path** (rlm #143,
   play_launch #291). `overrides.<node>.budgets: { <path>: <duration> }`
   beside the node's `budget`: the longest CPU time of the callback the path

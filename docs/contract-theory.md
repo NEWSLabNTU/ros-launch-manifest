@@ -963,7 +963,7 @@ interval for that class is the **min** over them
 |-------------|----------------|
 | `omission` | the effective `qos.lease_duration` and the effective `qos.deadline` (subscriber over topic); and `sub.max_outage`, but **only** under `fault_reaction.mechanism: diagnostics \| application` |
 | `late` | the effective `qos.deadline`, `sub.max_latency` |
-| `loss` | `sub.max_outage` (a run of lost or late samples is a silence; `drop.max_consecutive` × the topic's period before v0.3.48) |
+| `loss` | `sub.max_outage` (a run of lost or late samples is a silence; `drop.max_consecutive` × the topic's period before v0.3.48), **only** under `fault_reaction.mechanism: diagnostics \| application` (since v0.3.70) |
 | `reported` | the guard **is** a detector's output: its period + the publishing path's `max_latency` |
 
 A QoS deadline counts for `omission` as well as `late`. The requested
@@ -976,10 +976,15 @@ latest; that is the same reading a path released by that event already has
 lease, a deadline starts with the first sample: neither notices a publisher
 that never sent one, which is a start-up requirement, not this hazard.
 
-`max_outage` is gated on the mechanism because under `qos`, the default,
-only middleware events fire; `diagnostics` and `application` mean the node
-times the gap since its last on-time take on its own clock, which does
-notice silence.
+`max_outage` is gated on the mechanism, for `omission` and `loss` alike,
+because under `qos`, the default, only middleware events fire;
+`diagnostics` and `application` mean the node times the gap since its last
+on-time take on its own clock, which does notice silence. Before v0.3.70
+`loss` read `max_outage` under every mechanism, so a `qos` subscriber
+stating only `max_outage` was counted as detecting a loss nothing in it
+evaluates. A QoS deadline is not counted for `loss`: it sees a run of lost
+samples longer than the deadline, but not a late take that `max_outage`
+counts as lost.
 
 **Across classes the direction reverses: it is the MAX.** A hazard's
 interval must cover whichever fault occurs, so a hazard claiming several
