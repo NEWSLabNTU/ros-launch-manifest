@@ -295,11 +295,55 @@ pub struct Meta {
     /// judged from creation, strictly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovery_allowance_ms: Option<f64>,
+    /// The middleware environment the model was resolved under, by variable
+    /// name (since v0.3.70): `RMW_IMPLEMENTATION` and
+    /// `FASTDDS_BUILTIN_TRANSPORTS` at least, the variables a plan may depend
+    /// on (a Fast DDS shared-memory transport shares mutexes between
+    /// processes, so a placement that keeps priorities apart reads it). A
+    /// realizer compares it with the environment it runs under and reports a
+    /// difference.
+    ///
+    /// It is the environment the launch STARTS from: the resolver's shell,
+    /// changed by the launch file's global `set_env` / `unset_env`. A node's
+    /// own `env` override is in that node's [`NodeInstance`] environment,
+    /// not here, so this map is not per node.
+    ///
+    /// Per key, three cases: absent = not recorded, which says nothing about
+    /// the variable; present with no `value` = recorded as unset (by the
+    /// shell, or by an `unset_env`, which is `source: launch`); present with
+    /// a value = set.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub middleware_env: BTreeMap<String, EnvSetting>,
     // The `record` field (a bound `record.json`
     // companion) is retired: the producer only ever wrote `None`, the files it
     // named were never committed, and its sole reader was a round-trip test.
     // Old models still carry `record:` on disk; without `deny_unknown_fields`
     // it deserializes and is dropped, so removal is backward-compatible on read.
+}
+
+/// One variable of [`Meta::middleware_env`]: its value at resolve and where
+/// that value came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvSetting {
+    /// The value. Absent: the variable was unset, so the middleware's own
+    /// default applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Where the value came from.
+    #[serde(default)]
+    pub source: EnvSource,
+}
+
+/// Where an [`EnvSetting`] came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvSource {
+    /// Inherited from the environment the resolver ran in (or unset there).
+    #[default]
+    Shell,
+    /// Set or unset by the launch file's global `set_env` / `unset_env`
+    /// (`SetEnvironmentVariable`, `UnsetEnvironmentVariable`).
+    Launch,
 }
 
 /// Render an input path for [`InputHash::path`], relative to `base` when the
@@ -3510,6 +3554,31 @@ mod tests {
 
     /// A node, an include and an arg carry where they were written, and a
     /// model without origins reads as before.
+    #[test]
+    fn middleware_env_round_trips_and_is_optional() {
+        let mut meta = Meta {
+            version: SCHEMA_VERSION,
+            ..Default::default()
+        };
+        let empty = serde_yaml_ng::to_string(&meta).unwrap();
+        assert!(!empty.contains("middleware_env"));
+        meta.middleware_env.insert(
+            "RMW_IMPLEMENTATION".into(),
+            EnvSetting {
+                value: Some("rmw_fastrtps_cpp".into()),
+                source: EnvSource::Launch,
+            },
+        );
+        meta.middleware_env
+            .insert("FASTDDS_BUILTIN_TRANSPORTS".into(), EnvSetting::default());
+        let y = serde_yaml_ng::to_string(&meta).unwrap();
+        assert!(y.contains("source: launch"));
+        let back: Meta = serde_yaml_ng::from_str(&y).unwrap();
+        assert_eq!(back, meta);
+        let unset = &back.middleware_env["FASTDDS_BUILTIN_TRANSPORTS"];
+        assert_eq!((unset.value.as_deref(), unset.source), (None, EnvSource::Shell));
+    }
+
     #[test]
     fn source_origins_round_trip_and_are_optional() {
         let node = NodeInstance {

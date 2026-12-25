@@ -8,6 +8,14 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **The model records the middleware environment it was resolved under**
+  (play_launch #249). New optional `meta.middleware_env`, by variable name
+  (`RMW_IMPLEMENTATION`, `FASTDDS_BUILTIN_TRANSPORTS`): each the value, absent
+  when unset, and its `source`, `shell` or `launch`. A plan may depend on
+  these (a Fast DDS shared-memory transport shares mutexes between
+  processes), so a realizer compares them with its own environment and
+  reports a difference. Schema 7 stays; an older model reads as not
+  recorded. **API:** `Meta::middleware_env`, `EnvSetting`, `EnvSource`.
 - **The model records where a node, an include and an arg were written**
   (nano-ros #7730, rlm #14). `SourceOrigin { file, line, key }` is the
   canonical file (symlinks resolved, as play_launch's `ScopeOrigin.path`;
