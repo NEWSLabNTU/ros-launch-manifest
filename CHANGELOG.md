@@ -6,7 +6,15 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.70 (unreleased)
+## v0.3.70 - 2026-12-26
+
+GRAMMAR_VERSION moves to 0.3.70 and the workspace version to 0.43.0, for the
+API breaks below (new fields on `PosixOverride`, `NodeInstance`, `ScopeInfo`
+and the run metadata; `Trigger::E2eVerdict`). Grammar additions: the
+`e2e_verdict` trigger, `realization.e2e.carrier`, `meta.middleware_env`,
+`measured.discovery`, and the platform file's `overrides.<node>.budgets` and
+`sleep_setup`. rta-check reads format 5 (`facts.tasks[m].releases`), and the
+case format is stable from this version.
 
 - **A platform file may state when an executor's timer sleep starts late**
   (play_launch #336). `overrides.<node>.sleep_setup: <duration>` is the CPU
