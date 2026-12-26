@@ -8,6 +8,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.71 (unreleased)
 
+- **Guarantees ledger: P2b's run-time pointer names both boards.** v0.3.70
+  pointed at `report_sched_tasks_above_transport`, which nano-ros defines in
+  two boards (FreeRTOS and Zephyr), so nano-ros's guarantees page refused it
+  as ambiguous. It is now two pointers, one per board.
+
 - **A run's arrivals along a route keep the propagated ones** (rlm #140).
   **Proof only; no checker or format change.** `Check/RouteArrivals.lean`:
   a task whose releases keep a period, a jitter and a least distance, and
