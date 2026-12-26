@@ -6,6 +6,25 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.71 (unreleased)
+
+- **A run's arrivals along a route keep the propagated ones** (rlm #140).
+  **Proof only; no checker or format change.** `Check/RouteArrivals.lean`:
+  a task whose releases keep a period, a jitter and a least distance, and
+  whose job emits each message between a best case after its release and a
+  checked bound, releases a downstream callback whose releases keep the same
+  period. The jitter grows by the spread of response and delivery,
+  `(R + dmax) - (best + dmin)`, and the least distance shrinks by the same
+  spread (`meets_downstream`, `meets_of_bound`). From a bound counted from
+  the nominal release, the jitter is that spread alone. A job that emits
+  nothing costs nothing: downstream job k may be released by any upstream
+  job, as long as they stay in order. For a route whose streams feed forward,
+  arrivals that pass `Streams.check` are kept by every stream of the run
+  (`meets_of_check`). So a timer's proved releases give its subscriber
+  proved releases, which is what lets a message-released callback be stated
+  `releases: "proved"`. Not proved: a cycle (a subscriber more urgent than
+  its publisher on one core), and a job that emits several messages.
+
 ## v0.3.70 - 2026-12-26
 
 GRAMMAR_VERSION moves to 0.3.70 and the workspace version to 0.43.0, for the

@@ -342,7 +342,13 @@ status = "planned"
 id = "P4d"
 title = "Rates and arrival curves of derived topics"
 [property.lean]
-status = "planned"
+status = "partial"
+note = "Proved for a route whose streams feed forward, with no cycle: a stream whose releases keep a period, a jitter and a least distance, and whose job emits each message between a best case after its release and a checked bound, releases a downstream callback whose releases keep the same period, with the jitter grown by the spread of response and delivery and the least distance shrunk by it (from a bound counted from the nominal release, the jitter is that spread alone). A job that emits nothing costs nothing. So a timer's proved releases give its subscriber proved releases, and arrivals that pass the propagation check are kept by every stream of such a route. Not proved for a cycle, where a stream's worst case depends on a stream downstream of it (a subscriber more urgent than its publisher on one core); nor for a job that emits several messages."
+evidence = [
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.meets_downstream" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.meets_of_bound" },
+  { repo = "rlm", kind = "lean-decl", ref = "RlmProofs.Check.meets_of_check" },
+]
 [property.static]
 status = "partial"
 note = "Rates are derived and checked along the graph; arrival curves beyond period and jitter are not."

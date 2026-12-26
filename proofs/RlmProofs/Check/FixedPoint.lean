@@ -15,8 +15,8 @@ and tests `f x ≤ x`, once.
 `f` must be monotone, and the bottom must be below `x`; both are premises.
 
 **Not proved here:** that the least fixed point of a propagation map bounds
-what happens in a run. That is a theorem about traces, still to come. Until
-then a passing check is a statement about the equations only.
+what happens in a run. For arrival propagation along a route without a cycle
+that is `RouteArrivals.lean`; for a cycle it is still to come.
 -/
 
 namespace RlmProofs.Check

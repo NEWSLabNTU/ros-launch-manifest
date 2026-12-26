@@ -27,6 +27,7 @@ as predicates over σ.
 | `RlmProofs/Compose/Silence.lean` | the counterexample: two hops that each meet a `max_outage` on their own, and a chain whose end never takes anything |
 | `RlmProofs/Check/FixedPoint.lean` | the post-fixed-point check: `f x ≤ x` bounds the least fixed point and shows there is one |
 | `RlmProofs/Check/Arrivals.lean` | the arrival propagation map, its monotonicity and its check; a cycle that passes and one that never does |
+| `RlmProofs/Check/RouteArrivals.lean` | a run's arrivals along a route without a cycle meet the propagated ones: one hop from a checked bound, and every stream of a route whose arrivals pass the check (rlm #140) |
 | `RlmProofs/Check/Chain.lean` | checks of a claimed end-to-end bound: one route, all routes, the first output when some routes lose the change |
 | `RlmProofs/Check/Joins.lean` | the same where routes meet: two instants per point, the first output that reflects the change and the last that may not |
 | `RlmProofs/Compose/Order.lean` | when a cache keeps the change: one route feeds it, and each path and hop keeps the order |

@@ -20,8 +20,9 @@ cyclic.
 * The period is not part of the iteration: propagation never changes it.
   Here it only bounds the minimum distance.
 
-**Not proved here:** that the arrivals of a run satisfy these equations. See
-`FixedPoint.lean`.
+That the arrivals of a run meet arrivals that pass the check is proved in
+`RouteArrivals.lean` for streams that feed forward (rlm #140); for a cycle it
+is not proved.
 -/
 
 namespace RlmProofs.Check
