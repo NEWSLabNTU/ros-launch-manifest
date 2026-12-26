@@ -1,9 +1,11 @@
 # The `rta-check` case format (draft)
 
-**Status: draft of version 1.** Reviewed by nano-ros's rlm maintainer;
-waiting on the `Check.answer` Rust port's review (it and #6657's export read
-this format, as does play_launch #34). `lake exe rta-check` (`RtaCheck.lean`)
-reads it.
+**Status: stable from v0.3.70, format 5.** A released format number never
+changes meaning. New facts get a new number, and an older number stays
+decodable unless the CHANGELOG says it is refused (since v0.3.70, formats 1
+to 4 naming `releases` are refused). `lake exe rta-check` (`RtaCheck.lean`)
+reads it. It covers response-time claims on one core. Certificates for chain
+or hazard bounds are a different format, which does not exist yet (rlm #30).
 
 `rta-check` checks response-time claims with `RlmProofs.Check.answer` and
 `answerAll` (`Check/Response.lean`). It adds no logic of its own: it decodes a

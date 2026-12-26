@@ -8,6 +8,12 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **The `rta-check` case format is stable from this version, at format 5.**
+  A released format number never changes meaning; new facts get a new number.
+  nano-ros builds will run the checker on their response-time claims, and
+  this is the version they pin. Certificates for chain bounds are not covered:
+  that checker (rlm #30) is still open.
+
 - **`max_outage` detects a loss only where the node evaluates it.**
   `consequence::detection_ms(Loss, ..)` read `max_outage` under every
   `fault_reaction.mechanism`; it is now gated as `omission` is, counting only
