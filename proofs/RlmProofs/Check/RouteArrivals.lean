@@ -174,6 +174,31 @@ theorem meets_of_bound {n : Nat} {r : CoreRun n} {i : Fin n} {T best R dmin dmax
     (fun k => (o.of_bounds hA.releases k).2.2) hσ hbest (fun k => hemit k _ (hbound (σ k)))
     hdmin hdmax hB hfifo
 
+/-! ## A poll as a delivery -/
+
+/-- **A poll sees an arrival within one period and its jitter.** Polls are
+released on a grid of period `P` from `o`, each at most `Jp` late. A message
+that arrives at `t`, not before the grid starts, is seen by a poll released
+at or after `t` and before `t + P + Jp`. So a callback that a poll releases is
+a hop of `meets_downstream` whose delivery takes `d ∈ [0, P + Jp + Rp]`, `Rp`
+being the poll's own response up to the release: polling needs no term of
+its own. Where `P + Jp + Rp` reaches the input's least distance, two arrivals
+can be released by one poll, which is a burst. -/
+theorem poll_within {P Jp o t : Nat} {poll : Nat → Nat} (hP : 0 < P)
+    (hlo : ∀ i, o + i * P ≤ poll i) (hhi : ∀ i, poll i ≤ o + i * P + Jp) (ht : o ≤ t) :
+    ∃ i, t ≤ poll i ∧ poll i < t + P + Jp := by
+  refine ⟨(t - o + P - 1) / P, ?_, ?_⟩
+  · have h1 := hlo ((t - o + P - 1) / P)
+    have h2 : t - o ≤ (t - o + P - 1) / P * P := by
+      have := Nat.div_add_mod (t - o + P - 1) P
+      have := Nat.mod_lt (t - o + P - 1) hP
+      have hc : (t - o + P - 1) / P * P = P * ((t - o + P - 1) / P) := Nat.mul_comm _ _
+      omega
+    omega
+  · have h1 := hhi ((t - o + P - 1) / P)
+    have h2 : (t - o + P - 1) / P * P ≤ t - o + P - 1 := Nat.div_mul_le_self _ _
+    omega
+
 /-! ## A route -/
 
 /-- What a run of a system of streams gives each stream: its nominal and

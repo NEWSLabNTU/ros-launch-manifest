@@ -8,6 +8,15 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.72 (unreleased)
 
+- **A polled input is a hop, not a new term** (`Check.poll_within`, nano-ros
+  scheduling capabilities). A poll on a grid of period P, each release at
+  most its jitter late, sees an arrival within `P + jitter`. So a callback
+  a poll releases is a hop of `meets_downstream` whose delivery takes
+  between 0 and `P + jitter + the poll's response`: its releases keep the
+  input's period, with that much more jitter. Where that reaches the input's
+  least distance, one poll can release two arrivals, which is a burst.
+  Proof only.
+
 - **`realization.nodes.<node>.arrival_ceiling` in the platform file**
   (nano-ros #7859). Whether a node monitors or enforces an input's declared
   `arrival_curve` is how a target runs it, so it lives beside
