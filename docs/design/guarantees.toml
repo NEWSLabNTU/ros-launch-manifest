@@ -656,7 +656,7 @@ status = "planned"
 
 [[property]]
 id = "P15"
-title = "Partitioned multi-core"
+title = "Multi-core: partitioned, then clustered, affinity and global EDF under a dispatch-lag premise"
 [property.lean]
 status = "planned"
 [property.static]

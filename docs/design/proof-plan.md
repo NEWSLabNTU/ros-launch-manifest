@@ -155,7 +155,7 @@ added here or removed from here also needs its ledger entry added or removed.
 | P12 | Startup and discovery transients (`discovery.allowance`, `created`) | 4.3 | T | M | M |
 | P13 | Liveness: best-effort levels are not starved | per-core utilisation < 1, or a stated starvation policy | T | M | M |
 | P14 | Composition across images: assume-guarantee over links | Benveniste et al. 2018 (contracts for system design) | T (+C per link) | M | M |
-| P15 | Partitioned multi-core | partitioned FP with MSRP/MrsP; Kloda et al. 2018 | C+T | L | H |
+| P15 | Multi-core: partitioned, then clustered and affinity-mask fixed priority and global EDF under a dispatch-lag premise | partitioned FP with MSRP/MrsP; Kloda et al. 2018; Bertogna and Cirinei 2007; Gujarati, Cerqueira and Brandenburg 2013 | C+T | L | H |
 | P16 | Plan conformance: the image realises the plan | translation validation | C | S (configuration) / L (kernel) | M |
 | P17 | Determinism of the analysis | Lean functions are pure | — | S | L |
 | P18 | = C4, fact monotonicity | monotone frameworks | T | M | L |
@@ -176,7 +176,7 @@ added here or removed from here also needs its ledger entry added or removed.
 | Arrival propagation | The post-fixed-point check of section 1. One theorem: the propagation map is monotone. Divergence is Unbounded, naming the cycle. | engineering (M) |
 | Publish age (K38) | Theorem 6 restated with `source_latency` origins; `sync:` takes the worst causal input. | engineering (S) |
 | Best-case response times (R⁻ = 0 today) | R⁻ is at least the path's BCET, stated as a fact. This is trivially sound. Exact best-case analysis comes later. | engineering (S) |
-| Multi-core | Partitioned only, as P1 per core plus cross-core locks. Global scheduling stays Unanalysable. | L |
+| Multi-core | **Partitioned is proved and is the guaranteed path**: P1 per core plus cross-core locks, exact on every platform once each thread is pinned. Then, in this order: clustered fixed priority (global is one cluster of all CPUs; Bertogna and Cirinei, #151), per-thread affinity masks (what Linux push/pull implements; Gujarati, Cerqueira and Brandenburg 2013), and global EDF for reservations (#146, #148, #152). These are proved under a stated **dispatch-lag** premise in place of an ideal scheduler: the m most urgent ready threads allowed on a cluster run, except within Δ after a scheduling event on it. Δ = 0 is the ideal case, which no kernel meets across CPUs. Δ is a platform fact: argued from the kernel's IPI path on an RTOS SMP scheduler, measured on Linux. A bound is guaranteed only where Δ is argued, and Certified with Δ listed as a premise where it is measured. Semi-partitioned scheduling is not planned. (User decision 2026-12-26.) | L |
 | RTOS network transport | Transport stays a fact (measured or configured). Proofs only for configured classes (CAN, TSN, serial frame time), each a link with a service curve. | fact, not theorem |
 
 ## 6. Decisions (2026-12-19)
@@ -261,7 +261,7 @@ Ordered by assurance per effort. Each has an issue.
 | M7 | Resource sufficiency (P3) with backlog certificates; `lossless` | M | #34 |
 | M8 | Mode-change transients (P1b), overload and budgets (P7), weakly-hard via TWCA (P1c) | M–L each | #35 |
 | M9 | Outage and availability composition (P5a, P5b), after decision 2's key exists | M | #36 |
-| M10 | Partitioned multi-core (P15); assume-guarantee across images (P14) | L | #37 |
+| M10 | Multi-core (P15): partitioned (P1 per core), then clustered fixed priority with the dispatch-lag premise (#151), then affinity masks, then the reservation set (#146, #148, #152); assume-guarantee across images (P14) | L | #37 |
 
 ## 9. Citations
 

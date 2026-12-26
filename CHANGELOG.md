@@ -8,6 +8,16 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.72 (unreleased)
 
+- **Proof plan: multi-core beyond partitioned** (user decision, rlm #151).
+  `proof-plan.md` section 5 no longer says global scheduling stays
+  unanalysable. Partitioned stays the guaranteed path. Clustered fixed
+  priority (global is one cluster), per-thread affinity masks and global EDF
+  for reservations are to be proved under a stated dispatch-lag premise Δ,
+  in that order after the cross-core certificate (#30). A bound is
+  guaranteed only where Δ is argued from the kernel, and Certified with Δ
+  listed where it is measured. Semi-partitioned is not planned. M10 and P15
+  say the same. Docs only.
+
 - **New rule `ceiling-caller-untimed`** (warning). A server whose platform
   file enforces its arrival curve (`arrival_ceiling: { enforce: drop |
   defer }`) gives a dropped request no reply, so its client's call ends only
