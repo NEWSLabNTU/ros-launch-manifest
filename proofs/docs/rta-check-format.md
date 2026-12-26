@@ -1,4 +1,4 @@
-# The `rta-check` case format (draft)
+# The `rta-check` case format
 
 **Status: stable from v0.3.70, format 5.** A released format number never
 changes meaning. New facts get a new number, and an older number stays
