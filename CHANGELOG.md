@@ -8,6 +8,17 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.72 (unreleased)
 
+- **The model carries an execution figure per path** (rlm #153, play_launch
+  #291). `execution.path_exec_ms: { "<node FQN>/<path>": <ms> }`: the
+  longest CPU time of the callback the path runs in, the executor's work
+  around it included. The resolver fills it from the platform file's
+  `overrides.<node>.budgets` (v0.3.70), and from the node's `budget` for a
+  path with no entry, so a reader needs no fallback rule. A run-time check
+  can then compare each callback with its own figure, not its node's
+  longest. Optional: no schema bump, and an older model still reads.
+  **API:** `Execution::path_exec_ms` (struct literals need it or
+  `..Default::default()`).
+
 - **Proof plan: multi-core beyond partitioned** (user decision, rlm #151).
   `proof-plan.md` section 5 no longer says global scheduling stays
   unanalysable. Partitioned stays the guaranteed path. Clustered fixed

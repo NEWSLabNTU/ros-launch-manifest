@@ -2899,6 +2899,18 @@ pub struct Execution {
     /// else in the model.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<String, String>,
+    /// `"<node FQN>/<path>"` → the longest CPU time, in ms, of the callback
+    /// the path runs in, the executor's work around it included (since
+    /// v0.3.72, rlm #153). The resolver fills it from the platform file's
+    /// `overrides.<node>.budgets`, and for a path with no entry there from
+    /// the node's `budget`, so a reader needs no fallback rule. A path that
+    /// is absent has no stated figure, which says nothing about its cost.
+    /// For one target, like everything in this layer. A run-time check
+    /// compares each callback with its own path's figure instead of its
+    /// node's longest; `SCHED_DEADLINE` keeps the task's `budget`. Optional,
+    /// so an older model still reads, and an older reader ignores it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub path_exec_ms: BTreeMap<String, f64>,
     /// R1-M2 — transport/session declarations (network identity + the
     /// (rmw, locator, domain) session tuple). Folds multi-domain
     /// routing: a node binds a transport by `id`, each transport is one
@@ -2983,6 +2995,7 @@ impl Execution {
         self.deploy.is_empty()
             && self.tasks.is_empty()
             && self.bindings.is_empty()
+            && self.path_exec_ms.is_empty()
             && self.transports.is_empty()
             && self.bridges.is_empty()
     }
@@ -3051,6 +3064,20 @@ mod order_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// rlm #153: a per-path execution figure round-trips, and a model
+    /// without one still reads.
+    #[test]
+    fn path_exec_ms_round_trips_and_is_optional() {
+        let src = "meta:\n  version: 7\nstructure: {}\nexecution:\n  path_exec_ms:\n    /safety/brake_controller/brake: 3.256\n    /safety/brake_controller/emergency_stop: 0.137\n";
+        let m = SystemModel::from_yaml_str(src).unwrap();
+        assert_eq!(m.execution.path_exec_ms["/safety/brake_controller/emergency_stop"], 0.137);
+        assert!(!m.execution.is_empty());
+        let back = SystemModel::from_yaml_str(&m.to_yaml_string().unwrap()).unwrap();
+        assert_eq!(back.execution.path_exec_ms, m.execution.path_exec_ms);
+        let old = SystemModel::from_yaml_str("meta:\n  version: 7\nstructure: {}\n").unwrap();
+        assert!(old.execution.path_exec_ms.is_empty());
+    }
     use super::*;
 
     /// play_launch #99: a link's ε rides on the model, and a link without
