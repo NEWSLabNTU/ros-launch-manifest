@@ -8,6 +8,17 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.70 (unreleased)
 
+- **A platform file may state when an executor's timer sleep starts late**
+  (play_launch #336). `overrides.<node>.sleep_setup: <duration>` is the CPU
+  time the node's executor spends from reading the clock to starting its
+  sleep. An executor that sleeps for a length (`rcl_wait`'s timeout) makes a
+  timer fire late by that time plus any more urgent work in between, which
+  a consumer charges as release jitter on the node's timers. `0us` states an
+  executor that sleeps until a point in time; absent means not stated. Per
+  node, since the setup grows with what the executor holds. **API:**
+  `PosixOverride::sleep_setup` (struct literals need it or
+  `..Default::default()`).
+
 - **The `rta-check` case format is stable from this version, at format 5.**
   A released format number never changes meaning; new facts get a new number.
   nano-ros builds will run the checker on their response-time claims, and

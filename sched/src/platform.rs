@@ -211,6 +211,21 @@ pub struct PosixOverride {
     /// only it holds the contract.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub budgets: BTreeMap<String, ros_launch_manifest_types::duration::Duration>,
+    /// The CPU time the node's executor spends from reading the clock to
+    /// starting its sleep (since v0.3.70, play_launch #336). An executor
+    /// that sleeps for a LENGTH (`rcl_wait`'s timeout) computes that length
+    /// from a clock read, so anything that runs in between, its own setup
+    /// and any more urgent work, makes a timer fire late by as much. A
+    /// consumer charges it as release jitter on the node's timers: the
+    /// least `w` with `w = sleep_setup + more urgent work in w`. `0us`
+    /// states an executor that sleeps until a point in time, which has no
+    /// such gap. Absent: not stated, and the consumer names it missing.
+    /// Per node, not per host: the setup walks the wait set, so it grows
+    /// with what the executor holds (the reason `overheads.pass_chores`
+    /// was deprecated). Nodes that share one executor state the same
+    /// number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_setup: Option<ros_launch_manifest_types::duration::Duration>,
 }
 
 impl PosixOverride {
@@ -975,6 +990,23 @@ overrides:
         let e = override_err("    budgets: { tick: 0us }\n");
         assert!(e.contains("budgets.tick"), "{e}");
         let e = override_err("    budgets: { tick: 8 }\n");
+        assert!(!e.is_empty());
+    }
+
+    /// play_launch #336: the executor's clock-read-to-sleep time, where zero
+    /// is a real answer (an executor that sleeps until a point in time).
+    #[test]
+    fn sleep_setup_is_per_node_and_zero_is_an_answer() {
+        let src = "target: posix\npriority_assignment: chain_aware\noverrides:\n  a: { sleep_setup: 40us }\n  b: { sleep_setup: 0us }\n";
+        let file = parse_platform_file_yaml(src).unwrap();
+        let get = |n: &str| match file.overrides.get(n).unwrap() {
+            PlatformOverrideEntry::Posix(ov) => ov.sleep_setup.map(|d| d.as_micros()),
+            _ => panic!("posix override"),
+        };
+        assert_eq!(get("a"), Some(40));
+        assert_eq!(get("b"), Some(0));
+        assert_eq!(PosixOverride::default().sleep_setup, None);
+        let e = override_err("    sleep_setup: 40\n");
         assert!(!e.is_empty());
     }
 

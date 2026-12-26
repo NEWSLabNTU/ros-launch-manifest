@@ -279,6 +279,16 @@ a contract does not say which target's file it belongs in.
   `budget: 0us` is rejected: absent and zero are different answers, and a
   declared zero would silently mean "free".
 
+  `sleep_setup` (since v0.3.70) is the CPU time the node's executor spends
+  from reading the clock to starting its sleep. An executor that sleeps for
+  a length computes it from that clock read, so its own setup and any more
+  urgent work in between make a timer fire late by as much. A consumer
+  charges it as release jitter on the node's timers: the least `w` with
+  `w = sleep_setup + more urgent work in w`. Here zero is an answer: `0us`
+  is an executor that sleeps until a point in time. Absent means not
+  stated. It is stated per node, because the setup grows with what the
+  executor holds; nodes sharing one executor state the same number.
+
 - **`reservations`** (`ReservationMode`, top level beside `priority_assignment:`):
   `off` (default) or `required`. Deliberately not inside `resources:` —
   that holds facts about the machine, and whether to reserve is a policy
