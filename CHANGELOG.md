@@ -8,6 +8,13 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.72 (unreleased)
 
+- **New rule `ceiling-caller-untimed`** (warning). A server whose platform
+  file enforces its arrival curve (`arrival_ceiling: { enforce: drop |
+  defer }`) gives a dropped request no reply, so its client's call ends only
+  at the client's own `timeout`. A client of it in the same contract that
+  states no `timeout` would wait forever, and is reported. Run after
+  `apply_realization`, which is what fills the server's ceiling.
+
 - **A polled input is a hop, not a new term** (`Check.poll_within`, nano-ros
   scheduling capabilities). A poll on a grid of period P, each release at
   most its jitter late, sees an arrival within `P + jitter`. So a callback

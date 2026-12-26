@@ -2653,8 +2653,9 @@ fn test_registry_has_no_placeholder_rules() {
     // with the five visibility rules: `export-violated`,
     // `external-not-exported`, `visibility-and-exports`, `closure-unknown`
     // and `export-unused` (K55). 45 with `reads-selects-unknown` (K56). 46
-    // since v0.3.70: `e2e-verdict-unprotected` (nano-ros #7776).
-    assert_eq!(ids.len(), 46, "registered rules: {ids:?}");
+    // since v0.3.70: `e2e-verdict-unprotected` (nano-ros #7776). 47 since
+    // v0.3.72: `ceiling-caller-untimed`.
+    assert_eq!(ids.len(), 47, "registered rules: {ids:?}");
     let mut sorted = ids.clone();
     sorted.sort();
     sorted.dedup();
@@ -2741,4 +2742,42 @@ topics:
             && e.contains("migrate"),
         "{e}"
     );
+}
+
+/// v0.3.72: a server held to its arrival curve by dropping or deferring
+/// gives a dropped request no reply, so a client with no `timeout` would wait
+/// forever. A monitored server, or a client with a timeout, is fine.
+#[test]
+fn ceiling_caller_untimed_reports_a_client_that_can_wait_forever() {
+    let yaml = r#"
+version: 1
+nodes:
+  s:
+    srv:
+      mode: { arrival_curve: { min_interarrival: 10ms } }
+      calm: { arrival_curve: { min_interarrival: 10ms } }
+  c:
+    cli:
+      mode: {}
+      calm: {}
+  t:
+    cli:
+      mode: { timeout: 50ms, on_timeout: { enters: safe } }
+services:
+  mode: { type: T, server: [s/mode], client: [c/mode, t/mode] }
+  calm: { type: T, server: [s/calm], client: [c/calm] }
+"#;
+    let mut m = parse_manifest_str(yaml).unwrap();
+    let r = ros_launch_manifest_types::parse::parse_realization_str(
+        "nodes:\n  s:\n    arrival_ceiling:\n      srv.mode: { enforce: drop }\n      srv.calm: monitor\n",
+    )
+    .unwrap();
+    m.apply_realization(&r, &|_| None);
+    let at: Vec<String> = run_checks(&m)
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule_id == "ceiling-caller-untimed")
+        .map(|d| d.path.clone())
+        .collect();
+    assert_eq!(at, vec!["nodes.c.cli.mode".to_string()], "{at:?}");
 }

@@ -56,6 +56,7 @@ mod reads;
 mod scope_budget;
 mod service_type;
 mod service_wiring;
+mod ceiling_callers;
 mod state_consistency;
 mod sync_feasibility;
 mod transmission;
@@ -83,6 +84,7 @@ pub fn default_rules() -> Vec<Box<dyn ValidationRule>> {
         Box::new(causal_dag::CausalDagRule),
         Box::new(loop_ends::LoopEndsRule),
         Box::new(service_wiring::ServiceWiringRule),
+        Box::new(ceiling_callers::CeilingCallersRule),
         Box::new(service_type::ServiceTypeRule),
         Box::new(dangling_entity::DanglingEntityRule),
         Box::new(satisfiability::SatisfiabilityRule),
