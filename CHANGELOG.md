@@ -6,7 +6,11 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
-## v0.3.71 (unreleased)
+## v0.3.71 - 2026-12-26
+
+GRAMMAR_VERSION moves to 0.3.71 and the workspace version to 0.43.1. No
+grammar, checker, format or API change: a guarantees ledger fix that
+nano-ros's guarantees page needs, and a proof.
 
 - **Guarantees ledger: P2b's run-time pointer names both boards.** v0.3.70
   pointed at `report_sched_tasks_above_transport`, which nano-ros defines in
