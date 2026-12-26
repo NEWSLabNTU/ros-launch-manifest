@@ -241,8 +241,8 @@ evidence = [
 status = "partial"
 note = "At boot, nano-ros's FreeRTOS and Zephyr images report every sched task whose priority meets or passes the transport band, naming both numbers. It is a report, not a refusal, since a task may preempt transport on purpose. Nothing watches the bands after boot."
 evidence = [
-  { repo = "nano-ros", kind = "symbol", ref = "nros-board-freertos::report_sched_tasks_above_transport" },
-  { repo = "nano-ros", kind = "symbol", ref = "nros-board-zephyr::report_sched_tasks_above_transport" },
+  { repo = "nano-ros", kind = "symbol", ref = "entry::report_sched_tasks_above_transport" },
+  { repo = "nano-ros", kind = "symbol", ref = "entry_sched_tasks::report_sched_tasks_above_transport" },
 ]
 [property.monitor]
 status = "planned"
