@@ -971,6 +971,13 @@ pub struct InterruptSource {
     pub name: String,
     pub handler: Term,
     pub min_interarrival: Term,
+    /// How the image holds this source to its stated rate (since v0.3.72):
+    /// `monitor` counts its arrivals at run time against the rate;
+    /// `{ enforce: defer }` throttles, holding the line until the rate
+    /// allows; `{ enforce: drop }` coalesces or drops beyond the rate,
+    /// counted. Absent: the stated rate is not checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<crate::types::ArrivalCeiling>,
 }
 
 /// The level interfering work runs at: `all` (above every level), `own`
@@ -1776,6 +1783,45 @@ mod tests {
         assert!(e.contains("states `run`"), "{e}");
     }
 
+    /// `interrupts[].ceiling` (v0.3.72): the three forms of an arrival
+    /// ceiling, absent when unstated, and a bad value refused.
+    #[test]
+    fn an_interrupt_states_its_ceiling() {
+        use crate::types::{ArrivalCeiling, BeyondCurve};
+        let row = |ceiling: Option<serde_json::Value>| {
+            let mut r = serde_json::json!({ "name": "a",
+                "handler": { "max": "1us", "source": "stated", "run": "r" },
+                "min_interarrival": { "min": "1ms", "source": "stated", "run": "r" } });
+            if let Some(c) = ceiling {
+                r["ceiling"] = c;
+            }
+            serde_json::from_value::<HostTerms>(serde_json::json!({ "interrupts": [r] }))
+                .map(|h| h.interrupts[0].ceiling)
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(row(None).unwrap(), None);
+        assert_eq!(
+            row(Some("monitor".into())).unwrap(),
+            Some(ArrivalCeiling::Monitor)
+        );
+        assert_eq!(
+            row(Some(serde_json::json!({ "enforce": "defer" }))).unwrap(),
+            Some(ArrivalCeiling::Enforce(BeyondCurve::Defer))
+        );
+        assert_eq!(
+            row(Some(serde_json::json!({ "enforce": "drop" }))).unwrap(),
+            Some(ArrivalCeiling::Enforce(BeyondCurve::Drop))
+        );
+        for bad in [
+            serde_json::json!("throttle"),
+            serde_json::json!({ "enforce": "queue" }),
+            serde_json::json!({ "enforce": "drop", "depth": 3 }),
+            serde_json::json!(3),
+        ] {
+            assert!(row(Some(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn interrupt_names_are_unique() {
         let row =
@@ -1866,7 +1912,8 @@ mod tests {
         let h = terms(json!({
             "kernel_release_latency": term, "kernel_blocking": term, "interrupts_off_max": term,
             "middleware_locks": term,
-            "interrupts": [{ "name": "a", "handler": term, "min_interarrival": sp }],
+            "interrupts": [{ "name": "a", "handler": term, "min_interarrival": sp,
+                             "ceiling": "monitor" }],
             "middleware_threads": { "cost": term, "min_interarrival": sp, "jitter": term, "above": "all" },
             "parameter_services": { "cost": term, "window": sp, "above": "own" },
             "overheads": Value::Object(ovh),

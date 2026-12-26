@@ -6,6 +6,47 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 `v0.1.37` are lightweight and their notes are their commit messages
 (`git show v0.1.36`).
 
+## v0.3.72 (unreleased)
+
+- **`realization.nodes.<node>.arrival_ceiling` in the platform file**
+  (nano-ros #7859). Whether a node monitors or enforces an input's declared
+  `arrival_curve` is how a target runs it, so it lives beside
+  `reservations`:
+  `arrival_ceiling: { <sub|srv>.<endpoint>: monitor | { enforce: defer | drop } }`.
+  - `monitor`: the node counts arrivals per window against the curve and
+    reports and reacts. Its releases are not proved by this; it is a
+    monitored rate.
+  - `{ enforce: defer }`: a message beyond the curve waits, and is counted,
+    so the callback's releases keep the curve, with the enforcing mechanism
+    as the premise. A deferred message waits at most q/ρ behind a token
+    bucket of rate ρ, or q·m behind a `min_interarrival` m, where q is the
+    deferral queue's depth (the subscription's QoS depth); the wait adds to
+    the input's latency. An arrival that finds the queue full is dropped
+    and counted: that is loss, against `max_outage`. So `defer` is lossless
+    only where the input's own arrival curve is known to fit.
+  - `{ enforce: drop }`: beyond the curve, the arrival is dropped and
+    counted (loss, against `max_outage`).
+
+  `Manifest::apply_realization` folds an entry into the endpoint's new
+  `arrival_ceiling` field, and reports as `Unusable` an entry for an
+  endpoint with no `arrival_curve`, an undeclared endpoint, a kind other
+  than `sub`/`srv`, and an enforced one (`defer` or `drop`) on a subscriber
+  of a `lossless: true` topic declared in the same contract. Written in a
+  contract, `arrival_ceiling` is refused with a pointer to the platform
+  file. **API:** `NodeRealization`, `EndpointProps` and `SrvEndpointProps`
+  gain an `arrival_ceiling` field, so a struct literal of any of them needs
+  it or `..Default::default()`; new `ArrivalCeiling` and `BeyondCurve`
+  enums.
+
+  The same mode covers interrupt sources: each row of
+  `measured.<target>.interrupts[]` takes an optional `ceiling` with the
+  same three forms. `monitor`: the image counts the interrupt's arrivals at
+  run time against the row's stated rate. `{ enforce: defer }`: throttling;
+  the line is held until the rate allows. `{ enforce: drop }`: coalescing
+  or dropping beyond the rate, counted. Absent: the stated rate is not
+  checked. **API:** `InterruptSource` gains `ceiling:
+  Option<ArrivalCeiling>`.
+
 ## v0.3.71 - 2026-12-26
 
 GRAMMAR_VERSION moves to 0.3.71 and the workspace version to 0.43.1. No

@@ -1271,6 +1271,7 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
                 "supervise",
                 "deadline_policy",
                 "reservations",
+                "arrival_ceiling",
             ],
         )?;
         let mut nr = NodeRealization::default();
@@ -1357,6 +1358,60 @@ pub fn parse_realization_str(source: &str) -> Result<crate::realization::Realiza
             }
             nr.reservations
                 .insert(ep, ReservationRealization { budget, period });
+        }
+        // Since v0.3.72: how the target holds an input to its arrival curve.
+        let actx = format_path(&nctx, "arrival_ceiling");
+        for (ep, av) in entries(&nv, &nctx, "arrival_ceiling")? {
+            if ep
+                .split_once('.')
+                .is_none_or(|(k, e)| k.is_empty() || e.is_empty())
+            {
+                return Err(field_err(
+                    &actx,
+                    &ep,
+                    "an arrival ceiling is keyed by the input it holds to its arrival curve, \
+                     `sub.<endpoint>` or `srv.<endpoint>`",
+                ));
+            }
+            const ACCEPTED: &str =
+                "an arrival ceiling is `monitor`, `{ enforce: defer }` or `{ enforce: drop }`";
+            let ceiling = match &av {
+                Yaml::String(s) if s == "monitor" => ArrivalCeiling::Monitor,
+                Yaml::Hash(_) => {
+                    let ectx = format_path(&actx, &ep);
+                    only(&av, &ectx, &["enforce"])?;
+                    match yaml_string(&av, "enforce", &ectx)?.as_deref() {
+                        Some("defer") => ArrivalCeiling::Enforce(BeyondCurve::Defer),
+                        Some("drop") => ArrivalCeiling::Enforce(BeyondCurve::Drop),
+                        Some(other) => {
+                            return Err(field_err(
+                                &ectx,
+                                "enforce",
+                                &format!(
+                                    "`{other}` is not what an enforced ceiling does beyond the \
+                                     curve -- accepted: defer, drop"
+                                ),
+                            ));
+                        }
+                        None => {
+                            return Err(field_err(
+                                &ectx,
+                                "enforce",
+                                &format!("required: {ACCEPTED}"),
+                            ));
+                        }
+                    }
+                }
+                Yaml::String(other) => {
+                    return Err(field_err(
+                        &actx,
+                        &ep,
+                        &format!("`{other}` is not an arrival ceiling: {ACCEPTED}"),
+                    ));
+                }
+                other => return Err(type_err(&actx, &ep, ACCEPTED, other)),
+            };
+            nr.arrival_ceiling.insert(ep, ceiling);
         }
         out.nodes.insert(n, nr);
     }
@@ -3570,6 +3625,8 @@ fn parse_endpoint_props(yaml: &Yaml, ctx: &str) -> Result<EndpointProps, ParseEr
         min_interarrival,
         budget,
         budget_period,
+        // Filled from the platform file (`Manifest::apply_realization`).
+        arrival_ceiling: None,
         call: parse_call_mode(yaml, ctx)?,
         timeout: parse_call_timeout(yaml, ctx)?,
         on_timeout: parse_on_timeout(yaml, ctx)?,
@@ -4101,6 +4158,7 @@ fn parse_srv_endpoints(
                     min_interarrival,
                     budget,
                     budget_period,
+                    arrival_ceiling: None,
                     idempotent: if v.is_null() || v.is_badvalue() {
                         None
                     } else {

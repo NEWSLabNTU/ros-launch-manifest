@@ -1722,6 +1722,13 @@ pub struct EndpointProps {
     /// and only meaningful beside, `budget`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_period: Option<crate::duration::Duration>,
+    /// Subscriber only (since v0.3.72): how the target holds this input to
+    /// its [`Self::arrival_curve`] (or `arrival_curve.min_interarrival`).
+    /// Never written in a contract: filled from the platform file's
+    /// `realization.nodes.<n>.arrival_ceiling.sub.<e>` by
+    /// [`crate::Manifest::apply_realization`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrival_ceiling: Option<ArrivalCeiling>,
     /// Client only (since v0.1.69, nano-ros RFC-0108 D8.3): whether the
     /// code waits for the response inside the callback that sends the
     /// request (`blocking`) or sends it and drains the response on a later
@@ -1870,6 +1877,54 @@ pub struct ArrivalCurveDecl {
     pub burst: u32,
 }
 
+/// How a target holds an input to its declared arrival curve (since
+/// v0.3.72): the platform file's
+/// `realization.nodes.<n>.arrival_ceiling.<sub|srv>.<e>`, which
+/// [`crate::Manifest::apply_realization`] folds into
+/// [`EndpointProps::arrival_ceiling`] / [`SrvEndpointProps::arrival_ceiling`].
+/// A realizer's choice, never the contract's.
+///
+/// Also a platform file's `measured.<target>.interrupts[].ceiling`, where it
+/// says how the image holds an interrupt source to its stated rate.
+/// Deserialized from `monitor`, `{ enforce: defer }` or `{ enforce: drop }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArrivalCeiling {
+    /// The node counts arrivals per window against the endpoint's
+    /// `arrival_curve` and reports and reacts. Its releases are not proved
+    /// by this: it is a monitored rate.
+    Monitor,
+    /// Arrivals beyond the curve are deferred or dropped, and counted, so
+    /// the callback's releases keep the curve, with the enforcing mechanism
+    /// as the premise.
+    Enforce(BeyondCurve),
+}
+
+/// What [`ArrivalCeiling::Enforce`] does with an arrival beyond the curve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BeyondCurve {
+    /// The message waits behind the curve: at most q/ρ behind a token
+    /// bucket of rate ρ, or q·m behind a `min_interarrival` m, where q is
+    /// the deferral queue's depth (the subscription's QoS depth). The wait
+    /// adds to the input's latency. An arrival that finds the queue full is
+    /// dropped and counted: that is loss, against `max_outage`. So `defer`
+    /// is lossless only where the input's own arrival curve is known to fit.
+    Defer,
+    /// The arrival is dropped and counted: loss, against `max_outage`.
+    Drop,
+}
+
+impl ArrivalCeiling {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArrivalCeiling::Monitor => "monitor",
+            ArrivalCeiling::Enforce(BeyondCurve::Defer) => "enforce: defer",
+            ArrivalCeiling::Enforce(BeyondCurve::Drop) => "enforce: drop",
+        }
+    }
+}
+
 /// `sub.<ep>.availability` (since v0.3.48): in every window of length
 /// `over`, the time the subscription spends past its `max_outage` is at
 /// most `(1 - min) * over`.
@@ -1943,6 +1998,12 @@ pub struct SrvEndpointProps {
     /// The server period of `budget` (since v0.1.68).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_period: Option<crate::duration::Duration>,
+    /// How the target holds this server's requests to its
+    /// `arrival_curve.min_interarrival` (since v0.3.72). Filled from the
+    /// platform file's `realization.nodes.<n>.arrival_ceiling.srv.<e>` by
+    /// [`crate::Manifest::apply_realization`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arrival_ceiling: Option<ArrivalCeiling>,
     /// A repeated request has the effect of one (since v0.2.5): what licenses
     /// a client's `on_timeout.retry` (`call-retry-not-idempotent`).
     #[serde(skip_serializing_if = "Option::is_none")]

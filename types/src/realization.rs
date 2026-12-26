@@ -21,6 +21,8 @@
 //!         <path>: continue | skip_next | abort
 //!       reservations:               # since v0.3.35
 //!         <sub|srv>.<endpoint>: { budget: <duration>, period: <duration> }
+//!       arrival_ceiling:            # since v0.3.72
+//!         <sub|srv>.<endpoint>: monitor | { enforce: defer | drop }
 //!   event_chains:
 //!     <chain>:
 //!       supervise: { <bound path below the chain>: { ... } }
@@ -36,12 +38,35 @@
 //! with a `deprecated-spelling` warning) is used only where the platform file
 //! states none, and a supervision whose mechanism neither states is reported.
 //! The model is unchanged: its fields are filled from whichever source.
+//!
+//! `arrival_ceiling` (since v0.3.72) is how the node holds an input to its
+//! declared `arrival_curve` (a token bucket, or a `min_interarrival`):
+//!
+//! - `monitor`: the node counts arrivals per window against the curve and
+//!   reports and reacts. Its releases are not proved by this: it is a
+//!   monitored rate.
+//! - `{ enforce: defer }`: a message beyond the curve waits, and is counted,
+//!   so the callback's releases keep the curve, with the enforcing mechanism
+//!   as the premise. A deferred message waits at most q/ρ behind a token
+//!   bucket of rate ρ, or q·m behind a `min_interarrival` m, where q is the
+//!   deferral queue's depth (the subscription's QoS depth); the wait adds to
+//!   the input's latency. An arrival that finds the queue full is dropped and
+//!   counted: that is loss, against `max_outage`. So `defer` is lossless only
+//!   where the input's own arrival curve is known to fit.
+//! - `{ enforce: drop }`: beyond the curve, the arrival is dropped and
+//!   counted (loss, against `max_outage`), so the callback's releases keep
+//!   the curve.
+//!
+//! It is folded into the endpoint's `arrival_ceiling`. An entry is unusable
+//! for an endpoint with no arrival curve (nothing to check against), and an
+//! enforced one for a subscriber of a `lossless: true` topic of the same
+//! manifest, since both `defer` and `drop` may lose a sample.
 
 use crate::{
     duration::Duration,
     types::{
-        DetectMechanism, E2eCarrier, EarlyCheck, Manifest, MissAction, MissSpec, PathDecl,
-        Realized, Resume, SuperviseMechanism, Supervision,
+        ArrivalCeiling, DetectMechanism, E2eCarrier, EarlyCheck, Manifest, MissAction, MissSpec,
+        PathDecl, Realized, Resume, SuperviseMechanism, Supervision,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,6 +111,11 @@ pub struct NodeRealization {
     /// input's callback (since v0.3.35). Not `overrides.<node>.budget`,
     /// which reserves the whole node and has no period.
     pub reservations: BTreeMap<String, ReservationRealization>,
+    /// `sub.<endpoint>` or `srv.<endpoint>` -> how the node holds that
+    /// input to its declared `arrival_curve` (since v0.3.72): monitored, or
+    /// enforced by deferring or dropping what arrives beyond it. Folded into
+    /// the endpoint's `arrival_ceiling`.
+    pub arrival_ceiling: BTreeMap<String, ArrivalCeiling>,
 }
 
 /// `realization.nodes.<node>.reservations.<kind>.<endpoint>`: a budget Q
@@ -153,6 +183,7 @@ impl Realization {
     /// `realization.nodes.<n>.supervise.<path>`,
     /// `realization.nodes.<n>.deadline_policy.<p>`,
     /// `realization.nodes.<n>.reservations.<kind>.<e>`,
+    /// `realization.nodes.<n>.arrival_ceiling.<kind>.<e>`,
     /// `realization.event_chains.<c>.supervise.<path>` and
     /// `realization.event_chains.<c>.deadline_policy`. An entry no
     /// manifest of the launch tree matched is the consumer's to report.
@@ -170,6 +201,9 @@ impl Realization {
             }
             for e in r.reservations.keys() {
                 out.push(format!("realization.nodes.{n}.reservations.{e}"));
+            }
+            for e in r.arrival_ceiling.keys() {
+                out.push(format!("realization.nodes.{n}.arrival_ceiling.{e}"));
             }
         }
         for (c, r) in &self.event_chains {
@@ -431,6 +465,77 @@ impl Manifest {
                     *budget = Some(rr.budget);
                     *period = Some(rr.period);
                 }
+                for (key, ceiling) in &r.arrival_ceiling {
+                    let entry = format!("realization.nodes.{sel}.arrival_ceiling.{key}");
+                    report.matched.insert(entry.clone());
+                    let Some((kind, ep)) = key.split_once('.') else {
+                        continue;
+                    };
+                    let at = format!("nodes.{n}.{kind}.{ep}");
+                    // (the slot, whether a curve is declared)
+                    let slot = match kind {
+                        "sub" => nd.subscribers.get_mut(ep).map(|p| {
+                            let curved = p.arrival_curve.is_some() || p.min_interarrival.is_some();
+                            (&mut p.arrival_ceiling, curved)
+                        }),
+                        "srv" => nd.srv.get_mut(ep).map(|p| {
+                            let curved = p.min_interarrival.is_some();
+                            (&mut p.arrival_ceiling, curved)
+                        }),
+                        _ => {
+                            report.notes.push(RealizationNote::Unusable {
+                                entry,
+                                reason: format!(
+                                    "`{kind}` is not an input: an arrival ceiling holds a \
+                                     subscriber's (`sub.<endpoint>`) or a service server's \
+                                     (`srv.<endpoint>`) arrivals to their curve"
+                                ),
+                            });
+                            continue;
+                        }
+                    };
+                    let Some((slot, curved)) = slot else {
+                        report.notes.push(RealizationNote::Unusable {
+                            entry,
+                            reason: format!("`{at}` is not declared in the contract"),
+                        });
+                        continue;
+                    };
+                    if !curved {
+                        report.notes.push(RealizationNote::Unusable {
+                            entry,
+                            reason: format!(
+                                "`{at}` states no `arrival_curve:`, so there is nothing to \
+                                 monitor or enforce its arrivals against"
+                            ),
+                        });
+                        continue;
+                    }
+                    if let ArrivalCeiling::Enforce(beyond) = ceiling
+                        && kind == "sub"
+                    {
+                        let sref = format!("{n}/{ep}");
+                        let lossless = self.topics.iter().find(|(_, td)| {
+                            td.lossless == Some(true) && td.subscribers.contains(&sref)
+                        });
+                        if let Some((t, _)) = lossless {
+                            report.notes.push(RealizationNote::Unusable {
+                                entry,
+                                reason: format!(
+                                    "`{at}` subscribes `topics.{t}`, which is `lossless: true`, \
+                                     and `enforce: {}` may drop a sample: `drop` beyond the \
+                                     curve, `defer` when the deferral queue is full",
+                                    match beyond {
+                                        crate::types::BeyondCurve::Defer => "defer",
+                                        crate::types::BeyondCurve::Drop => "drop",
+                                    }
+                                ),
+                            });
+                            continue;
+                        }
+                    }
+                    *slot = Some(*ceiling);
+                }
             }
         }
         for (c, r) in &realization.event_chains {
@@ -508,6 +613,7 @@ impl Manifest {
 mod tests {
     use super::*;
     use crate::parse::{parse_manifest_str, parse_realization_str};
+    use crate::types::BeyondCurve;
 
     const CONTRACT: &str = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { fault_reaction: { on: omission, reaction: stop } }\n    paths:\n      stop:\n        trigger: { input: [scan] }\n        output: [cmd]\n        max_latency: { duration: 5ms, supervise: { reaction: stop } }\n        miss: { max: 1, in: 10 }\n";
 
@@ -710,6 +816,120 @@ mod tests {
         .expect_err("no kind")
         .to_string();
         assert!(e.contains("sub.<endpoint>"), "{e}");
+    }
+
+    /// `arrival_ceiling` (v0.3.72): each of the three values is folded into
+    /// its endpoint; an endpoint with no curve, an undeclared one, a kind
+    /// that is not an input, and an enforced ceiling on a lossless topic's
+    /// subscriber are unusable.
+    #[test]
+    fn an_arrival_ceiling_holds_an_input_to_its_curve() {
+        let contract = "version: 1\nnodes:\n  h:\n    sub:\n      scan: { arrival_curve: { rate: 10Hz, burst: 2 } }\n      odom: { arrival_curve: { min_interarrival: 5ms } }\n      cfg: { arrival_curve: { rate: 1Hz, burst: 1 } }\n      bare: {}\n      safe: { arrival_curve: { rate: 10Hz, burst: 1 } }\n      calm: { arrival_curve: { rate: 10Hz, burst: 1 } }\n    srv:\n      mode: { arrival_curve: { min_interarrival: 10ms } }\n  p: { pub: { s: {}, c: {} } }\ntopics:\n  /safe: { type: T, pub: [p/s], sub: [h/safe], lossless: true }\n  /calm: { type: T, pub: [p/c], sub: [h/calm], lossless: true }\n";
+        let platform = "nodes:\n  /ns/h:\n    arrival_ceiling:\n      sub.scan: monitor\n      sub.odom: { enforce: defer }\n      sub.cfg: { enforce: drop }\n      srv.mode: monitor\n      sub.bare: monitor\n      sub.gone: monitor\n      pub.out: monitor\n      sub.safe: { enforce: drop }\n      sub.calm: { enforce: defer }\n";
+        let (m, rep) = realize(contract, platform);
+        let h = &m.nodes["h"];
+        assert_eq!(
+            h.subscribers["scan"].arrival_ceiling,
+            Some(ArrivalCeiling::Monitor)
+        );
+        assert_eq!(
+            h.subscribers["odom"].arrival_ceiling,
+            Some(ArrivalCeiling::Enforce(BeyondCurve::Defer))
+        );
+        assert_eq!(
+            h.subscribers["cfg"].arrival_ceiling,
+            Some(ArrivalCeiling::Enforce(BeyondCurve::Drop))
+        );
+        assert_eq!(h.srv["mode"].arrival_ceiling, Some(ArrivalCeiling::Monitor));
+        for ep in ["bare", "safe", "calm"] {
+            assert_eq!(h.subscribers[ep].arrival_ceiling, None, "{ep}");
+        }
+        let unusable: Vec<(&String, &String)> = rep
+            .notes
+            .iter()
+            .filter_map(|n| match n {
+                RealizationNote::Unusable { entry, reason } => Some((entry, reason)),
+                _ => None,
+            })
+            .collect();
+        let entries: Vec<&str> = unusable.iter().map(|(e, _)| e.as_str()).collect();
+        let pre = "realization.nodes./ns/h.arrival_ceiling.";
+        assert_eq!(
+            entries,
+            ["pub.out", "sub.bare", "sub.calm", "sub.gone", "sub.safe"]
+                .map(|e| format!("{pre}{e}"))
+                .to_vec(),
+            "{:?}",
+            rep.notes
+        );
+        let why = |e: &str| unusable.iter().find(|(k, _)| k.ends_with(e)).unwrap().1;
+        assert!(why("pub.out").contains("not an input"));
+        assert!(why("sub.bare").contains("no `arrival_curve:`"));
+        assert!(why("sub.gone").contains("not declared"));
+        assert!(why("sub.safe").contains("lossless"));
+        assert!(why("sub.calm").contains("enforce: defer"));
+        assert_eq!(rep.notes.len(), 5, "{:?}", rep.notes);
+        let r = parse_realization_str(platform).unwrap();
+        assert!(r.unmatched(&rep.matched).is_empty());
+        // A monitor on a lossless topic's subscriber loses nothing.
+        let (m, rep) = realize(
+            contract,
+            "nodes: { h: { arrival_ceiling: { sub.safe: monitor } } }\n",
+        );
+        assert_eq!(
+            m.nodes["h"].subscribers["safe"].arrival_ceiling,
+            Some(ArrivalCeiling::Monitor)
+        );
+        assert!(rep.notes.is_empty(), "{:?}", rep.notes);
+    }
+
+    /// `arrival_ceiling`'s keys and values are checked when read, and its
+    /// entries are keyed `realization.nodes.<n>.arrival_ceiling.<kind>.<e>`.
+    #[test]
+    fn an_arrival_ceiling_is_checked_when_read() {
+        let r = parse_realization_str(
+            "nodes:\n  h:\n    arrival_ceiling:\n      sub.a: monitor\n      sub.b: { enforce: defer }\n      srv.c: { enforce: drop }\n",
+        )
+        .unwrap();
+        let ac = &r.nodes["h"].arrival_ceiling;
+        assert_eq!(ac["sub.a"], ArrivalCeiling::Monitor);
+        assert_eq!(ac["sub.b"], ArrivalCeiling::Enforce(BeyondCurve::Defer));
+        assert_eq!(ac["srv.c"], ArrivalCeiling::Enforce(BeyondCurve::Drop));
+        assert_eq!(
+            r.entries(),
+            vec![
+                "realization.nodes.h.arrival_ceiling.srv.c",
+                "realization.nodes.h.arrival_ceiling.sub.a",
+                "realization.nodes.h.arrival_ceiling.sub.b",
+            ]
+        );
+        for (bad, want) in [
+            ("enforce", "not an arrival ceiling"),
+            ("{ enforce: queue }", "accepted: defer, drop"),
+            ("{}", "required"),
+            ("{ enforce: drop, depth: 3 }", "unknown key"),
+            ("[monitor]", "expected"),
+        ] {
+            let e = parse_realization_str(&format!(
+                "nodes: {{ h: {{ arrival_ceiling: {{ sub.scan: {bad} }} }} }}\n"
+            ))
+            .expect_err(bad)
+            .to_string();
+            assert!(e.contains(want), "{bad}: {e}");
+        }
+        let e = parse_realization_str("nodes: { h: { arrival_ceiling: { scan: monitor } } }\n")
+            .expect_err("no kind")
+            .to_string();
+        assert!(e.contains("sub.<endpoint>"), "{e}");
+        // A contract does not state it: the key is refused there, pointing
+        // at the platform file.
+        for c in [
+            "nodes: { h: { sub: { a: { arrival_ceiling: monitor } } } }\n",
+            "nodes: { h: { srv: { a: { arrival_ceiling: monitor } } } }\n",
+        ] {
+            let e = parse_manifest_str(c).expect_err(c).to_string();
+            assert!(e.contains("realization:"), "{c}: {e}");
+        }
     }
 
     /// An entry for a bound the contract does not supervise, or an `early`

@@ -167,6 +167,8 @@ realization:
         brake: skip_next                       # continue | skip_next | abort
       reservations:                            # since v0.3.35
         sub.scan: { budget: 2ms, period: 100ms }   # sub.<e> | srv.<e>: one input's server
+      arrival_ceiling:                         # since v0.3.72
+        sub.scan: monitor                      # monitor | { enforce: defer | drop }
   event_chains:
     lidar_to_brake:
       supervise: { max_latency: { mechanism: timer } }
@@ -215,6 +217,23 @@ with the same message. A contract wrote these as `fault_reaction.mechanism`,
 `supervise: { mechanism, early, resume }` and `miss.action` before v0.3.34;
 they read with a `deprecated-spelling` warning until v0.3.36 and are
 refused since, and `play_launch migrate` prints the entry to write here.
+
+`arrival_ceiling` (since v0.3.72) is how the node holds one input,
+`sub.<endpoint>` or `srv.<endpoint>`, to its declared `arrival_curve`.
+`monitor`: the node counts arrivals per window against the curve and
+reports and reacts; its releases are not proved by this, it is a monitored
+rate. `{ enforce: defer }`: a message beyond the curve waits, and is
+counted, so the callback's releases keep the curve, with the enforcing
+mechanism as the premise; a deferred message waits at most q/ρ behind a
+token bucket of rate ρ, or q·m behind a `min_interarrival` m, where q is
+the deferral queue's depth (the subscription's QoS depth), and the wait
+adds to the input's latency. An arrival that finds the queue full is
+dropped and counted: that is loss, against `max_outage`, so `defer` is
+lossless only where the input's own arrival curve is known to fit.
+`{ enforce: drop }`: beyond the curve, the arrival is dropped and counted
+(loss, against `max_outage`). It fills the endpoint's `arrival_ceiling`.
+An entry for an endpoint with no `arrival_curve` is unusable, and so is an
+enforced one on a subscriber of a `lossless: true` topic.
 
 `reservations` (since v0.3.35) is the server that runs ONE input's
 callback: a budget Q per period P for `sub.<endpoint>` or

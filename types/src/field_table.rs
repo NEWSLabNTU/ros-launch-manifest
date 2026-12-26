@@ -920,6 +920,11 @@ pub const FIELDS: &[Field] = &[
         Context::Endpoint,
         "Refused since v0.3.36 (deprecated in v0.3.31 with `budget`, play_launch phase 107 A1): `period` beside `budget` in the input's platform-file `reservations` entry. `play_launch migrate` prints the platform-file entry to write.",
     ),
+    removed(
+        "arrival_ceiling",
+        Context::Endpoint,
+        "How the node holds an input to its `arrival_curve` is how a target runs it, so the target's platform file states it, not the contract (since v0.3.72): `realization: { nodes: { <node>: { arrival_ceiling: { sub.<endpoint>: monitor | { enforce: defer | drop } } } } }`. `monitor`: the node counts arrivals per window against the curve and reports and reacts; its releases are not proved by this, it is a monitored rate. `{ enforce: defer }`: a message beyond the curve waits, and is counted, so the callback's releases keep the curve, with the enforcing mechanism as the premise; a deferred message waits at most q/ρ behind a token bucket of rate ρ, or q·m behind a `min_interarrival` m, where q is the deferral queue's depth (the subscription's QoS depth), and the wait adds to the input's latency. An arrival that finds the queue full is dropped and counted: that is loss, against `max_outage`. So `defer` is lossless only where the input's own arrival curve is known to fit. `{ enforce: drop }`: beyond the curve, the arrival is dropped and counted (loss, against `max_outage`). An entry for an endpoint with no `arrival_curve`, or an enforced one for a subscriber of a `lossless: true` topic, is unusable.",
+    ),
     live(
         "call",
         Context::Endpoint,
@@ -1010,6 +1015,11 @@ pub const FIELDS: &[Field] = &[
         "budget_period",
         Context::SrvEndpoint,
         "Refused since v0.3.36 (deprecated in v0.3.31 with `budget`, play_launch phase 107 A1): `period` in the input's platform-file `reservations` entry. `play_launch migrate` prints the platform-file entry to write.",
+    ),
+    removed(
+        "arrival_ceiling",
+        Context::SrvEndpoint,
+        "How the node holds an input to its `arrival_curve` is how a target runs it, so the target's platform file states it, not the contract (since v0.3.72): `realization: { nodes: { <node>: { arrival_ceiling: { srv.<endpoint>: monitor | { enforce: defer | drop } } } } }`. `monitor`: the node counts arrivals per window against the curve and reports and reacts; its releases are not proved by this, it is a monitored rate. `{ enforce: defer }`: a message beyond the curve waits, and is counted, so the callback's releases keep the curve, with the enforcing mechanism as the premise; a deferred message waits at most q/ρ behind a token bucket of rate ρ, or q·m behind a `min_interarrival` m, where q is the deferral queue's depth (the server's request queue depth), and the wait adds to the input's latency. An arrival that finds the queue full is dropped and counted: that is loss, against `max_outage`. So `defer` is lossless only where the input's own arrival curve is known to fit. `{ enforce: drop }`: beyond the curve, the arrival is dropped and counted (loss, against `max_outage`). An entry for an endpoint with no `arrival_curve`, or an enforced one for a subscriber of a `lossless: true` topic, is unusable.",
     ),
     live(
         "count",
@@ -2710,6 +2720,12 @@ pub const FIELDS: &[Field] = &[
         "M.interrupts.min_interarrival, a spacing.",
     ),
     live(
+        "ceiling",
+        Context::HostInterrupt,
+        Kind::Fact,
+        "How the image holds this interrupt source to its stated rate (since v0.3.72), the same three forms as a node's `realization.nodes.<node>.arrival_ceiling`. `monitor`: the image counts the interrupt's arrivals at run time against the row's stated rate. `{ enforce: defer }`: throttling; the line is held until the rate allows. `{ enforce: drop }`: coalescing or dropping beyond the rate, counted. Absent: the stated rate is not checked.",
+    ),
+    live(
         "cost",
         Context::HostWork,
         Kind::Fact,
@@ -3174,6 +3190,7 @@ pub const SINCE: &[(Context, &str, &str)] = &[
     (Context::TriggerEvent, "e2e_verdict", "0.3.70"),
     (Context::TriggerE2eVerdict, "topics", "0.3.70"),
     (Context::TriggerE2eVerdict, "depth", "0.3.70"),
+    (Context::HostInterrupt, "ceiling", "0.3.72"),
     (Context::ReadsEntry, "ep", "0.3.68"),
     (Context::ReadsEntry, "selects", "0.3.68"),
     (Context::ArrivalCurve, "rate", "0.3.21"),
