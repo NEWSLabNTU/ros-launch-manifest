@@ -72,7 +72,17 @@ use serde::{Deserialize, Serialize};
 ///   same value to a bake. An older model's globals still load, as `Inline`
 ///   heads, which is what they were; a reader older than this one refuses a
 ///   version-7 model by the version rather than failing on `kind: global`.
-pub const SCHEMA_VERSION: u32 = 7;
+/// - **8** (v0.3.72, rlm #154): a model may be PARTIAL (`meta.partial`,
+///   `meta.unresolved_packages`): a resolve that collected every missing
+///   package instead of stopping at the first. A partial model is written as
+///   version 8 and a complete one as version 7, the lowest version that can
+///   express it ([`SystemModel::to_yaml_string`]), so a reader older than
+///   this one refuses a partial model by its version instead of building or
+///   spawning from it, and still reads every complete one.
+pub const SCHEMA_VERSION: u32 = 8;
+
+/// The version a complete model is written as: nothing in it needs 8.
+pub const COMPLETE_SCHEMA_VERSION: u32 = 7;
 
 /// Errors loading or saving a model.
 #[derive(Debug, thiserror::Error)]
@@ -83,6 +93,15 @@ pub enum ModelError {
     UnsupportedVersion { found: u32, supported: u32 },
     /// A model carrying a renamed key under both spellings: which one is
     /// meant is the writer's call, so neither is guessed.
+    /// A model that says it is partial with a version below 8: no writer
+    /// of this crate produces it, and an older reader would take it for a
+    /// complete model.
+    #[error("SystemModel is `partial` but has schema version {found}; a partial model is version 8")]
+    PartialBelowV8 { found: u32 },
+    /// [`SystemModel::ensure_complete`]: the model is partial, so it must not
+    /// be built or spawned.
+    #[error("SystemModel is partial: {} package(s) were not found ({}); install them and resolve again", .packages.len(), .packages.join(", "))]
+    Partial { packages: Vec<String> },
     #[error("SystemModel carries both `{old}` (before schema {schema}) and `{new}`; keep `{new}`")]
     BothSpellings {
         old: &'static str,
@@ -117,6 +136,11 @@ impl SystemModel {
         upgrade_legacy_duration_keys(&mut value);
         upgrade_early_drop(&mut value);
         let mut model: SystemModel = serde_yaml_ng::from_value(value)?;
+        if model.meta.partial && model.meta.version < 8 {
+            return Err(ModelError::PartialBelowV8 {
+                found: model.meta.version,
+            });
+        }
         if model.meta.version > SCHEMA_VERSION {
             return Err(ModelError::UnsupportedVersion {
                 found: model.meta.version,
@@ -157,8 +181,44 @@ impl SystemModel {
     }
 
     /// Canonical YAML form (deterministic: all maps are ordered).
+    ///
+    /// The version written is the lowest that can express the model:
+    /// [`SCHEMA_VERSION`] (8) for a partial model, [`COMPLETE_SCHEMA_VERSION`]
+    /// (7) for a complete one, so a reader older than 8 refuses only what it
+    /// cannot read safely.
     pub fn to_yaml_string(&self) -> Result<String, ModelError> {
-        Ok(serde_yaml_ng::to_string(self)?)
+        // Version 0 is only `Meta::default()`, which no producer writes; it
+        // is written as it is, as before.
+        let version = if self.meta.partial {
+            SCHEMA_VERSION
+        } else if self.meta.version == 0 {
+            0
+        } else {
+            COMPLETE_SCHEMA_VERSION
+        };
+        if version == self.meta.version {
+            return Ok(serde_yaml_ng::to_string(self)?);
+        }
+        let mut out = self.clone();
+        out.meta.version = version;
+        Ok(serde_yaml_ng::to_string(&out)?)
+    }
+
+    /// Refuse a partial model (rlm #154): a consumer that builds or spawns
+    /// from a model calls this first. The error names every package that was
+    /// not found.
+    pub fn ensure_complete(&self) -> Result<(), ModelError> {
+        if self.meta.partial {
+            return Err(ModelError::Partial {
+                packages: self
+                    .meta
+                    .unresolved_packages
+                    .iter()
+                    .map(|p| p.package.clone())
+                    .collect(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -314,6 +374,16 @@ pub struct Meta {
     /// a value = set.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub middleware_env: BTreeMap<String, EnvSetting>,
+    /// The resolve skipped parts of the launch tree because packages were
+    /// not found (since schema 8, rlm #154, play_launch #386): this model
+    /// must not be built or spawned ([`SystemModel::ensure_complete`]).
+    /// Absent or false: complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+    /// Each package the resolve did not find, with every place it was asked
+    /// for, in resolve order. Empty in a complete model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved_packages: Vec<UnresolvedPackage>,
     // The `record` field (a bound `record.json`
     // companion) is retired: the producer only ever wrote `None`, the files it
     // named were never committed, and its sole reader was a round-trip test.
@@ -447,6 +517,37 @@ pub struct Structure {
     /// Action FQN → wiring.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub actions: BTreeMap<String, ServiceWiring>,
+}
+
+/// A package a partial resolve did not find (schema 8, rlm #154).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UnresolvedPackage {
+    pub package: String,
+    /// Each place it was asked for, in resolve order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub referenced_by: Vec<PackageReference>,
+}
+
+/// One reference to an unresolved package.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackageReference {
+    /// The file and line of the reference.
+    pub origin: SourceOrigin,
+    /// The scope key the reference was evaluated in, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// What was not evaluated because of it.
+    pub skipped: Skipped,
+}
+
+/// What a partial resolve left out because a package was not found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Skipped {
+    /// An include whose path depends on it: the subtree was skipped.
+    Include,
+    /// A value that depends on it: a placeholder was left.
+    Value,
 }
 
 /// Where an element of the model was written: the launch file and line of a
@@ -3064,6 +3165,38 @@ mod order_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// rlm #154: a partial model is written as version 8 and refused by
+    /// `ensure_complete`; a complete one is written as 7; a partial model
+    /// below 8 is refused on read.
+    #[test]
+    fn a_partial_model_is_version_8_and_refused_for_building() {
+        let mut m = SystemModel::default();
+        m.meta.version = SCHEMA_VERSION;
+        let complete = m.to_yaml_string().unwrap();
+        assert!(complete.contains("version: 7"), "{complete}");
+        assert!(SystemModel::from_yaml_str(&complete).unwrap().ensure_complete().is_ok());
+        m.meta.partial = true;
+        m.meta.unresolved_packages = vec![UnresolvedPackage {
+            package: "lidar_driver".into(),
+            referenced_by: vec![PackageReference {
+                origin: SourceOrigin { file: "bringup.launch.xml".into(), line: Some(12), key: None },
+                scope: Some("bringup.launch.xml".into()),
+                skipped: Skipped::Include,
+            }],
+        }];
+        let partial = m.to_yaml_string().unwrap();
+        assert!(partial.contains("version: 8"), "{partial}");
+        let back = SystemModel::from_yaml_str(&partial).unwrap();
+        assert_eq!(back, m);
+        let e = back.ensure_complete().unwrap_err().to_string();
+        assert!(e.contains("lidar_driver"), "{e}");
+        let forged = partial.replace("version: 8", "version: 7");
+        assert!(matches!(
+            SystemModel::from_yaml_str(&forged),
+            Err(ModelError::PartialBelowV8 { found: 7 })
+        ));
+    }
 
     /// rlm #153: a per-path execution figure round-trips, and a model
     /// without one still reads.

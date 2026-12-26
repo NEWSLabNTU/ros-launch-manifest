@@ -8,6 +8,23 @@ workspace's Cargo version moves only when a crate's API breaks. Tags before
 
 ## v0.3.72 (unreleased)
 
+- **Partial models, schema 8** (rlm #154, play_launch #386, for rosup's
+  `check --launch`). `meta.partial` and `meta.unresolved_packages` (each a
+  package with every reference: its `SourceOrigin`, the scope, and whether
+  an `include` or a `value` was skipped) let a resolve collect every missing
+  package instead of stopping at the first. A partial model must not be
+  built or spawned: `SystemModel::ensure_complete` refuses it, naming the
+  packages, and a consumer that builds or spawns calls it first.
+  `SCHEMA_VERSION` is 8, but a model is written as the lowest version that
+  can express it: a partial model as 8, a complete one as 7
+  (`COMPLETE_SCHEMA_VERSION`). So a reader before this version refuses a
+  partial model by its version instead of taking it for a complete one, and
+  still reads every complete model. A model that says `partial` below
+  version 8 is refused on read. **API:** `Meta::partial`,
+  `Meta::unresolved_packages`, `UnresolvedPackage`, `PackageReference`,
+  `Skipped`, `ModelError::{Partial, PartialBelowV8}` (an exhaustive match
+  on `ModelError` needs the arms).
+
 - **The model carries an execution figure per path** (rlm #153, play_launch
   #291). `execution.path_exec_ms: { "<node FQN>/<path>": <ms> }`: the
   longest CPU time of the callback the path runs in, the executor's work
